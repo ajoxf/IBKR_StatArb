@@ -746,12 +746,14 @@ class Store:
                                    'position_id = ?', (str(position_id),))
         return note
 
-    def notes(self, position_ids=None):
-        """{position id: note}."""
+    def notes(self, position_ids=None, with_time=False):
+        """{position id: note} - or, `with_time`, {id: (note, saved at)}."""
         with self._connect() as connection:
             rows = connection.execute(
-                'SELECT position_id, note FROM trade_notes').fetchall()
-        out = {r['position_id']: r['note'] for r in rows}
+                'SELECT position_id, note, updated_at FROM trade_notes'
+            ).fetchall()
+        out = {r['position_id']: ((r['note'], r['updated_at']) if with_time
+                                  else r['note']) for r in rows}
         if position_ids is not None:
             wanted = {str(p) for p in position_ids}
             out = {k: v for k, v in out.items() if k in wanted}

@@ -468,10 +468,32 @@
 
 .monitor .an-recon-note { margin: 0 0 6px; font-size: 11px; color: #475467; }
 
-/* The trader's note on a trade, in the Analysis journal. */
-.an-note-cell { min-width: 280px; }
-.an-note { width: 100%; min-width: 270px; box-sizing: border-box; resize: vertical;
-  font: inherit; font-size: 11px; padding: 2px 4px; border: 1px solid #c8cfd8;
-  background: #fffdf3; }
-.an-note:focus { outline: 1px solid #3b7dd8; background: #fff; }
-.an-note.saved { border-color: #8fc79f; }
+/* The trader's note on a trade, in the Analysis journal: a button that
+   opens the note's own box. */
+.an-note-cell { max-width: 260px; }
+.an-note-btn { border: 1px dashed #9fb3c8; background: #f7f9fc; color: #3b5b7d;
+  font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 3px; cursor: pointer;
+  white-space: nowrap; }
+.an-note-btn:hover { background: #eaf1fb; border-style: solid; }
+.an-note-btn.has { border: 1px solid #e3d28a; background: #fffbe8; color: #5b4a12;
+  max-width: 250px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.nb-box { width: 560px; }
+.nb-text { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px;
+  line-height: 1.45; padding: 8px; border: 1px solid #c9d1db; border-radius: 3px;
+  resize: vertical; min-height: 150px; }
+.nb-text:focus { outline: 2px solid #3b7dd8; outline-offset: -1px; }
+.nb-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.nb-count { margin-right: auto; color: #667085; font-size: 11px; }
+.nb-foot button { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 3px;
+  border: 1px solid #c9d1db; background: #fff; cursor: pointer; }
+.nb-foot .nb-save { background: #1d4f91; border-color: #1d4f91; color: #fff; }
+.nb-foot .nb-save:disabled { opacity: .6; }
+.nb-foot .nb-del { color: #b42318; border-color: #f0c2bd; }
+
+.nb-view { white-space: pre-wrap; font-size: 13px; line-height: 1.5; padding: 10px 12px;
+  background: #fffbe8; border: 1px solid #efe1a4; border-radius: 3px; min-height: 60px;
+  max-height: 50vh; overflow: auto; color: #3d3311; }
+.nb-foot .nb-edit { background: #1d4f91; border-color: #1d4f91; color: #fff; }
+.nb-box .fd-head b { white-space: nowrap; }
+.nb-foot .nb-del-yes { background: #b42318; border-color: #b42318; color: #fff; }
+.nb-ask { color: #b42318; font-weight: 600; font-size: 12px; }

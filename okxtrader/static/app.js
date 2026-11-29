@@ -7987,14 +7987,140 @@
       ? s.capital : null;
   }
 
+  function noteCell(t) {
+    /* A button: "Add a note", or - with one - the note's first words
+     * and "Edit". Either opens the note's own box. */
+    var note = noteOf(t), pid = escapeHtml(t.position_id || '');
+    if (!note) {
+      return '<button type="button" class="an-note-btn" data-pid="' + pid +
+        '">+ Add a note</button>';
+    }
+    var peek = note.length > 60 ? note.slice(0, 60) + '\u2026' : note;
+    return '<button type="button" class="an-note-btn has" data-pid="' + pid +
+      '" title="' + escapeHtml(note) + '">\u270e ' + escapeHtml(peek) +
+      '</button>';
+  }
+
+  function showNote(pid) {
+    /* THE NOTE'S BOX. A trade WITH a note opens on the note itself -
+     * when it was saved - with Edit, Delete and Close; one without
+     * opens straight on an empty box to write in, with Save and Cancel.
+     * Ctrl+Enter saves; Esc, x or a click outside closes unsaved. */
+    var a = state.analysis || {};
+    var t = (a.journal || []).filter(function (r) {
+      return String(r.position_id) === String(pid);
+    })[0];
+    if (!t) { return; }
+    var old = document.getElementById('note-box');
+    if (old) { old.remove(); }
+    var note = noteOf(t);
+    var shade = document.createElement('div');
+    shade.id = 'note-box';
+    shade.className = 'fd-shade';
+    var head = '<div class="fd-head"><b>Note \u00b7 ' + (t.trade_no
+        ? 'Trade #' + t.trade_no : 'this trade') + '</b><span>' +
+      escapeHtml(((a.names || {})[t.pair_key]) || t.pair_key || '') +
+      ' \u00b7 ' + escapeHtml(t.side === 'SELL' ? 'H to L' : 'L to H') +
+      ' \u00b7 closed ' + anClock(t.closed_at) + ' \u00b7 net ' +
+      money(t.pnl) + (t.exit_reason ? ' \u00b7 ' +
+        escapeHtml(t.exit_reason) : '') + '</span>' +
+      '<button class="fd-x" title="Close">\u00d7</button></div>';
+    function viewing() {
+      shade.innerHTML = '<div class="fd-box nb-box">' + head +
+        '<div class="nb-view">' + escapeHtml(note) + '</div>' +
+        '<div class="nb-foot"><span class="nb-count">' + (t.note_at
+          ? 'saved ' + anClock(t.note_at) : '') + '</span>' +
+        '<button type="button" class="nb-del">Delete</button>' +
+        '<button type="button" class="nb-cancel">Close</button>' +
+        '<button type="button" class="nb-edit">Edit</button></div></div>';
+    }
+    function editing() {
+      shade.innerHTML = '<div class="fd-box nb-box">' + head +
+        '<textarea class="nb-text" maxlength="2000" rows="8" placeholder="' +
+        'Why it won or lost: the setup, the entry, what you would do ' +
+        'differently\u2026">' + escapeHtml(note) + '</textarea>' +
+        '<div class="nb-foot"><span class="nb-count"></span>' +
+        '<button type="button" class="nb-cancel">Cancel</button>' +
+        '<button type="button" class="nb-save">Save note</button></div>' +
+        '</div>';
+      var text = shade.querySelector('.nb-text');
+      var count = shade.querySelector('.nb-count');
+      text.addEventListener('input', function () {
+        count.textContent = text.value.length + ' / 2000';
+      });
+      count.textContent = text.value.length + ' / 2000';
+      text.focus();
+      text.setSelectionRange(text.value.length, text.value.length);
+    }
+    function close() {
+      shade.remove();
+      document.removeEventListener('keydown', onKey, true);
+    }
+    function save(value, button) {
+      var label = button ? button.textContent : '';
+      if (button) { button.disabled = true; button.textContent = 'Saving\u2026'; }
+      saveNote(pid, value, null, function (ok, error) {
+        if (ok) {
+          close();
+          render();
+          return;
+        }
+        if (button) { button.disabled = false; button.textContent = label; }
+        var count = shade.querySelector('.nb-count');
+        if (count) {
+          count.textContent = 'not saved: ' + (error || 'the desk did not ' +
+                                               'answer');
+        }
+      });
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { close(); }
+      var text = shade.querySelector('.nb-text');
+      if (text && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        save(text.value, shade.querySelector('.nb-save'));
+      }
+    }
+    shade.addEventListener('click', function (e) {
+      var c = e.target.classList;
+      if (e.target === shade || c.contains('fd-x') ||
+          c.contains('nb-cancel')) { close(); }
+      if (c.contains('nb-edit')) { editing(); }
+      if (c.contains('nb-save')) {
+        save(shade.querySelector('.nb-text').value, e.target);
+      }
+      if (c.contains('nb-del')) {
+        // Asked in the box itself (the desk never uses the browser's own
+        // pop-ups): Delete becomes "Delete this note?" - Keep / Delete.
+        shade.querySelector('.nb-foot').innerHTML =
+          '<span class="nb-count nb-ask">Delete this note?</span>' +
+          '<button type="button" class="nb-keep">Keep it</button>' +
+          '<button type="button" class="nb-del-yes">Delete note</button>';
+      }
+      if (c.contains('nb-keep')) { viewing(); }
+      if (c.contains('nb-del-yes')) { save('', e.target); }
+    });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(shade);
+    if (note) { viewing(); } else { editing(); }
+  }
+
+  document.addEventListener('click', function (e) {
+    var button = e.target.closest && e.target.closest('.an-note-btn');
+    if (!button) { return; }
+    e.preventDefault();
+    showNote(button.dataset.pid);
+  });
+
   function noteOf(t) {
     /* A note typed and not yet read back wins over the one on record. */
     var typed = (state.notes || {})[t.position_id];
     return typed !== undefined ? typed : (t.note || '');
   }
 
-  function saveNote(pid, value, box) {
-    /* THE TRADER'S NOTE on a trade, saved with the record. */
+  function saveNote(pid, value, box, done) {
+    /* THE TRADER'S NOTE on a trade, saved with the record. `done(ok,
+     * error)` once the desk has answered. */
     if (!pid) { return; }
     state.notes = state.notes || {};
     state.notes[pid] = value;
@@ -8010,11 +8136,14 @@
       (((state.analysis || {}).journal) || []).forEach(function (t) {
         if (t.position_id === pid && answer && answer.ok) {
           t.note = answer.note;
+          t.note_at = answer.note_at;
         }
       });
       if (answer && answer.ok) { delete state.notes[pid]; }
+      if (done) { done(!!(answer && answer.ok), (answer || {}).error); }
     }).catch(function () {
       if (box) { box.title = 'not saved: the desk did not answer'; }
+      if (done) { done(false, null); }
     });
   }
 
@@ -9257,10 +9386,7 @@ function anHeld(seconds) {
           pnlCash(t.cum_pnl) + '</td>') +
         '<td class="an-acct">' + (t.account_bal === null ||
           t.account_bal === undefined ? DASH : pnlCash(t.account_bal)) +
-        '</td><td class="l an-note-cell"><textarea class="an-note" rows="2" ' +
-        'maxlength="2000" placeholder="why it won / lost\u2026" ' +
-        'data-pid="' + escapeHtml(t.position_id || '') + '">' +
-        escapeHtml(noteOf(t)) + '</textarea></td></tr>';
+        '</td><td class="l an-note-cell">' + noteCell(t) + '</td></tr>';
     });
     html += '</tbody></table>';
     html += feeTallyHtml(a.fee_tally, pnlHidden ? null : pnlCash);

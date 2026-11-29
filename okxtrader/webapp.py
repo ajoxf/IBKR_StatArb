@@ -332,12 +332,13 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
     def attach_notes(db, body):
         """Each journal row's note from the trader, where there is one."""
         try:
-            notes = db.notes()
+            notes = db.notes(with_time=True)
         except Exception as e:
             logging.error('trade notes could not be read: %s', e)
             return
         for row in body.get('journal') or ():
-            row['note'] = notes.get(str(row.get('position_id'))) or ''
+            note, at = notes.get(str(row.get('position_id'))) or ('', None)
+            row['note'], row['note_at'] = note, at
 
     def track_record_since(raw):
         """The track record's start as a UTC timestamp, from the
@@ -1535,7 +1536,8 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             return jsonify({'ok': False, 'error': 'no such trade'}), 404
         note = db.set_note(position_id, payload.get('note'))
         return jsonify({'ok': True, 'position_id': position_id,
-                        'note': note})
+                        'note': note, 'note_at': time.time() if note
+                        else None})
 
     @app.get('/api/position/<position_id>')
     def api_position(position_id):

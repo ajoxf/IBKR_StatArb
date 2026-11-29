@@ -8097,14 +8097,63 @@ def test_a_trade_carries_the_traders_note_and_saves_it(page):
         s.analysisAt = Date.now() + 1e9;
         window.MT5Trader.render();
     }""")
-    page.wait_for_selector('.monitor .an-note', timeout=WAIT)
-    box = page.locator('.monitor .an-note').first
+    # A note on record: its first words on the button; no box in the
+    # table at all.
+    page.wait_for_selector('.monitor .an-note-btn', timeout=WAIT)
+    button = page.locator('.monitor .an-note-btn').first
+    assert 'Fees ate the target' in button.text_content()
+    assert page.locator('.monitor textarea').count() == 0
+    button.click()
+    # A note on record opens on the NOTE, with Edit / Delete / Close.
+    page.wait_for_selector('#note-box .nb-view', timeout=WAIT)
+    head = page.text_content('#note-box .fd-head')
+    assert 'Trade #38' in head and 'L to H' in head
+    assert page.text_content('#note-box .nb-view') == 'Fees ate the target'
+    for name in ('nb-edit', 'nb-del', 'nb-cancel'):
+        assert page.locator(f'#note-box .{name}').count() == 1
+    page.click('#note-box .nb-edit')
+    page.wait_for_selector('#note-box .nb-text', timeout=WAIT)
+    box = page.locator('#note-box .nb-text')
     assert box.input_value() == 'Fees ate the target'
     box.fill('Two takers on the exit')
-    box.press('Tab')
+    page.click('#note-box .nb-save')
     page.wait_for_function('() => window.__note !== null', timeout=WAIT)
     assert page.evaluate('() => window.__note') == {
         'position_id': 'P1', 'note': 'Two takers on the exit'}
+    page.wait_for_function("() => !document.getElementById('note-box')",
+                           timeout=WAIT)
+    page.wait_for_function(
+        "() => document.querySelector('.monitor .an-note-btn').textContent"
+        ".includes('Two takers on the exit')", timeout=WAIT)
+    # Esc closes without saving.
+    page.evaluate('() => { window.__note = null; }')
+    page.click('.monitor .an-note-btn')
+    page.click('#note-box .nb-edit')
+    page.fill('#note-box .nb-text', 'not this')
+    page.keyboard.press('Escape')
+    page.wait_for_function("() => !document.getElementById('note-box')",
+                           timeout=WAIT)
+    assert page.evaluate('() => window.__note') is None
+    # Delete, confirmed: an empty note goes to the desk, and the button
+    # is back to "Add a note" - which opens straight on an empty box.
+    page.click('.monitor .an-note-btn')
+    page.click('#note-box .nb-del')
+    # Asked in the box, not by the browser: Keep goes back to the note.
+    page.click('#note-box .nb-keep')
+    page.wait_for_selector('#note-box .nb-view', timeout=WAIT)
+    assert page.evaluate('() => window.__note') is None
+    page.click('#note-box .nb-del')
+    page.click('#note-box .nb-del-yes')
+    page.wait_for_function('() => window.__note !== null', timeout=WAIT)
+    assert page.evaluate('() => window.__note') == {
+        'position_id': 'P1', 'note': ''}
+    page.wait_for_function(
+        "() => document.querySelector('.monitor .an-note-btn').textContent"
+        ".includes('Add a note')", timeout=WAIT)
+    page.click('.monitor .an-note-btn')
+    page.wait_for_selector('#note-box .nb-text', timeout=WAIT)
+    assert page.locator('#note-box .nb-del').count() == 0
+    page.keyboard.press('Escape')
     table = page.text_content('.monitor .analysis')
     assert 'Net % capital' in table and 'Net % margin' in table
     assert '−0.27%' in table or '-0.27%' in table      # -10.94 / 4,000
