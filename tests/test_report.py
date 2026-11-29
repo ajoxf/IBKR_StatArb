@@ -493,3 +493,13 @@ def test_the_return_says_its_days_and_its_monthly_and_annual_pace():
     assert report.pace(123456.0) == '> +10,000%'
     assert 'Sharpe ratio' in page
     assert report.pace(123456.0) == '> +10,000%'
+
+
+def test_a_trades_note_is_on_the_trader_report_and_never_the_clients():
+    body = _full()
+    body['journal'][0]['note'] = 'Entered early; spread kept widening'
+    page = report.render(body, {'ethbtc': 'ETH vs BTC'}, 7, None,
+                         1_700_100_000)
+    assert '“Entered early; spread kept widening”' in page
+    client = report.render_client(body, 7, 1_700_100_000)
+    assert 'Entered early' not in client

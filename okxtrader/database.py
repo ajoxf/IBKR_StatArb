@@ -314,6 +314,14 @@ CREATE TABLE IF NOT EXISTS analysis_candles (
     PRIMARY KEY (pair_key, timeframe_sec, beta, bucket)
 );
 
+-- THE TRADER'S NOTES on a trade: why it won or lost, in their words.
+-- One per trade, kept by the position's id; never touched by a sync.
+CREATE TABLE IF NOT EXISTS trade_notes (
+    position_id     TEXT PRIMARY KEY,
+    note            TEXT NOT NULL,
+    updated_at      REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS algo_candles (
     pair_key        TEXT NOT NULL,
     timeframe_sec   REAL NOT NULL,
@@ -723,6 +731,31 @@ class Store:
                      row.get('comment'), pair_key, leg))
                 written += 1
         return written
+
+    def set_note(self, position_id, note):
+        """The trader's note on a trade; an empty note deletes it."""
+        note = str(note or '').strip()
+        with self._connect() as connection:
+            if note:
+                connection.execute(
+                    'INSERT OR REPLACE INTO trade_notes (position_id, note, '
+                    'updated_at) VALUES (?, ?, ?)',
+                    (str(position_id), note[:2000], self.clock()))
+            else:
+                connection.execute('DELETE FROM trade_notes WHERE '
+                                   'position_id = ?', (str(position_id),))
+        return note
+
+    def notes(self, position_ids=None):
+        """{position id: note}."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                'SELECT position_id, note FROM trade_notes').fetchall()
+        out = {r['position_id']: r['note'] for r in rows}
+        if position_ids is not None:
+            wanted = {str(p) for p in position_ids}
+            out = {k: v for k, v in out.items() if k in wanted}
+        return out
 
     def record_bills(self, account, rows):
         """OKX's account bills, as `OKXBroker.account_bills` reads them.

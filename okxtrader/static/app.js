@@ -6739,6 +6739,9 @@
         if (e.target.classList.contains('an-capital')) {
           saveCapital(e.target.value);
         }
+        if (e.target.classList.contains('an-note')) {
+          saveNote(e.target.dataset.pid, e.target.value, e.target);
+        }
         if (e.target.classList.contains('an-track')) {
           fetch('/api/settings', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -7984,6 +7987,37 @@
       ? s.capital : null;
   }
 
+  function noteOf(t) {
+    /* A note typed and not yet read back wins over the one on record. */
+    var typed = (state.notes || {})[t.position_id];
+    return typed !== undefined ? typed : (t.note || '');
+  }
+
+  function saveNote(pid, value, box) {
+    /* THE TRADER'S NOTE on a trade, saved with the record. */
+    if (!pid) { return; }
+    state.notes = state.notes || {};
+    state.notes[pid] = value;
+    fetch('/api/trade-note', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({position_id: pid, note: value})
+    }).then(function (r) { return r.json(); }).then(function (answer) {
+      if (box) {
+        box.classList.toggle('saved', !!(answer && answer.ok));
+        box.title = answer && answer.ok ? 'saved' : 'not saved: ' +
+          ((answer || {}).error || 'the desk did not answer');
+      }
+      (((state.analysis || {}).journal) || []).forEach(function (t) {
+        if (t.position_id === pid && answer && answer.ok) {
+          t.note = answer.note;
+        }
+      });
+      if (answer && answer.ok) { delete state.notes[pid]; }
+    }).catch(function () {
+      if (box) { box.title = 'not saved: the desk did not answer'; }
+    });
+  }
+
   function saveCapital(value) {
     var number = value === '' ? 0 : Number(value);
     if (!isFinite(number) || number < 0) { return; }
@@ -9173,6 +9207,8 @@ function anHeld(seconds) {
       '<th title="The OKX account\u2019s balance after this trade\u2019s last ' +
       'fill, from OKX\u2019s own ledger (its bills): funding and transfers ' +
       'included, so the last one is what the account shows">Account</th>' +
+      '<th class="l" title="Your note on the trade: why it won or lost. ' +
+      'Saved with the desk\u2019s record when you leave the box">Notes</th>' +
       '</tr></thead><tbody>';
     if (!trips.length) {
       html += '<tr><td colspan="30" class="hint">no closed trade in this ' +
@@ -9221,7 +9257,10 @@ function anHeld(seconds) {
           pnlCash(t.cum_pnl) + '</td>') +
         '<td class="an-acct">' + (t.account_bal === null ||
           t.account_bal === undefined ? DASH : pnlCash(t.account_bal)) +
-        '</td></tr>';
+        '</td><td class="l an-note-cell"><textarea class="an-note" rows="2" ' +
+        'maxlength="2000" placeholder="why it won / lost\u2026" ' +
+        'data-pid="' + escapeHtml(t.position_id || '') + '">' +
+        escapeHtml(noteOf(t)) + '</textarea></td></tr>';
     });
     html += '</tbody></table>';
     html += feeTallyHtml(a.fee_tally, pnlHidden ? null : pnlCash);
@@ -9350,11 +9389,18 @@ function anHeld(seconds) {
       '<th title="The best point as a share of the margin both legs tied ' +
       'up at entry - the base the TP % is set on">MFE % margin</th>' +
       '<th>Net P&amp;L</th>' +
+      '<th title="The trade\u2019s net P&L as a share of the capital">' +
+      'Net % capital</th>' +
+      '<th title="The trade\u2019s net P&L as a share of the margin both ' +
+      'legs tied up at entry">Net % margin</th>' +
+      '<th title="The margin both legs tied up at entry as a share of the ' +
+      'capital: how much of the account the trade put to work">' +
+      '% of capital used</th>' +
       '<th title="How much of its best a WINNING trade kept: net / MFE">Kept</th>' +
       '<th title="Minutes from the open to the best point">Best at</th>' +
       '</tr></thead><tbody>';
     if (!rows.length) {
-      html += '<tr><td colspan="14" class="hint">no closed trade with its ' +
+      html += '<tr><td colspan="17" class="hint">no closed trade with its ' +
         'best and worst point yet \u2014 they are kept from this version on' +
         '</td></tr>';
     }
@@ -9384,6 +9430,11 @@ function anHeld(seconds) {
         onCapital(r.mfe) +
         onBase(r.mfe, r.margin, 'the margin was not priced') +
         '<td class="' + anSign(r.pnl) + '">' + money(r.pnl) + '</td>' +
+        onCapital(r.pnl) +
+        onBase(r.pnl, r.margin, 'the margin was not priced') +
+        '<td' + (r.margin ? ' title="' + escapeHtml(money(r.margin)) +
+          ' of margin"' : '') + '>' + (r.margin && excCapital
+          ? fmt(r.margin / excCapital * 100, 1) + '%' : DASH) + '</td>' +
         '<td>' + anPct(r.utilisation_pct, 0) + '</td>' +
         '<td>' + anMin(r.peak_min) + '</td></tr>';
     });

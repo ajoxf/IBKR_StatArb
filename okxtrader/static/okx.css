@@ -467,3 +467,11 @@
 .fd-table tr.fd-sym td { background: #f6f8fa; border-bottom-color: #cfd6df; }
 
 .monitor .an-recon-note { margin: 0 0 6px; font-size: 11px; color: #475467; }
+
+/* The trader's note on a trade, in the Analysis journal. */
+.an-note-cell { min-width: 280px; }
+.an-note { width: 100%; min-width: 270px; box-sizing: border-box; resize: vertical;
+  font: inherit; font-size: 11px; padding: 2px 4px; border: 1px solid #c8cfd8;
+  background: #fffdf3; }
+.an-note:focus { outline: 1px solid #3b7dd8; background: #fff; }
+.an-note.saved { border-color: #8fc79f; }

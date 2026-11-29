@@ -8059,3 +8059,59 @@ def test_the_parked_calendar_is_not_offered(page):
         .count() == 0
     page.click('#add-panel')
     assert page.locator('.cal-note').count() == 0
+
+
+def test_a_trade_carries_the_traders_note_and_saves_it(page):
+    """The Analysis journal's Notes column: the note on record shows,
+    and a new one is sent to the desk when the box is left. The worst /
+    best points table carries the net on capital and on margin."""
+    page.errors.clear()
+    page.evaluate("""() => {
+        window.__realFetch = window.__realFetch || window.fetch;
+        window.__note = null;
+        window.fetch = function (url, options) {
+          if (String(url).indexOf('/api/trade-note') >= 0) {
+            window.__note = JSON.parse(options.body);
+            return Promise.resolve(new Response(JSON.stringify(
+              {ok: true, position_id: window.__note.position_id,
+               note: window.__note.note}),
+              {status: 200, headers: {'Content-Type': 'application/json'}}));
+          }
+          return window.__realFetch(url, options);
+        };
+        const s = window.MT5Trader.state;
+        s.open = ['monitor:']; s.monitorTab = 'analysis';
+        s.analysis = {ok: true, names: {'A|B': 'ETH vs BTC'},
+          summary: {count: 1, closed: 1, capital: 4000,
+                    capital_source: 'balance'},
+          drawdown: {}, calibration: {}, shadow: {}, signals: [],
+          excursion: [{position_id: 'P1', trade_no: 38, pair_key: 'A|B',
+            side: 'BUY', closed_at: 1764000000, exit_reason: 'Algo: x',
+            mae: 61.08, mfe: 71.70, pnl: -10.94, margin: 6634.0,
+            utilisation_pct: null, peak_min: 23.2}],
+          journal: [{position_id: 'P1', trade_no: 38, pair_key: 'A|B',
+            side: 'BUY', closed_at: 1764000000, source: 'ALGO',
+            quantity: 34.94, exit: {}, leg_a: {side: 'SELL'},
+            leg_b: {side: 'BUY'}, pnl: -10.94, gross_pnl: 101.84,
+            note: 'Fees ate the target'}]};
+        s.analysisAt = Date.now() + 1e9;
+        window.MT5Trader.render();
+    }""")
+    page.wait_for_selector('.monitor .an-note', timeout=WAIT)
+    box = page.locator('.monitor .an-note').first
+    assert box.input_value() == 'Fees ate the target'
+    box.fill('Two takers on the exit')
+    box.press('Tab')
+    page.wait_for_function('() => window.__note !== null', timeout=WAIT)
+    assert page.evaluate('() => window.__note') == {
+        'position_id': 'P1', 'note': 'Two takers on the exit'}
+    table = page.text_content('.monitor .analysis')
+    assert 'Net % capital' in table and 'Net % margin' in table
+    assert '−0.27%' in table or '-0.27%' in table      # -10.94 / 4,000
+    assert '−0.16%' in table or '-0.16%' in table      # -10.94 / 6,634
+    assert '% of capital used' in table
+    assert '165.9%' in table                           # 6,634 / 4,000
+    assert page.errors == []
+    page.evaluate("""() => { window.fetch = window.__realFetch;
+        const s = window.MT5Trader.state; s.analysis = null; s.open = [];
+        window.MT5Trader.render(); }""")

@@ -573,7 +573,9 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
             f'<span class="closed">→ {spread(t.get("exit_spread"))}'
             '</span></td>'
             f'<td>{held(t.get("held_sec"))}</td>'
-            f'<td class="l">{_e(t.get("exit_reason") or DASH)}</td>'
+            f'<td class="l">{_e(t.get("exit_reason") or DASH)}'
+            + (f'<div class="jnote">“{_e(t["note"])}”</div>'
+               if t.get('note') else '') + '</td>'
             + f'<td>{fills_text(t)}</td>'
             + ('' if hide else
                f'<td>{jcash(t.get("gross_pnl"))}</td>'
@@ -1150,6 +1152,7 @@ td.l, th.l { text-align: left; }
   max-width: 140px; }
 .journal th { white-space: normal; }
 .tally { margin: 6px 0 0; font-size: 10.5px; }
+.jnote { margin-top: 2px; font-style: italic; color: #5b4a12; }
 td.no { font-weight: 700; color: var(--navy); }
 .journal .closed { color: var(--mute); }
 .journal td.acct { font-weight: 600; color: var(--navy); }

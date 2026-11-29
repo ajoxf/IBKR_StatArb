@@ -329,6 +329,16 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             return maker(key, secret, passphrase, demo)
         return OKXClient(key, secret, passphrase, demo=demo)
 
+    def attach_notes(db, body):
+        """Each journal row's note from the trader, where there is one."""
+        try:
+            notes = db.notes()
+        except Exception as e:
+            logging.error('trade notes could not be read: %s', e)
+            return
+        for row in body.get('journal') or ():
+            row['note'] = notes.get(str(row.get('position_id'))) or ''
+
     def track_record_since(raw):
         """The track record's start as a UTC timestamp, from the
         TRACK_RECORD_FROM setting; None when it is not set."""
@@ -802,6 +812,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         body.setdefault('summary', {})['capital_source'] = capital_source
         analysis.number_trades(body, analysis.trade_numbers(
             db.positions_between(None, None)))
+        attach_notes(db, body)
         attach_fees(db, body, positions, now, fills, bills)
         # VOLUME over the report's period, opening and closing deals
         # apart, instrument by instrument.
@@ -1422,6 +1433,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         # every window and on every ladder filter.
         analysis.number_trades(body, analysis.trade_numbers(
             db.positions_between(None, None)))
+        attach_notes(db, body)
         attach_fees(db, body, positions, now, fills, bills)
         try:
             zone_days = float(request.args.get('zone_days', 1))
@@ -1508,6 +1520,22 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                             signals=signals.journal(signal_rows),
                             signal_days=signal_days,
                             signal_tally=signals.tally(signal_rows)))
+
+    @app.post('/api/trade-note')
+    def api_trade_note():
+        """The trader's note on one trade - why it won or lost. Stored
+        with the desk's record; an empty note removes it."""
+        db = store()
+        if db is None:
+            return jsonify({'ok': False,
+                            'error': 'the database could not be opened'}), 503
+        payload = request.get_json(silent=True) or {}
+        position_id = str(payload.get('position_id') or '').strip()
+        if not position_id or db.position(position_id) is None:
+            return jsonify({'ok': False, 'error': 'no such trade'}), 404
+        note = db.set_note(position_id, payload.get('note'))
+        return jsonify({'ok': True, 'position_id': position_id,
+                        'note': note})
 
     @app.get('/api/position/<position_id>')
     def api_position(position_id):

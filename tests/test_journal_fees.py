@@ -500,3 +500,31 @@ def test_a_second_trades_take_profit_is_its_own_not_okxs_average():
     got = analysis.okx_exit(position, {'leg_a': leg, 'leg_b': leg})
     assert got['complete'] and got['gross'] == 16.0
     assert got['okx_booked'] == 6.0
+
+
+def test_a_trades_note_is_saved_read_back_and_cleared(tmp_path):
+    app = _app(tmp_path, {})
+    db = Store(str(tmp_path / 'trader.db'))
+
+    class P:
+        def to_dict(self):
+            return {'position_id': 'N1', 'pair_key': 'A|B', 'side': 'SELL',
+                    'quantity': 1.0, 'opened_at': time.time() - 600,
+                    'closed_at': time.time() - 60, 'entry_spread': 1.0,
+                    'exit_spread': 0.5, 'realized_pnl': 1.0,
+                    'spread_units': 1.0, 'order_type': 'market',
+                    'close_reason': 'x', 'entry_slippage': 0.0,
+                    'exit_slippage': 0.0, 'click_to_on_ms': 0,
+                    'leg_a': {}, 'leg_b': {}}
+    db.save_position(P())
+    client = app.test_client()
+    answer = client.post('/api/trade-note', json={
+        'position_id': 'N1', 'note': '  Took profit too early  '}).get_json()
+    assert answer['ok'] and answer['note'] == 'Took profit too early'
+    journal = client.get('/api/analysis?days=0').get_json()['journal']
+    assert [t['note'] for t in journal if t['position_id'] == 'N1'] == \
+        ['Took profit too early']
+    client.post('/api/trade-note', json={'position_id': 'N1', 'note': ''})
+    assert db.notes() == {}
+    assert client.post('/api/trade-note', json={
+        'position_id': 'nope', 'note': 'x'}).status_code == 404
