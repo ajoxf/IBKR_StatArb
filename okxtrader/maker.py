@@ -388,7 +388,7 @@ class MakerFills:
     # -- ONE leg as maker, the other taken as it fills -------------------------
 
     def _one_leg_on(self):
-        value = self.config.get('ALGO_MAKER_ONE_LEG', True)
+        value = self.config.get('ALGO_MAKER_ONE_LEG', False)
         if isinstance(value, str):
             return value.strip().lower() not in ('0', 'false', 'off', 'no')
         return bool(value)

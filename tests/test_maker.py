@@ -768,6 +768,7 @@ def test_a_take_profit_slice_not_filled_books_a_partial_close(desk, closes):
 
 
 def _algo_start(desk, spreads=1, side=SpreadSide.BUY):
+    desk.maker.config.settings['ALGO_MAKER_ONE_LEG'] = True
     started = desk.maker.start(desk.pair, side, desk.md(), spreads,
                                source='algo')
     return started, desk.maker.jobs.get(desk.pair.key)
@@ -845,20 +846,32 @@ def test_the_maker_leg_can_be_chosen(desk):
     desk.maker.config.settings['ALGO_MAKER_LEG'] = 'auto'
 
 
-def test_CONTROL_one_leg_off_rests_both_legs_and_says_five_seconds(
+def test_by_default_an_algo_entry_rests_both_legs_and_says_five_seconds(
         desk, caplog):
+    """One leg as maker is OFF unless switched on: both legs rest, and
+    both are maker when both fill - the desk's fill as it was."""
     import logging
     caplog.set_level(logging.INFO)
-    desk.maker.config.settings['ALGO_MAKER_ONE_LEG'] = False
-    try:
-        started, job = _algo_start(desk)
-        assert job.one_leg is None and len(_live(desk.sim)) == 2
-        assert 'up to 5s' in started.reason
-        for _ in range(6):
-            desk.tick()
-        assert 'timed out after 5s' in desk.done[0].reason
-    finally:
-        desk.maker.config.settings['ALGO_MAKER_ONE_LEG'] = True
+    from okxtrader.config import DEFAULT_SETTINGS
+    assert DEFAULT_SETTINGS['ALGO_MAKER_ONE_LEG'] is False
+    started = desk.maker.start(desk.pair, SpreadSide.BUY, desk.md(), 1,
+                               source='algo')
+    job = desk.maker.jobs[desk.pair.key]
+    assert job.one_leg is None and len(_live(desk.sim)) == 2
+    assert 'up to 5s' in started.reason
+    for _ in range(6):
+        desk.tick()
+    assert 'timed out after 5s' in desk.done[0].reason
+
+
+def test_both_legs_filled_as_maker_are_both_maker(desk):
+    desk.maker.start(desk.pair, SpreadSide.SELL, desk.md(), 1,
+                     source='algo')
+    desk.fill('a')
+    desk.fill('b')
+    desk.tick()
+    assert desk.done and desk.done[0].ok
+    assert {f['execType'] for f in desk.sim.fills} == {'M'}
 
 
 def test_CONTROL_a_click_still_rests_both_legs(desk):
