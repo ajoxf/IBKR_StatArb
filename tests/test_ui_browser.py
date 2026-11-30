@@ -386,7 +386,10 @@ def page(server):
         # from a bare desk. The first-load layout (W3's desk) has its own
         # test, on a page of its own.
         page.add_init_script(
-            "try { if (!localStorage.getItem('ibtrader.windows.v1')) {"
+            # Once per page: a reload after a test clears storage must
+            # read the desk's own layout back, as the trader's would.
+            "try { if (!sessionStorage.getItem('bare-desk')) {"
+            " sessionStorage.setItem('bare-desk', '1');"
             " localStorage.setItem('ibtrader.windows.v1',"
             " JSON.stringify({_open: []})); } } catch (e) {}")
         page.goto(url)
@@ -1766,8 +1769,9 @@ def test_a_floating_ladder_is_really_lifted_out_of_the_row(page):
 
 def seed_config(page, pairs=True):
     """A saved account and pair, as a configured install has."""
-    # OKX accounts on a closed local port: configured, never reached.
-    local = {'exchange': 'okx', 'demo': True, 'base_url': 'http://127.0.0.1:9'}
+    # IBKR sources on a closed local port: configured, never reached.
+    local = {'exchange': 'IBKR', 'app': 'GATEWAY', 'host': '127.0.0.1',
+             'port': 9}
     config = {'accounts': {'acct_a': dict(local), 'acct_b': dict(local)},
               'pairs': {}}
     if pairs:
@@ -6314,8 +6318,14 @@ def test_the_price_source_is_IBKR_saved_from_its_row_with_no_key_asked(
     trader logs into IB Gateway / TWS themselves. The row is the app,
     host, port, client ID and live/paper - and Save writes them to .env."""
     _clean_ib_env(monkeypatch)
+    # A fresh install: no price source saved yet (an earlier test may
+    # have left one), so the row to fill in is there.
+    with open(page.paths['config'], 'w', encoding='utf-8') as f:
+        json.dump({'accounts': {}, 'pairs': {}}, f)
     page.click('#open-settings')
     page.wait_for_selector('.window.settings .ib-accounts', timeout=WAIT)
+    page.wait_for_selector('.window.settings tr[data-account=""]',
+                           timeout=WAIT)
     headers = page.eval_on_selector_all(
         '.window.settings .ib-accounts thead th',
         'nodes => nodes.map(n => n.textContent)')
