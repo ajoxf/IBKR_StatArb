@@ -161,6 +161,16 @@ DEFAULT_PARAMS = {
     'trend_on': True,
     'trend_sigma': 1.0,
     'trend_lookback_min': 120,
+    #: CALM MARKET: no new entry, on either side, while the two legs'
+    #: price ratio has moved `calm_pct` % or more over the last
+    #: `calm_days` days. A pair that has re-rated that far in a week is
+    #: trending on news, and a band fitted to the last hours keeps
+    #: fading it. Measured on 1-hour bars of both legs; a move that
+    #: cannot be measured BLOCKS, as every filter does. Exits are never
+    #: held back.
+    'calm_on': False,
+    'calm_pct': 2.0,
+    'calm_days': 7.0,
     #: No entry signal in the last this-many minutes before the session
     #: cutoff, or after it. 0 = off.
     'cutoff_buffer_min': 20,
@@ -315,13 +325,17 @@ def for_side(params, side):
 
 _BOOLS = ('stop_z_on', 'reversion_on', 'time_stop_on', 'stop_loss_on',
           'progress_bar', 'edge_on', 'regime_on', 'prob_on', 'reentry_on',
-          'trend_on', 'add_on')
+          'trend_on', 'calm_on', 'add_on')
 _INTS = ('timeframe_min', 'length', 'confirm_ticks', 'time_stop_candles',
          'max_trades_day', 'max_losses_row', 'regime_min_crossings',
          'atr_period', 'max_adds')
 
 #: How a stop or a target is sized.
 LEVEL_MODES = ('MARGIN', 'ATR')
+
+#: The calm filter's longest look-back: 30 days of 1-hour bars is 720 of
+#: each leg, a few pages of history.
+CALM_DAYS_MAX = 30.0
 
 
 #: How one Algo trade is sized.
@@ -410,6 +424,11 @@ def clean_params(raw):
                                     100.0)
     if out['trend_lookback_min'] <= 0:
         out['trend_lookback_min'] = DEFAULT_PARAMS['trend_lookback_min']
+    if out['calm_pct'] <= 0:
+        out['calm_pct'] = DEFAULT_PARAMS['calm_pct']
+    if out['calm_days'] <= 0:
+        out['calm_days'] = DEFAULT_PARAMS['calm_days']
+    out['calm_days'] = min(out['calm_days'], CALM_DAYS_MAX)
     if out['algo_qty'] <= 0:
         out['algo_qty'] = DEFAULT_PARAMS['algo_qty']
     out['atr_period'] = max(2, out['atr_period'])
@@ -476,6 +495,11 @@ def check_params(raw):
                             '100 % of the way back to the mean')
         elif key == 'trend_sigma' and number <= 0:
             problems.append('trend filter sigma must be above 0')
+        elif key == 'calm_pct' and number <= 0:
+            problems.append('calm filter % must be above 0')
+        elif key == 'calm_days' and not 0 < number <= CALM_DAYS_MAX:
+            problems.append(f'calm filter days must be above 0 and at '
+                            f'most {CALM_DAYS_MAX:g}')
         elif key == 'add_sigma' and number <= 0:
             problems.append('add distance must be above 0 sigma')
         elif key == 'atr_period' and number < 2:

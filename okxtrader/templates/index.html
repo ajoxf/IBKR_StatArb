@@ -818,6 +818,13 @@
           <label class="lsf" title="How far back the trend filter measures the middle's move, in minutes.">
             <span>Trend lookback (min)</span>
             <input class="ls-az-trend-look" type="number" min="15" step="15"></label>
+          <label class="lsf check-row" title="Calm market: no new trade, on either side, while the two legs' price ratio has moved this many % or more over the lookback - a pair re-rating on news is not mean-reverting. Read off 1-hour bars of both legs every 15 minutes; until it is measured, no entry. Exits are never held back.">
+            <span>Calm filter (%)</span>
+            <input type="checkbox" class="ls-az-calm-on">
+            <input class="ls-az-calm" type="number" min="0.1" step="0.1"></label>
+          <label class="lsf" title="How far back the calm filter measures the legs' ratio move, in days (at most 30).">
+            <span>Calm lookback (days)</span>
+            <input class="ls-az-calm-days" type="number" min="1" max="30" step="1"></label>
           <label class="lsf" title="No entry when the spread reverts faster than this (minutes) — noise. 0 = off.">
             <span>Half-life min (min)</span>
             <input class="ls-az-hl-min" type="number" min="0" step="1"></label>

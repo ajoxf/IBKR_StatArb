@@ -27,6 +27,7 @@ from . import algo as algo_module, algofilters, analysis, atomicfile, \
     depth as depth_book, fairvalue, hedgeratio, signals, sizing, \
     takeprofit
 from . import book as book_module
+from . import algodesk
 from .algodesk import AlgoDesk
 from .algoexec import LiveSink
 from .book import Book
@@ -129,6 +130,9 @@ class Coordinator:
                  monotonic=time.monotonic, store=None, leg_factory=None):
         self.config = config
         self.legs = legs                    # {account name: leg}
+        #: pair key -> {'at', 'days', 'reading'}: the calm filter's last
+        #: read of the legs' ratio move (`_calm_gate`).
+        self._calm = {}
         #: Called with an account name to try, ONCE, to bring up a leg
         #: that was not there at startup. None = never retry (the
         #: tests, and anything driving the legs itself).
@@ -2849,7 +2853,57 @@ class Coordinator:
             size = (self.executor.size(pair, md, qty) or {}).get('reason')
         return {'health': health, 'cutoff_min': cutoff_min, 'day': day,
                 'cost': self._algo_cost(pair), 'size': size,
-                'session': session, 'levels': self._levels_gate(pair, md)}
+                'session': session, 'levels': self._levels_gate(pair, md),
+                'calm': self._calm_gate(pair)}
+
+    #: How often the calm filter reads the legs' history again, and how
+    #: soon after a failed read it tries again.
+    CALM_REFRESH_SEC = 900.0
+    CALM_RETRY_SEC = 60.0
+
+    def _calm_gate(self, pair):
+        """The calm filter's reading for this ladder: how far its two
+        legs' price ratio has moved over `calm_days` (`algodesk.calm_move`),
+        as {'moved_pct', 'then_at', 'now_at', 'note'}; 'moved_pct' None
+        with a note when it cannot be measured. None while the filter is
+        off: nothing is fetched for a filter nobody uses."""
+        params = algo_module.clean_params(getattr(pair, 'algo_params', None))
+        if not params['calm_on']:
+            return None
+        days = params['calm_days']
+        now = self.clock()
+        cached = self._calm.get(pair.key)
+        if cached is not None and cached['days'] == days:
+            ok = cached['reading'].get('moved_pct') is not None
+            wait = self.CALM_REFRESH_SEC if ok else self.CALM_RETRY_SEC
+            if now - cached['at'] < wait:
+                return cached['reading']
+        reading = self._read_calm(pair, days)
+        self._calm[pair.key] = {'at': now, 'days': days, 'reading': reading}
+        return reading
+
+    def _read_calm(self, pair, days):
+        leg_a = self.legs.get(pair.account_a)
+        leg_b = self.legs.get(pair.account_b)
+        if leg_a is None or leg_b is None:
+            return {'moved_pct': None, 'note': 'a leg is not connected'}
+        count = int(days * 24) + 8
+        try:
+            bars_a = leg_a.rates(pair.symbol_a, algodesk.CALM_BAR_MIN, count)
+            bars_b = leg_b.rates(pair.symbol_b, algodesk.CALM_BAR_MIN, count)
+        except Exception as e:
+            logging.warning('%s: calm filter history unavailable: %s',
+                            pair.key, e)
+            return {'moved_pct': None, 'note': f'history unavailable ({e})'}
+        reading = algodesk.calm_move(
+            bars_a, bars_b, days,
+            bands.round_offset(self._offset_of(pair.account_a)),
+            bands.round_offset(self._offset_of(pair.account_b)))
+        if reading is None:
+            return {'moved_pct': None,
+                    'note': f'the legs\' 1-hour history does not reach '
+                            f'{days:g} days back yet'}
+        return dict(reading, note=None)
 
     def _levels_gate(self, pair, md, atr_for=None):
         """The levels check for an entry, per SIDE when the sides have

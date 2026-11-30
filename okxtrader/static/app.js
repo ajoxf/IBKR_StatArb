@@ -3915,6 +3915,9 @@
     ['.ls-az-trend-on', 'trend_on', 'check'],
     ['.ls-az-trend', 'trend_sigma', 'number'],
     ['.ls-az-trend-look', 'trend_lookback_min', 'number'],
+    ['.ls-az-calm-on', 'calm_on', 'check'],
+    ['.ls-az-calm', 'calm_pct', 'number'],
+    ['.ls-az-calm-days', 'calm_days', 'number'],
     ['.ls-az-hl-min', 'half_life_min_min', 'number'],
     ['.ls-az-hl-max', 'half_life_max_min', 'number'],
     ['.ls-az-stop-on', 'stop_z_on', 'check'],
@@ -5638,6 +5641,7 @@
           ? 'ok' : 'wait')) : badge('OFF', 'off')) +
       '<small>Regime</small></div>' +
       '<div>' + trendBadge(filters.trend || {}) + '<small>Trend</small></div>' +
+      '<div>' + calmBadge(filters.calm || {}) + '<small>Calm</small></div>' +
       '<div>' + badge(filters.ready ? 'YES' : 'NO', filters.ready ? 'ok' : 'wait')
       + '<small>Ready</small></div>' +
       ((band[0] || band[1]) ? '<div>' + badge(
@@ -5705,6 +5709,23 @@
     if (trend.state === 'DOWN') { return badge('\u2193', 'bad', why + ' \u2014 no L to H'); }
     if (trend.state === 'FLAT') { return badge('\u2013', 'ok', why); }
     return badge('WAIT', 'wait', why);
+  }
+
+  function calmBadge(calm) {
+    /* How far the two legs have moved against each other over the
+     * calm filter's lookback: past the limit, no new trade on either
+     * side. */
+    if (!calm.on) { return badge('OFF', 'off'); }
+    var moved = calm.moved_pct;
+    if (moved === null || moved === undefined) {
+      return badge('WAIT', 'wait', 'the ' + calm.days + '-day move is not measured yet' +
+        (calm.note ? ' \u2014 ' + calm.note : '') + ' \u2014 no entry until it is');
+    }
+    var why = 'the legs moved ' + (moved >= 0 ? '+' : '') + moved.toFixed(2) +
+      '% against each other in ' + calm.days + ' days (limit ' + calm.limit + '%)';
+    return calm.state === 'MOVING'
+      ? badge('\u2717', 'bad', why + ' \u2014 no new trade')
+      : badge('\u2713', 'ok', why);
   }
 
   function sideWords(side) {

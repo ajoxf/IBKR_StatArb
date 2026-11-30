@@ -94,6 +94,10 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
     """
     p = algo_module.clean_params(params)
     p['confirm_ticks'] = 1                 # one candle is one look
+    # The calm filter reads the LEGS' prices, and a replay of spread
+    # candles has none: it is replayed off, and said so.
+    calm_skipped = p['calm_on']
+    p['calm_on'] = False
     signal = algo_module.AlgoSignal(p)
     tf = p['timeframe_min'] * 60.0
     rows = sorted((float(b), float(c)) for b, c in rows or ()
@@ -212,7 +216,12 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
                        'exit': None, 'reason': 'still open', 'pnl': None})
     return {'trades': trades, 'held': held,
             'summary': summarise(trades, rows, tf),
-            'caveats': CAVEATS}
+            'caveats': CAVEATS + ([CALM_CAVEAT] if calm_skipped else [])}
+
+
+CALM_CAVEAT = ('the calm filter is not replayed: it reads the two legs\' '
+               'prices, and the replay has only the spread - entries it '
+               'would have held back are taken here')
 
 
 CAVEATS = [

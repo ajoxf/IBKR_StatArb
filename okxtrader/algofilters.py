@@ -216,3 +216,43 @@ def atr(closes, period=14):
     for move in moves[period:]:
         value = (value * (period - 1) + move) / period
     return value
+
+
+def calm_move(bars_a, bars_b, days, offset_a=0.0, offset_b=0.0):
+    """How far the two legs' price ratio (A / B) has moved over the last
+    `days`, in % (100 x ln of now over then: up and down the same size).
+
+    `bars_*` are `broker.rates` bars, oldest first, the forming one last,
+    each moved to UTC by its own broker's offset and matched on the hour
+    they fall in. NOW is the latest hour both legs have; THEN is the
+    latest common hour at least `days` before it. Returns a reading
+    {'moved_pct', 'then_at', 'now_at'}, or None when the two legs do not
+    reach back that far - unmeasured is not calm.
+    """
+    if offset_a is None or offset_b is None:
+        return None
+
+    def by_hour(bars, offset):
+        out = {}
+        for bar in bars or ():
+            close = bar.get('close') if isinstance(bar, dict) else None
+            if not close or close <= 0:
+                continue
+            hour = int((float(bar['time']) - float(offset)) // 3600) * 3600
+            out[hour] = float(close)
+        return out
+
+    a, b = by_hour(bars_a, offset_a), by_hour(bars_b, offset_b)
+    common = sorted(set(a) & set(b))
+    if not common:
+        return None
+    now = common[-1]
+    target = now - float(days) * 86400.0
+    earlier = [h for h in common if h <= target]
+    if not earlier:
+        return None
+    then = earlier[-1]
+    if target - then > 6 * 3600:
+        return None                      # a gap: no bar near `days` ago
+    moved = 100.0 * math.log((a[now] / b[now]) / (a[then] / b[then]))
+    return {'moved_pct': moved, 'then_at': then, 'now_at': now}

@@ -395,7 +395,8 @@ class AlgoDesk:
                 self._save(pair, run, [closed], 'live')
         self._backfill_if_due(pair, run, now)
         stats = run.candles.stats()
-        filters, check = self._filters(run, md, stats, gates.get('cost'))
+        filters, check = self._filters(run, md, stats, gates.get('cost'),
+                                       gates.get('calm'))
         # READY is the band AND the warm-up: a band loaded from history
         # in a second is not a feed that has been watched.
         filters['ready'] = bool(filters['ready'] and gates['warmup']['done'])
@@ -520,11 +521,11 @@ class AlgoDesk:
             except Exception as e:           # never let a record stop a poll
                 logging.error('could not record a held-back signal: %s', e)
 
-    def _filters(self, run, md, stats, cost_in):
+    def _filters(self, run, md, stats, cost_in, calm=None):
         """The filters' readings for the panel, and the entry check —
         `judge_filters`, on this ladder's own candles."""
         return judge_filters(run.params, md, stats, run.candles.closes(),
-                             cost_in)
+                             cost_in, calm)
 
     def _send(self, pair, run, intent, now):
         """Hand a LIVE intent to the live sink, and keep score."""
@@ -735,7 +736,16 @@ def trend_drift(closes, length, lookback, sigma):
     return (now - then) / float(sigma)
 
 
-def judge_filters(p, md, stats, closes, cost_in):
+#: The calm filter reads 1-hour bars of each leg.
+CALM_BAR_MIN = 60
+
+
+#: How far the legs' price ratio has moved over a lookback - measured in
+#: `algofilters`, read here by the calm filter.
+calm_move = algofilters.calm_move
+
+
+def judge_filters(p, md, stats, closes, cost_in, calm=None):
     """The filters' readings for the panel, and the entry check.
 
     Read at the z an entry would be taken at for the panel, so its
@@ -743,6 +753,9 @@ def judge_filters(p, md, stats, closes, cost_in):
     when a stretch confirms. A filter that cannot be priced BLOCKS.
     One function for the live Algo and the backtest, so the backtest
     judges exactly what the live one would.
+
+    `calm` is the legs' ratio move (`calm_move`), read by the caller off
+    the legs' own history - None while it is not measured.
     """
     cost_in = cost_in or {}
     qty = p['algo_qty']
@@ -801,6 +814,16 @@ def judge_filters(p, md, stats, closes, cost_in):
                 return (f"trend: the middle FELL {abs(drift):.1f}σ in the "
                         f"last {p['trend_lookback_min']:g} min — no L to H "
                         f"against it")
+        if p['calm_on']:
+            moved = (calm or {}).get('moved_pct')
+            if moved is None:
+                return (f"calm filter: the {p['calm_days']:g}-day move of "
+                        f"the two legs is not measured yet")
+            if abs(moved) >= p['calm_pct']:
+                return (f"calm filter: the legs moved {moved:+.1f}% against "
+                        f"each other in {p['calm_days']:g} days (limit "
+                        f"{p['calm_pct']:g}%) — no new trade until it "
+                        f"calms")
         if p['prob_on']:
             verdict = prob_at(z)
             if not verdict['ok']:
@@ -839,6 +862,13 @@ def judge_filters(p, md, stats, closes, cost_in):
         'trend': {'on': p['trend_on'], 'drift_sigma': drift,
                   'state': direction, 'limit': p['trend_sigma'],
                   'lookback_min': p['trend_lookback_min']},
+        'calm': {'on': p['calm_on'],
+                 'moved_pct': (calm or {}).get('moved_pct'),
+                 'limit': p['calm_pct'], 'days': p['calm_days'],
+                 'state': (None if (calm or {}).get('moved_pct') is None
+                           else ('MOVING' if abs(calm['moved_pct'])
+                                 >= p['calm_pct'] else 'CALM')),
+                 'note': (calm or {}).get('note')},
         'half_life_candles': hl_candles,
         'half_life_minutes': hl_minutes,
         'half_life_band': [p['half_life_min_min'],
