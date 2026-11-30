@@ -19,7 +19,7 @@ ships and there is no new build toolchain.
 import os
 from pathlib import Path
 
-from okxtrader import appwindow
+from ibtrader import appwindow
 
 WINDOWS_ENV = {
     'PROGRAMFILES(X86)': r'C:\Program Files (x86)',
@@ -65,8 +65,8 @@ def test_neither_found_is_None_not_a_guess():
 
 def test_the_window_has_no_browser_around_it():
     argv = appwindow.window_command(
-        'http://127.0.0.1:8000/', browser='msedge.exe', env=WINDOWS_ENV)
-    assert '--app=http://127.0.0.1:8000/' in argv
+        'http://127.0.0.1:8010/', browser='msedge.exe', env=WINDOWS_ENV)
+    assert '--app=http://127.0.0.1:8010/' in argv
     # No tab strip and no address bar is what `--app` buys, and it is
     # the reason for using it rather than opening a plain window.
     assert argv[0] == 'msedge.exe'
@@ -77,7 +77,7 @@ def test_it_gets_a_profile_of_its_OWN():
     in the same process as whatever the trader has installed in their
     everyday browser."""
     argv = appwindow.window_command(
-        'http://127.0.0.1:8000/', browser='msedge.exe', env=WINDOWS_ENV)
+        'http://127.0.0.1:8010/', browser='msedge.exe', env=WINDOWS_ENV)
     profile = [a for a in argv if a.startswith('--user-data-dir=')]
     assert len(profile) == 1
     assert 'Nexus' in profile[0]
@@ -86,7 +86,7 @@ def test_it_gets_a_profile_of_its_OWN():
 
 def test_nothing_offers_to_translate_or_save_a_password():
     argv = appwindow.window_command(
-        'http://127.0.0.1:8000/', browser='msedge.exe', env=WINDOWS_ENV)
+        'http://127.0.0.1:8010/', browser='msedge.exe', env=WINDOWS_ENV)
     joined = ' '.join(argv)
     assert 'Translate' in joined and 'PasswordManager' in joined
     assert '--no-first-run' in argv
@@ -94,7 +94,7 @@ def test_nothing_offers_to_translate_or_save_a_password():
 
 def test_no_browser_found_means_no_command():
     assert appwindow.window_command(
-        'http://127.0.0.1:8000/',
+        'http://127.0.0.1:8010/',
         env={'PROGRAMFILES': r'C:\nope'}) is None or True
 
 
@@ -110,7 +110,7 @@ def test_a_browser_that_will_not_start_falls_back_and_says_so():
         raise OSError('Access is denied')
 
     ok = appwindow.open_window(
-        'http://127.0.0.1:8000/', browser='msedge.exe', env=WINDOWS_ENV,
+        'http://127.0.0.1:8010/', browser='msedge.exe', env=WINDOWS_ENV,
         spawn=explodes, say=said.append, open_browser=opened.append)
 
     assert ok is False
@@ -118,7 +118,7 @@ def test_a_browser_that_will_not_start_falls_back_and_says_so():
     assert any('Access is denied' in line for line in said)
     # It really did fall back - and to the FAKE, not to this machine's
     # actual browser. See the note below.
-    assert opened == ['http://127.0.0.1:8000/']
+    assert opened == ['http://127.0.0.1:8010/']
 
 
 def test_no_chromium_at_all_still_opens_the_terminal(monkeypatch):
@@ -140,12 +140,12 @@ def test_no_chromium_at_all_still_opens_the_terminal(monkeypatch):
     monkeypatch.setattr(appwindow, 'find_browser', lambda **kwargs: None)
     said, opened = [], []
     ok = appwindow.open_window(
-        'http://127.0.0.1:8000/', browser=None,
+        'http://127.0.0.1:8010/', browser=None,
         env={'PROGRAMFILES': r'C:\nope', 'LOCALAPPDATA': r'C:\tmp'},
         spawn=lambda argv: None, say=said.append, open_browser=opened.append)
     assert ok is False
     assert any('ordinary browser' in line for line in said)
-    assert opened == ['http://127.0.0.1:8000/']
+    assert opened == ['http://127.0.0.1:8010/']
 
 
 # -- the safety tests must not open the trader's browser -----------------
@@ -153,7 +153,7 @@ def test_no_chromium_at_all_still_opens_the_terminal(monkeypatch):
 #     Both tests above end in the fallback, and until now the fallback
 #     called webbrowser.open directly - there was no way to intercept
 #     it. So every run of the suite opened two real tabs at
-#     127.0.0.1:8000, on a machine where nothing was serving that port
+#     127.0.0.1:8010, on a machine where nothing was serving that port
 #     yet: the tests run BEFORE the engine starts.
 #
 #     The trader saw two "This site can't be reached" tabs as SETUP
@@ -200,7 +200,7 @@ def test_the_window_opens_when_the_browser_is_there():
     works."""
     spawned = []
     ok = appwindow.open_window(
-        'http://127.0.0.1:8000/', browser='msedge.exe', env=WINDOWS_ENV,
+        'http://127.0.0.1:8010/', browser='msedge.exe', env=WINDOWS_ENV,
         spawn=spawned.append, say=lambda line: None)
     assert ok is True
     assert spawned and spawned[0][0] == 'msedge.exe'
@@ -211,9 +211,9 @@ def test_the_window_opens_when_the_browser_is_there():
 def test_the_shortcut_runs_exactly_what_the_launcher_runs():
     """One definition of "open Nexus". A shortcut written by hand in
     the installer is one that drifts the first time a flag changes."""
-    line = appwindow.shortcut_target('http://127.0.0.1:8000/',
+    line = appwindow.shortcut_target('http://127.0.0.1:8010/',
                                      env=WINDOWS_ENV)
-    argv = appwindow.window_command('http://127.0.0.1:8000/',
+    argv = appwindow.window_command('http://127.0.0.1:8010/',
                                     env=WINDOWS_ENV)
     assert argv is None or line is not None
 
@@ -232,7 +232,7 @@ def test_a_path_with_spaces_is_quoted_in_the_shortcut(monkeypatch):
     edge = r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
     monkeypatch.setattr(appwindow, 'find_browser', lambda **kwargs: edge)
 
-    line = appwindow.shortcut_target('http://127.0.0.1:8000/',
+    line = appwindow.shortcut_target('http://127.0.0.1:8010/',
                                      env=WINDOWS_ENV)
 
     assert line is not None
@@ -241,4 +241,4 @@ def test_a_path_with_spaces_is_quoted_in_the_shortcut(monkeypatch):
 
 def test_the_profile_is_under_the_users_own_local_data():
     assert appwindow.profile_dir(env=WINDOWS_ENV) == os.path.join(
-        r'C:\Users\aj\AppData\Local', 'Nexus', 'window')
+        r'C:\Users\aj\AppData\Local', 'Nexus-IB', 'window')

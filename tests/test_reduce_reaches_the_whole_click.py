@@ -22,9 +22,9 @@ the position open for the rest — and nothing was using it.
 
 import pytest
 
-from okxtrader.book import Book, reduce_first
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import SpreadSide
+from ibtrader.book import Book, reduce_first
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import SpreadSide
 
 BUY, SELL = SpreadSide.BUY, SpreadSide.SELL
 

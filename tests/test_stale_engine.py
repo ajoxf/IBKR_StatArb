@@ -20,8 +20,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import start                                                    # noqa: E402
-from okxtrader.config import PairConfig, TraderConfig            # noqa: E402
-from okxtrader.coordinator import Coordinator                    # noqa: E402
+from ibtrader.config import PairConfig, TraderConfig            # noqa: E402
+from ibtrader.coordinator import Coordinator                    # noqa: E402
 
 
 # -- a field this version no longer reads ---------------------------------
@@ -130,7 +130,7 @@ def test_a_good_config_has_no_problems(tmp_path):
 def test_a_key_typed_with_spaces_saves_as_the_tidy_one(tmp_path):
     """The server tidies it too, so a pair created from an older page —
     or by hand — lands under the key the ladder looks for."""
-    from okxtrader.webapp import _tidy_key
+    from ibtrader.webapp import _tidy_key
     assert _tidy_key(' XAUUSD.f | GCZ6.f ') == 'XAUUSD.f|GCZ6.f'
     assert _tidy_key('XAUUSD.f|GCZ6.f') == 'XAUUSD.f|GCZ6.f'
 
@@ -153,7 +153,7 @@ def test_the_pair_type_DIFFERENT_reads_as_RELATED(tmp_path):
 # -- an account with no leg runner ----------------------------------------
 
 def _with_accounts(config, *names):
-    from okxtrader.config import AccountConfig
+    from ibtrader.config import AccountConfig
     for i, name in enumerate(names):
         config.accounts[name] = AccountConfig(
             name, endpoint=f'127.0.0.1:{9101 + i}')
@@ -183,7 +183,7 @@ def test_recovery_is_incomplete_while_an_account_is_dark(config, legs,
     """UNKNOWN is not flat. With one account unreadable the book cannot
     be called complete, and the reconciler must not auto-close anything
     on the account it CAN read."""
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     _with_accounts(config, 'acct_a', 'acct_b')
     coordinator = Coordinator(config, {'acct_a': legs['acct_a']},
                               status_path=str(tmp_path / 'status.json'),
@@ -198,7 +198,7 @@ def test_recovery_is_incomplete_while_an_account_is_dark(config, legs,
 def test_recovery_completes_when_every_account_answers(config, legs,
                                                        tmp_path):
     """The control: the same path with both runners up."""
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     _with_accounts(config, 'acct_a', 'acct_b')
     coordinator = Coordinator(config, legs,
                               status_path=str(tmp_path / 'status.json'),

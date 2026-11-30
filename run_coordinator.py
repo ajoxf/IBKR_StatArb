@@ -13,13 +13,13 @@ import signal
 import sys
 import threading
 
-from okxtrader.commands import CommandRunner
-from okxtrader.config import TraderConfig
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader import logsetup
-from okxtrader.legs import LocalLeg
-from okxtrader.shutdown import should_close
+from ibtrader.commands import CommandRunner
+from ibtrader.config import TraderConfig
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader import logsetup
+from ibtrader.legs import LocalLeg
+from ibtrader.shutdown import should_close
 
 
 def build_legs(config):
@@ -41,7 +41,7 @@ def okx_leg(account):
     runner, no terminal. One leg object serves every pair routed to it.
     None when OKX does not answer or refuses the key — retried later by
     `leg_factory`."""
-    from okxtrader.okx_broker import OKXBroker
+    from ibtrader.okx_broker import OKXBroker
     leg = LocalLeg(OKXBroker(account, stream=True))
     if leg.connect():
         logging.info("OKX account '%s' connected (%s)", account.name,
@@ -71,7 +71,7 @@ def main():
     parser.add_argument('--status', default='status.json')
     parser.add_argument('--commands', default='commands.jsonl')
     parser.add_argument('--results', default='results.json')
-    parser.add_argument('--db', default='okxtrader.db')
+    parser.add_argument('--db', default='ibtrader.db')
     args = parser.parse_args()
 
     logging.basicConfig(

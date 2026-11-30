@@ -6,7 +6,7 @@ import calendar
 
 import pytest
 
-from okxtrader import clientbook as cb
+from ibtrader import clientbook as cb
 
 
 def at(year, month, day=10):

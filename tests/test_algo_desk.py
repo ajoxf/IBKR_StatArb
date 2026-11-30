@@ -16,11 +16,11 @@ import json
 
 import pytest
 
-from okxtrader import algo
-from okxtrader.commands import CommandRunner
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import OrderType, SpreadPosition, SpreadSide
+from ibtrader import algo
+from ibtrader.commands import CommandRunner
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import OrderType, SpreadPosition, SpreadSide
 
 T0 = 1_800_000_450.0                     # half way into a 15-minute candle
 OFFSET = 3 * 3600                        # both fake brokers run at UTC+3
@@ -303,7 +303,7 @@ def test_new_settings_restart_the_band_on_the_new_candle(config, pair, legs):
 
 
 def test_every_position_is_MANUAL_and_says_so_after_a_restart(tmp_path):
-    from okxtrader.models import MANUAL
+    from ibtrader.models import MANUAL
     position = SpreadPosition('P', 'BUY', 1.0, None, None, 1.0, 'MARKET',
                               100.0)
     assert position.source == MANUAL
@@ -318,7 +318,7 @@ def test_every_position_is_MANUAL_and_says_so_after_a_restart(tmp_path):
 
 @pytest.fixture
 def web(tmp_path):
-    from okxtrader.webapp import create_app
+    from ibtrader.webapp import create_app
     paths = {name: str(tmp_path / name) for name in
              ('status.json', 'commands.jsonl', 'results.json', 'config.json',
               'trader.db')}

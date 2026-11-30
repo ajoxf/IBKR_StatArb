@@ -6,15 +6,15 @@ import types
 
 import pytest
 
-from okxtrader.config import PairConfig
-from okxtrader.executor import PairExecutor
-from okxtrader.legs import LocalLeg
-from okxtrader.maker import MakerFills, passive_price
-from okxtrader.models import SpreadSide
-from okxtrader.okx_api import OKXClient
-from okxtrader.okx_broker import OKXBroker
-from okxtrader.okx_sim import SimOKX
-from okxtrader.spread import compute_spread
+from ibtrader.config import PairConfig
+from ibtrader.executor import PairExecutor
+from ibtrader.legs import LocalLeg
+from ibtrader.maker import MakerFills, passive_price
+from ibtrader.models import SpreadSide
+from ibtrader.okx_api import OKXClient
+from ibtrader.okx_broker import OKXBroker
+from ibtrader.okx_sim import SimOKX
+from ibtrader.spread import compute_spread
 
 
 class Clock:
@@ -46,7 +46,7 @@ def desk(tmp_path):
             'volume_step': info.volume_step, 'volume_min': info.volume_min,
             'volume_max': info.volume_max})
     clock = Clock()
-    from okxtrader.config import TraderConfig
+    from ibtrader.config import TraderConfig
     config = TraderConfig(pairs={pair.key: pair})
     # One slice: these tests are of the fill itself; slicing has its
     # own below.
@@ -286,8 +286,8 @@ def test_cancel_pulls_both_legs(desk):
 def test_commission_is_priced_from_the_vip_tier(desk):
     """The ladder's commission comes from OKX's own fee for this account:
     maker at both ends under the W3 fill, taker under crossing."""
-    from okxtrader import config as cfg_module
-    from okxtrader.coordinator import Coordinator
+    from ibtrader import config as cfg_module
+    from ibtrader.coordinator import Coordinator
     fake = types.SimpleNamespace(legs={'okx': desk.leg}, maker=desk.maker,
                                  _actual_fee_bps=lambda pair, leg, c: None)
     desk.maker.config = {'FILL_STYLE': 'maker'}
@@ -311,7 +311,7 @@ def test_commission_is_priced_from_the_vip_tier(desk):
 def test_the_tp_is_priced_on_the_fees_the_ladder_actually_pays(desk):
     """With enough of its own fills, a leg's B/E and TP are priced at
     the rate it ACTUALLY paid - held between maker and taker."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     md = desk.md()
     desk.maker.config = {'FILL_STYLE': 'maker'}
     for paid, used in ((4.2, 4.2), (1.0, 2.0), (9.0, 5.0)):
@@ -326,7 +326,7 @@ def test_the_tp_is_priced_on_the_fees_the_ladder_actually_pays(desk):
 
 
 def test_the_actual_fee_rate_is_read_from_the_ladders_own_fills():
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     now = 2_000_000_000.0
     # Leg A: two fills of 10 lots at 60,000 (0.01 BTC a lot): $12,000
     # traded, $5.04 paid: 4.2 bp. Leg B's fills are not counted for A.
@@ -359,7 +359,7 @@ def _open(desk):
 
 @pytest.fixture
 def closes(desk):
-    from okxtrader.maker import MakerCloses
+    from ibtrader.maker import MakerCloses
     # One slice: these are tests of the close itself; sliced closes
     # have their own below.
     mc = MakerCloses({'MAKER_SLICES': 1}, {'okx': desk.leg},
@@ -507,7 +507,7 @@ def test_a_take_profit_close_is_held_to_its_level(desk, closes):
     """Live: a take-profit at -8.85 closed, as maker, at -10.03 - the
     closing orders followed the spread back down. Held to its level,
     the close rests where the spread IS the target, and never worse."""
-    from okxtrader.spread import executable_spread
+    from ibtrader.spread import executable_spread
     position = _open(desk)
     md = desk.md()
     closing = executable_spread(md, position.side, closing=True)
@@ -526,7 +526,7 @@ def test_a_take_profit_close_is_held_to_its_level(desk, closes):
 
 
 def test_a_held_take_profit_not_filled_leaves_the_position_open(desk, closes):
-    from okxtrader.spread import executable_spread
+    from ibtrader.spread import executable_spread
     position = _open(desk)
     md = desk.md()
     closing = executable_spread(md, position.side, closing=True)
@@ -672,7 +672,7 @@ def test_one_leg_of_a_slice_alone_crosses_only_that_slice(desk):
 def test_a_small_order_is_cut_into_fewer_slices():
     """A slice is never under a leg's minimum: 1 lot of a 1-lot-minimum
     leg cannot be cut in three."""
-    from okxtrader.maker import MakerFills, MakerLeg, MakerJob
+    from ibtrader.maker import MakerFills, MakerLeg, MakerJob
     m = MakerFills({'MAKER_SLICES': 3}, {}, None)
     pair = types.SimpleNamespace(meta_a={'volume_step': 1, 'volume_min': 1},
                                  meta_b={'volume_step': 1, 'volume_min': 1},
@@ -852,7 +852,7 @@ def test_by_default_an_algo_entry_rests_both_legs_and_says_five_seconds(
     both are maker when both fill - the desk's fill as it was."""
     import logging
     caplog.set_level(logging.INFO)
-    from okxtrader.config import DEFAULT_SETTINGS
+    from ibtrader.config import DEFAULT_SETTINGS
     assert DEFAULT_SETTINGS['ALGO_MAKER_ONE_LEG'] is False
     started = desk.maker.start(desk.pair, SpreadSide.BUY, desk.md(), 1,
                                source='algo')

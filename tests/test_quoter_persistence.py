@@ -19,9 +19,9 @@ ghost. There is nothing to change there and this says so out loud.
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import SpreadSide
 
 
 @pytest.fixture

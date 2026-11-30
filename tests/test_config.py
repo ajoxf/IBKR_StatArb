@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from okxtrader import config as cfg
+from ibtrader import config as cfg
 
 
 def raw_with(**accounts):
@@ -158,7 +158,7 @@ def test_a_config_still_carrying_AutoRouting_loads_and_ignores_it():
     that still says `auto_route: true` on its pairs and
     `AUTO_ROUTE_ENABLED: true` in its settings — and must still load,
     with nothing armed by either."""
-    from okxtrader.config import PairConfig
+    from ibtrader.config import PairConfig
     pair = PairConfig.from_dict('A|B', {'name': 'A vs B', 'auto_route': True})
     assert not hasattr(pair, 'auto_route')
     assert 'auto_route' not in pair.to_dict()

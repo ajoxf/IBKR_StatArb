@@ -17,10 +17,10 @@ What these hold the engine to, each beside a CONTROL:
 
 import pytest
 
-from okxtrader.commands import CommandRunner
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import ALGO_SOURCE, MANUAL, OrderType, SpreadSide
+from ibtrader.commands import CommandRunner
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import ALGO_SOURCE, MANUAL, OrderType, SpreadSide
 
 from test_algo_desk import QUIET, Clock, give_history
 
@@ -453,14 +453,14 @@ class FakeFollowerBroker:
         return types.SimpleNamespace(volume_step=0.01, volume_min=0.01)
 
     def send_market_order(self, symbol, side, volume, **kw):
-        from okxtrader.okx_broker import OrderResult
+        from ibtrader.okx_broker import OrderResult
         self.next += 1
         self.sent.append((symbol, side.value, volume))
         return OrderResult(True, executed_price=1.0, ticket=self.next,
                            volume=volume)
 
     def close_position_ticket(self, symbol, ticket, volume, side, **kw):
-        from okxtrader.okx_broker import OrderResult
+        from ibtrader.okx_broker import OrderResult
         self.closed.append((symbol, ticket, volume))
         return OrderResult(True, ticket=ticket, volume=volume)
 
@@ -469,7 +469,7 @@ def test_the_mirror_follows_a_LIVE_trade_in_and_out(ready, tmp_path):
     """The Algo opens a trade: each follower gets the same spread at its
     multiple. The trade closes: so does the copy. The desk's own book is
     the desk's alone."""
-    from okxtrader import mirror as m
+    from ibtrader import mirror as m
     config, pair, legs = ready
     clock = Clock()
     coordinator = engine(config, legs, clock=clock)

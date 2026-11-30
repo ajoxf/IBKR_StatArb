@@ -3,7 +3,7 @@
 import types
 from datetime import datetime
 
-from okxtrader.session import PairSession
+from ibtrader.session import PairSession
 
 LATE = datetime(2026, 11, 21, 23, 30)          # a Saturday, late
 

@@ -211,7 +211,7 @@ def test_a_second_launcher_refuses_the_port_instead_of_being_invisible(
     # Windows holds exactly `backlog`. The second probe could not
     # complete, port_in_use answered False, and main() went on to start
     # a REAL engine in the tmp directory: a web child that cannot import
-    # okxtrader, restarted forever on a backoff that caps at 30s. That
+    # ibtrader, restarted forever on a backoff that caps at 30s. That
     # is the fourteen minutes the suite appeared to hang for.
     #
     # A real second instance is a running server that accepts, so its

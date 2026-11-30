@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from okxtrader import config as cfg
-from okxtrader.webapp import create_app
+from ibtrader import config as cfg
+from ibtrader.webapp import create_app
 
-STATIC = Path(__file__).resolve().parent.parent / 'okxtrader' / 'static'
-TEMPLATES = Path(__file__).resolve().parent.parent / 'okxtrader' / 'templates'
+STATIC = Path(__file__).resolve().parent.parent / 'ibtrader' / 'static'
+TEMPLATES = Path(__file__).resolve().parent.parent / 'ibtrader' / 'templates'
 
 
 @pytest.fixture
@@ -366,7 +366,7 @@ def test_a_typo_is_not_quietly_saved_as_a_new_setting(client, paths):
 def test_the_engine_publishes_what_a_click_will_do(config, legs, tmp_path):
     """The UI arms itself from the ENGINE's answer, never from its own
     idea of what was last selected."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     coordinator = Coordinator(config, legs, sleep=lambda s: None)
     coordinator.start()
     coordinator.poll_once()
@@ -384,8 +384,8 @@ def test_margin_is_reported_per_account_and_the_weakest_one_is_named(
         config, legs, tmp_path):
     """With two brokers there is no combined margin: each posts its own,
     and a pair can only be carried by the WEAKER of the two."""
-    from okxtrader.coordinator import Coordinator
-    from okxtrader.models import SpreadSide
+    from ibtrader.coordinator import Coordinator
+    from ibtrader.models import SpreadSide
     coordinator = Coordinator(config, legs, sleep=lambda s: None)
     coordinator.start()
     coordinator.poll_once()
@@ -411,7 +411,7 @@ def test_margin_is_reported_per_account_and_the_weakest_one_is_named(
 
 def test_a_tight_account_is_flagged_against_the_level_you_set(config, legs):
     from types import SimpleNamespace
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     coordinator = Coordinator(config, legs, sleep=lambda s: None)
     coordinator.start()
     # Leg B is nearly out of margin; leg A is fine.
@@ -431,7 +431,7 @@ def test_a_tight_account_is_flagged_against_the_level_you_set(config, legs):
 
 
 def test_an_account_that_cannot_be_read_is_unknown_not_funded(config, legs):
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     coordinator = Coordinator(config, legs, sleep=lambda s: None)
     coordinator.start()
     legs['acct_a'].account_info = lambda: None
@@ -474,7 +474,7 @@ def test_the_snapshot_is_only_re_read_when_it_has_actually_changed(
     failed on the one operating system it is about.
     """
     import time as clock
-    from okxtrader import atomicfile
+    from ibtrader import atomicfile
     write_status(paths)
     first = client.get('/api/status').get_json()
 
@@ -525,7 +525,7 @@ def test_the_desk_never_runs_flasks_debugger_whatever_the_env_says(
     """An old Stat_Arb_W3 .env sets FLASK_DEBUG=true, and Flask obeys
     that by itself unless told otherwise."""
     import sys
-    from okxtrader import webapp
+    from ibtrader import webapp
     monkeypatch.setenv('FLASK_DEBUG', 'true')
     seen = {}
     monkeypatch.setattr('flask.Flask.run',

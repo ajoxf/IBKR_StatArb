@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-from okxtrader import analysis
-from okxtrader.database import Store
-from okxtrader.webapp import create_app
+from ibtrader import analysis
+from ibtrader.database import Store
+from ibtrader.webapp import create_app
 
 NOW = 1_800_000_000.0          # a UTC instant
 OFFSET = 2 * 3600              # the broker runs at UTC+2

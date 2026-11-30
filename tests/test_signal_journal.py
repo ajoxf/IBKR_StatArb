@@ -29,9 +29,9 @@ import sqlite3
 
 import pytest
 
-from okxtrader import algo as algo_module, shadow as shadow_module
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
+from ibtrader import algo as algo_module, shadow as shadow_module
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
 
 from test_algo_desk import QUIET, Clock, block, give_history
 
@@ -230,7 +230,7 @@ def test_a_stale_feed_is_not_traded(config, pair, legs, tmp_path,
     traded straight through it."""
     desk = Desk(config, pair, legs, tmp_path, edge_on=False, **REENTRY)
     desk.push(HOME, ARM)
-    import okxtrader.coordinator as coordinator_module
+    import ibtrader.coordinator as coordinator_module
     monkeypatch.setattr(coordinator_module, 'stale_quote',
                         lambda md, age: 'leg B (GC1226): 15.2s old')
     [body] = desk.push(WINDOW)
@@ -246,7 +246,7 @@ def test_CONTROL_and_when_the_feed_comes_back_the_entry_counts(
     the entry that follows is what the Algo did."""
     desk = Desk(config, pair, legs, tmp_path, edge_on=False, **REENTRY)
     desk.push(HOME, ARM)
-    import okxtrader.coordinator as coordinator_module
+    import ibtrader.coordinator as coordinator_module
     real = coordinator_module.stale_quote
     monkeypatch.setattr(coordinator_module, 'stale_quote',
                         lambda md, age: 'leg B (GC1226): 15.2s old')

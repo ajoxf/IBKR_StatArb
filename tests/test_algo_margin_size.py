@@ -4,8 +4,8 @@ and OKX's leverage - rounded down, so a trade never ties up more."""
 
 import pytest
 
-from okxtrader import algo
-from okxtrader.coordinator import Coordinator
+from ibtrader import algo
+from ibtrader.coordinator import Coordinator
 
 
 def test_the_qty_a_total_margin_buys_rounded_down():

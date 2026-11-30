@@ -8,10 +8,10 @@ import types
 
 import pytest
 
-from okxtrader.models import MAGIC_NUMBER, OrderSide
-from okxtrader.okx_api import OKXClient, OKXError
-from okxtrader.okx_broker import OKXBroker, fmt_price, fmt_size
-from okxtrader.okx_sim import SimOKX
+from ibtrader.models import MAGIC_NUMBER, OrderSide
+from ibtrader.okx_api import OKXClient, OKXError
+from ibtrader.okx_broker import OKXBroker, fmt_price, fmt_size
+from ibtrader.okx_sim import SimOKX
 
 
 @pytest.fixture
@@ -207,7 +207,7 @@ def test_okx_fills_reach_the_journal(broker, tmp_path):
     """The journal keeps DEAL rows only. An OKX fill labelled with its
     instrument type was silently skipped, and the Fills tab stayed
     empty with trades on."""
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     broker.send_market_order('BTC-USDT-SWAP', OrderSide.SELL, 0.2,
                              comment='LADDER-X:A')
     rows = broker.order_log(1)

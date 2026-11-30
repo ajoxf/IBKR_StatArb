@@ -14,7 +14,7 @@ import logging
 import re
 from pathlib import Path
 
-from okxtrader import logsetup
+from ibtrader import logsetup
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def _clean():
     logger = logging.getLogger()
     for handler in list(logger.handlers):
-        if getattr(handler, '_okxtrader_log', None):
+        if getattr(handler, '_ibtrader_log', None):
             logger.removeHandler(handler)
             handler.close()
 
@@ -143,7 +143,7 @@ def test_every_process_writes_one():
     sources = {
         'start.py': "logsetup.setup('launcher')",
         'run_coordinator.py': "logsetup.setup('coordinator')",
-        'okxtrader/webapp.py': "logsetup.setup('web')",
+        'ibtrader/webapp.py': "logsetup.setup('web')",
     }
     for name, expected in sources.items():
         text = (ROOT / name).read_text(encoding='utf-8')

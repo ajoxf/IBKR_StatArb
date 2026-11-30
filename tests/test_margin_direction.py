@@ -8,9 +8,9 @@ figure.
 
 import pytest
 
-from okxtrader import telegram as tg
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import OrderType, SpreadPosition
+from ibtrader import telegram as tg
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import OrderType, SpreadPosition
 
 
 @pytest.fixture

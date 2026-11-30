@@ -20,8 +20,8 @@ import logging
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import OrderSide, SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import OrderSide, SpreadSide
 
 
 @pytest.fixture

@@ -9,7 +9,7 @@ a NUMBER, beside the market, that a trader would act on.
 
 import pytest
 
-from okxtrader import carry
+from ibtrader import carry
 
 
 def meta(symbol='X', bid=100.0, ask=100.1, contract=100.0, tick=0.01,
@@ -252,8 +252,8 @@ def test_the_ladder_gets_a_fair_spread_from_the_brokers_own_swaps(
     """End to end: MT5's swap fields travel with their MODE, the
     coordinator prices both directions, and the panel gets a number it
     can show beside the two executable prices."""
-    from okxtrader.carry import SWAP_CURRENCY_SYMBOL
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.carry import SWAP_CURRENCY_SYMBOL
+    from ibtrader.coordinator import Coordinator
     spot, future = gold_symbols
     for symbol, rate in ((spot, -1.20), (future, -0.40)):
         symbol.swap_long = rate
@@ -281,7 +281,7 @@ def test_a_symbol_with_no_swap_mode_shows_the_reason_not_a_zero(
         config, pair, legs):
     """The control on the same path: nothing reported, nothing shown —
     and the panel says which symbol could not be priced."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     pair.expiry = '2026-09-26'
     coordinator = Coordinator(config, legs)
     coordinator.start()
@@ -300,7 +300,7 @@ def test_the_carry_inputs_apply_without_a_restart(config, pair, legs,
     restart is what put "an assets change requires a restart" ten lines
     above a live trade while the values sat saved and correct."""
     import json
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     path = tmp_path / 'config.json'
     path.write_text(json.dumps({'pairs': {pair.key: {'expiry': None}}}))
     config.path = str(path)
@@ -326,7 +326,7 @@ def test_a_config_that_did_not_change_is_not_re_read(config, pair, legs,
     """The control: a watcher that opens the file every poll is a
     watcher that costs a syscall three times a second for nothing."""
     import json
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     path = tmp_path / 'config.json'
     path.write_text(json.dumps({'pairs': {pair.key: {'expiry': None}}}))
     config.path = str(path)
@@ -344,7 +344,7 @@ def test_each_ladder_prices_its_own_exit(config, pair, legs):
     commissions and held for different lengths of time. One set of
     numbers covering both is a set that is wrong for at least one of
     them — so the ladder's own value wins over the system default."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     config.settings['COMMISSION_PER_LOT_A'] = 2.0
     config.settings['COMMISSION_PER_LOT_B'] = 2.0
     pair.clip_lots_a = pair.clip_lots_b = 0.1
@@ -380,7 +380,7 @@ def test_the_per_ladder_settings_apply_without_a_restart(config, pair, legs,
     what lets one form both persist a setting and change the ladder in
     front of the trader."""
     import json
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     path = tmp_path / 'config.json'
     path.write_text(json.dumps({'pairs': {pair.key: {}}}))
     config.path = str(path)
@@ -410,8 +410,8 @@ def test_the_engine_publishes_the_fair_window_setting(config, pair, legs,
     save reports success and nothing happens, which is the exact shape
     of the fault this test exists to catch.
     """
-    from okxtrader.commands import CommandRunner
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.commands import CommandRunner
+    from ibtrader.coordinator import Coordinator
     coordinator = Coordinator(config, legs, sleep=lambda s: None)
     coordinator.start()
     coordinator.poll_once()

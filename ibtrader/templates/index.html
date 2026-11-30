@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Nexus</title>
+<title>NEXUS IB</title>
 <!-- Everything is self-hosted. A blocked CDN has already taken a
      trading UI down once, and the dialog that reports "could not save"
      must work when the network is what failed. -->
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='ladder.css') }}?v={{ asset_version }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='okx.css') }}?v={{ asset_version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='desk.css') }}?v={{ asset_version }}">
 </head>
 <body>
 
@@ -21,14 +21,14 @@
 
      One title-bar height and no more. Every pixel spent here is a
      pixel off the ladders. -->
-<div id="brand" title="Nexus — spread terminal">
+<div id="brand" title="NEXUS IB — futures spread signals">
   <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
     <rect x="6.5" y="10.9" width="11" height="2.2" fill="#1c1c1c"/>
     <circle cx="7" cy="12" r="3.4" fill="#5a9bd8"/>
     <circle cx="17" cy="12" r="3.4" fill="#c0342f"/>
   </svg>
-  <span class="brand-name">NEXUS</span>
-  <span class="brand-note">spread terminal</span>
+  <span class="brand-name">NEXUS IB</span>
+  <span class="brand-note">futures spread signals</span>
   <!-- When to expect the market to move: each big centre's open, and
        New York's settlement. Filled by sessions.js; display only. -->
   <span id="mkt-strip"></span>

@@ -4,9 +4,9 @@ before anything is allowed to rest.
 
 import pytest
 
-from okxtrader.executor import PairExecutor, mark_position, slippage
-from okxtrader.models import OrderSide, SpreadSide
-from okxtrader.spread import compute_spread
+from ibtrader.executor import PairExecutor, mark_position, slippage
+from ibtrader.models import OrderSide, SpreadSide
+from ibtrader.spread import compute_spread
 
 
 def snapshot(pair, legs):
@@ -17,7 +17,7 @@ def snapshot(pair, legs):
 
 def resolved(pair, legs):
     """The metadata the coordinator reads out of MT5 at startup."""
-    from okxtrader.coordinator import _meta_from_report
+    from ibtrader.coordinator import _meta_from_report
     pair.meta_a = _meta_from_report(
         legs['acct_a'].symbol_report(pair.symbol_a))
     pair.meta_b = _meta_from_report(
@@ -232,7 +232,7 @@ def test_a_close_the_broker_did_not_price_is_unmeasured_not_zero():
     """Half a spread is not a spread. With one leg's close price
     missing, there is no exit price to report and no slippage to
     measure — and neither is invented."""
-    from okxtrader.executor import closed_spread
+    from ibtrader.executor import closed_spread
 
     priced = {'a': {'closed': [{'volume': 0.1, 'price': 100.0}]},
               'b': {'closed': [{'volume': 0.1, 'price': 105.0}]}}
@@ -245,7 +245,7 @@ def test_a_close_the_broker_did_not_price_is_unmeasured_not_zero():
 def test_a_ticket_closed_in_pieces_is_volume_weighted():
     """A partial close at one price and the rest at another is one exit
     at the weighted average — not at whichever piece went last."""
-    from okxtrader.executor import closed_spread
+    from ibtrader.executor import closed_spread
 
     results = {'a': {'closed': [{'volume': 0.1, 'price': 100.0},
                                 {'volume': 0.3, 'price': 104.0}]},

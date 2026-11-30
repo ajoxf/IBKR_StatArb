@@ -8,9 +8,9 @@ on a book that lied to it. These are the tests that stop that.
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import SpreadSide
 
 
 def engine(config, legs, path, **kwargs):

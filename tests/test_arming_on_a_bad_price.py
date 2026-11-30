@@ -17,8 +17,8 @@ Every guard here has its control.
 
 import pytest
 
-from okxtrader import algo
-from okxtrader.coordinator import Coordinator, priced
+from ibtrader import algo
+from ibtrader.coordinator import Coordinator, priced
 
 
 STATS = {'ready': True, 'count': 20, 'needed': 20, 'mean': 10.0,

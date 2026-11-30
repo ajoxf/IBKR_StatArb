@@ -11,7 +11,7 @@ import urllib.error
 
 import pytest
 
-from okxtrader import telegram as tg
+from ibtrader import telegram as tg
 
 ME, STRANGER = 111, 999
 KEY = 'USOILZ6.c|UKOILZ26.p'
@@ -583,7 +583,7 @@ def test_the_daily_summary_is_sent_once_at_the_cutoff(bot):
 
 @pytest.fixture
 def web(tmp_path):
-    from okxtrader.webapp import create_app
+    from ibtrader.webapp import create_app
     paths = {n: str(tmp_path / n) for n in ('status.json', 'commands.jsonl',
                                             'results.json', 'config.json',
                                             'db.sqlite')}
@@ -596,7 +596,7 @@ def web(tmp_path):
 
 
 def test_the_bot_passes_the_screen_lock_with_its_secret(web, monkeypatch):
-    from okxtrader import screenlock
+    from ibtrader import screenlock
     # A machine with no PIN is never locked: give this one a PIN.
     monkeypatch.setenv(screenlock.PIN_ENV_KEY,
                        screenlock.hash_pin('1234', iterations=1))
@@ -1161,7 +1161,7 @@ def test_balance_lists_okx_positions_with_their_liquidation(bot):
 def test_status_names_all_three_fills():
     """Every Fill but 'maker' used to read 'taker (both legs at
     market)' - a Maker + taker ladder included."""
-    from okxtrader import telegram as tg
+    from ibtrader import telegram as tg
     import inspect
     source = inspect.getsource(tg)
     for words in ('maker both legs', 'maker + taker', 'taker both legs'):
@@ -1171,7 +1171,7 @@ def test_status_names_all_three_fills():
 def test_a_trade_exit_says_when_its_close_was_sent_and_how_long_it_took():
     """'Orders at - / Latency -' on every exit: the close's send time
     was not kept. It is now (exit_sent_at)."""
-    from okxtrader import telegram as tg
+    from ibtrader import telegram as tg
     record = {'position': {'side': 'BUY', 'opened_at': 1000.0,
                            'closed_at': 1062.25, 'exit_sent_at': 1060.0,
                            'entry_spread': -12.0, 'exit_spread': -10.0,
@@ -1188,7 +1188,7 @@ def test_a_maker_entry_keeps_the_z_its_signal_was_taken_at():
     """The Algo's maker entries reported 'Z-score -': the position
     arrives later, and the z was only kept for one booked on the spot."""
     import types
-    from okxtrader.algodesk import AlgoDesk
+    from ibtrader.algodesk import AlgoDesk
     desk = AlgoDesk.__new__(AlgoDesk)
     run = types.SimpleNamespace(mine=set(), entry_z={}, pending_z=-1.52)
     desk._runs = {'K': run}
@@ -1200,7 +1200,7 @@ def test_a_webhook_on_the_bot_is_cleared_so_commands_are_read():
     """Live: alerts arrived, every command went unanswered. A webhook
     on the bot makes Telegram refuse getUpdates (409), while sending
     still works. The bot clears it and reads commands again."""
-    from okxtrader import telegram as tg
+    from ibtrader import telegram as tg
 
     class Api:
         def __init__(self):
@@ -1227,7 +1227,7 @@ def test_a_webhook_on_the_bot_is_cleared_so_commands_are_read():
 
 
 def test_another_program_on_the_same_bot_is_named_in_the_log(caplog):
-    from okxtrader import telegram as tg
+    from ibtrader import telegram as tg
 
     class Api:
         def call(self, method, **p):

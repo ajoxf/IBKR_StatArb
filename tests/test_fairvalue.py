@@ -10,7 +10,7 @@ from datetime import date, datetime
 
 import pytest
 
-from okxtrader import fairvalue
+from ibtrader import fairvalue
 
 
 def test_fair_value_is_the_carry_to_expiry():
@@ -76,7 +76,7 @@ def test_the_days_are_counted_on_the_brokers_calendar(config, pair, legs):
     """A contract expires on the broker's day, not on this machine's,
     and on a box hours away those are different dates for part of every
     day. The coordinator passes the broker's clock in."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     pair.expiry = '2026-09-26'
     coordinator = Coordinator(config, legs)
     coordinator.session_clock.now = lambda: datetime(2026, 9, 25, 23, 0)
@@ -99,8 +99,8 @@ def test_two_accounts_that_are_secretly_one_terminal_refuse_an_entry(
     terminal path on both is enough. The config then says "two accounts"
     while every order lands on one login, the margin is one pool nobody
     is watching, and nothing on the screen looks wrong."""
-    from okxtrader.coordinator import Coordinator
-    from okxtrader.models import SpreadSide
+    from ibtrader.coordinator import Coordinator
+    from ibtrader.models import SpreadSide
     coordinator = Coordinator(config, legs)
     # Refusing is OFF by default — one account carrying both legs is an
     # ordinary spread, and only the desk knows which of the two this
@@ -125,9 +125,9 @@ def test_two_accounts_that_are_secretly_one_terminal_refuse_an_entry(
 def test_two_separate_accounts_trade_normally(config, pair, legs):
     """The control. Without it this test would pass on a system that
     refuses every click."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     coordinator = Coordinator(config, legs)
-    from okxtrader.models import SpreadSide
+    from ibtrader.models import SpreadSide
     coordinator.poll_once()
 
     answer = coordinator.click(pair.key, SpreadSide.BUY,
@@ -140,7 +140,7 @@ def test_two_separate_accounts_trade_normally(config, pair, legs):
 
 
 def test_the_same_account_is_named_on_the_screen(config, pair, legs):
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     coordinator = Coordinator(config, legs)
     for leg in legs.values():
         leg.broker.login = 100006
@@ -157,8 +157,8 @@ def test_one_account_trading_both_legs_is_ordinary_and_allowed(config, pair,
     a hedging account holds both sides at once. Configured deliberately
     — both legs pointed at the same account — it trades like any other
     pair, and the two-accounts-one-terminal check must not touch it."""
-    from okxtrader.coordinator import Coordinator
-    from okxtrader.models import SpreadSide
+    from ibtrader.coordinator import Coordinator
+    from ibtrader.models import SpreadSide
     from tests.conftest import FakeSymbol       # noqa: F401  (path shim)
 
     broker = legs['acct_a'].broker
@@ -183,8 +183,8 @@ def test_by_default_it_is_said_and_not_refused(config, pair, legs):
     goes. Which of the two situations this is, is the desk's to say —
     and a screen that refuses on its own guess would have stopped a
     legitimate spread from trading at all."""
-    from okxtrader.coordinator import Coordinator
-    from okxtrader.models import SpreadSide
+    from ibtrader.coordinator import Coordinator
+    from ibtrader.models import SpreadSide
     coordinator = Coordinator(config, legs)
     for leg in legs.values():
         leg.broker.login = 100006

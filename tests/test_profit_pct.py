@@ -5,7 +5,7 @@ both legs' notional. Unmeasured is not zero: no margin, no %.
 
 import pytest
 
-from okxtrader import analysis
+from ibtrader import analysis
 
 
 def trip(pnl=124.30, margin=1740.0, qty=1.0, source='terminal',

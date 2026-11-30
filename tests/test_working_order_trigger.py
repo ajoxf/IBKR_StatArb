@@ -10,9 +10,9 @@ its level, and both legs cross at market together.
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import OrderState, OrderType, SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import OrderState, OrderType, SpreadSide
 
 
 @pytest.fixture

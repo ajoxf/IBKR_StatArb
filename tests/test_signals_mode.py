@@ -6,9 +6,9 @@ each say it once. Nothing is sent. In LIVE the Algo trades it itself,
 so there is nothing to tell.
 """
 
-from okxtrader import algodesk
-from okxtrader.database import Store
-from okxtrader.models import OrderType, SpreadSide
+from ibtrader import algodesk
+from ibtrader.database import Store
+from ibtrader.models import OrderType, SpreadSide
 
 from tests.test_algo_desk import QUIET, block, engine, give_history, \
     nothing_sent

@@ -7,8 +7,8 @@ blank one is the ladder's own, never a zero.
 
 import pytest
 
-from okxtrader import algo, backtest
-from okxtrader.models import SpreadSide
+from ibtrader import algo, backtest
+from ibtrader.models import SpreadSide
 
 from test_algo_signal import feed, touch_signal
 from test_atr_levels import atr_mode

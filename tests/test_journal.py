@@ -7,9 +7,9 @@ deal id rather than by anything we invent.
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import OrderSide, SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import OrderSide, SpreadSide
 
 
 @pytest.fixture

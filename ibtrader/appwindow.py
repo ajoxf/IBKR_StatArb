@@ -72,7 +72,7 @@ def profile_dir(env=None):
     env = os.environ if env is None else env
     base = (env.get('LOCALAPPDATA') or env.get('XDG_CACHE_HOME')
             or os.path.join(os.path.expanduser('~'), '.cache'))
-    return os.path.join(base, 'Nexus', 'window')
+    return os.path.join(base, 'Nexus-IB', 'window')
 
 
 def window_command(url, browser=None, env=None):
@@ -113,7 +113,7 @@ def open_window(url, browser=None, env=None, spawn=None, say=print,
 
     That is not a tidiness point. Two tests exercise this function's
     failure paths, and both of them end here, so every run of the
-    safety tests opened two real browser tabs at 127.0.0.1:8000 — on a
+    safety tests opened two real browser tabs at 127.0.0.1:8010 — on a
     machine where nothing was serving that port yet, because the tests
     run BEFORE the engine starts. A trader watching SETUP finish got
     two 'This site can't be reached' tabs, then two more when NEXUS
@@ -162,4 +162,4 @@ def shortcut_target(url, install_dir=None, env=None):
 
 if __name__ == '__main__':                          # a manual check
     print(shortcut_target(sys.argv[1] if len(sys.argv) > 1
-                          else 'http://127.0.0.1:8000/'))
+                          else 'http://127.0.0.1:8010/'))

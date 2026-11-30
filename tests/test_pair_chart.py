@@ -9,9 +9,9 @@ import json
 
 import pytest
 
-from okxtrader import chart
-from okxtrader.coordinator import Coordinator
-from okxtrader.webapp import create_app
+from ibtrader import chart
+from ibtrader.coordinator import Coordinator
+from ibtrader.webapp import create_app
 
 from test_signal_journal import ARM, HOME, REENTRY, Desk
 
@@ -146,7 +146,7 @@ def test_a_ladder_with_nothing_yet_says_so(client):
 
 # -- 15m / 1h / 4h candles from MT5's own bars --------------------------------
 
-from okxtrader import bands  # noqa: E402
+from ibtrader import bands  # noqa: E402
 
 
 def bar(stamp, close):
@@ -246,7 +246,7 @@ def test_a_chart_that_cannot_be_drawn_says_why(engine, pair, legs):
 
 
 def test_the_screen_asks_for_it_through_the_command_log(engine, pair):
-    from okxtrader.commands import CommandRunner
+    from ibtrader.commands import CommandRunner
     assert hasattr(CommandRunner, '_do_chart_history')
 
 
@@ -287,8 +287,8 @@ def test_a_history_that_could_not_be_written_is_not_kept_or_called_done(
     minutes, 'done', while the screen drew the OLD file: a chart frozen
     hours back with nothing said. Now it says why, logs it, and the next
     ask reads OKX again."""
-    from okxtrader import atomicfile
-    from okxtrader.coordinator import Coordinator
+    from ibtrader import atomicfile
+    from ibtrader.coordinator import Coordinator
     legs['acct_a'].broker.bars[pair.symbol_a] = [
         {'time': 900 * i, 'close': 4300.0 + i} for i in range(200)]
     legs['acct_b'].broker.bars[pair.symbol_b] = [

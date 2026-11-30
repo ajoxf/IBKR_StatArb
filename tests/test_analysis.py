@@ -5,10 +5,10 @@ import ast
 
 import pytest
 
-from okxtrader import analysis
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import SpreadSide
+from ibtrader import analysis
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import SpreadSide
 
 from test_algo_desk import Clock
 
@@ -527,7 +527,7 @@ def test_the_deepest_open_drawdown_counts_each_trade_at_its_worst():
     while open and closed at -$90.64. Closed, the fall is $90.64 (2.59%
     of $3,500); while open it was $233.04 (6.66%) - the one that
     matters."""
-    from okxtrader import analysis
+    from ibtrader import analysis
     rows = [{'position_id': 'W', 'closed_at': 1.0, 'realized_pnl': 68.91,
              'trough_pnl': -5.0},
             {'position_id': 'L', 'closed_at': 2.0, 'realized_pnl': -90.64,
@@ -550,7 +550,7 @@ def test_the_stop_study_weighs_winners_cut_against_losers_stopped():
     """Three winners that dipped 0.5%, 1% and 3% of their margin, and one
     loser that went to 10% and closed at -5%. A 2% stop cuts the 3%
     winner and stops the loser at -2% instead of -5%."""
-    from okxtrader import analysis
+    from ibtrader import analysis
 
     def trade(pnl, trough, i):
         return {'position_id': f'T{i}', 'closed_at': float(i),
@@ -579,7 +579,7 @@ def test_the_stop_study_weighs_winners_cut_against_losers_stopped():
 def test_trade_no_numbers_every_closed_trade_in_the_order_it_closed():
     """#1 the first ever: over the whole record, so a trade keeps its
     number in any window. Open trades have none."""
-    from okxtrader import analysis
+    from ibtrader import analysis
     rows = [{'position_id': 'C', 'closed_at': 30.0},
             {'position_id': 'A', 'closed_at': 10.0},
             {'position_id': 'OPEN', 'closed_at': None},
@@ -635,7 +635,7 @@ def _trip(day, pnl, margin=1000.0, held=600):
 
 
 def test_performance_is_time_weighted_on_the_equity_day_by_day():
-    from okxtrader import analysis
+    from ibtrader import analysis
     # $10,000 at the start: +100 on day 0, nothing on day 1, -50 on day 2.
     trips = [_trip(0, 100.0), _trip(2, -50.0)]
     perf = analysis.performance(trips, 10_000.0, now=2 * 86400 + 7200)
@@ -653,7 +653,7 @@ def test_a_small_test_trade_weighs_what_it_risked():
     """Margin-weighted, not averaged: a -50% loss on $100 of margin and
     a +5% gain on $10,000 is +4.45% on what was risked - a simple
     average of the two would say -22.5%."""
-    from okxtrader import analysis
+    from ibtrader import analysis
     trips = [_trip(0, -50.0, margin=100.0), _trip(1, 500.0, margin=10_000)]
     perf = analysis.performance(trips, 50_000.0, now=86400 * 2)
     assert perf['margin_weighted'] == pytest.approx(4.455, abs=1e-3)
@@ -662,7 +662,7 @@ def test_a_small_test_trade_weighs_what_it_risked():
 
 
 def test_the_testing_period_is_set_aside_by_its_start():
-    from okxtrader import analysis
+    from ibtrader import analysis
     rows = [{'opened_at': 100.0, 'closed_at': 150.0, 'realized_pnl': -5.0},
             {'opened_at': 300.0, 'closed_at': 350.0, 'realized_pnl': 9.0}]
     live, test = analysis.split_track_record(rows, 200.0)

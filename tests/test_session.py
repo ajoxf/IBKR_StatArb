@@ -10,9 +10,9 @@ from datetime import datetime
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import OvernightMode, SpreadSide, TimeInForce
-from okxtrader.session import gtc_caveat, overnight_action
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import OvernightMode, SpreadSide, TimeInForce
+from ibtrader.session import gtc_caveat, overnight_action
 
 BEFORE = datetime(2026, 8, 27, 16, 54)
 AFTER = datetime(2026, 8, 27, 16, 55)

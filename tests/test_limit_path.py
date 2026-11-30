@@ -7,9 +7,9 @@ chasing its own leg's book.
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import OrderState, OrderType, SpreadSide
-from okxtrader.quoter import implied_spread, peg_price, quoting_leg
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import OrderState, OrderType, SpreadSide
+from ibtrader.quoter import implied_spread, peg_price, quoting_leg
 
 
 #: The one-leg quote (WORKING_ORDERS = QUOTE); see conftest.
@@ -304,7 +304,7 @@ def test_a_cancel_that_races_a_fill_is_hedged_not_tidied_away(engine, pair,
 
 def test_the_quoting_leg_defaults_to_the_wider_book_and_can_be_overridden(
         pair, legs):
-    from okxtrader.coordinator import _meta_from_report
+    from ibtrader.coordinator import _meta_from_report
     pair.meta_a = _meta_from_report(legs['acct_a'].symbol_report('XAUUSD_'))
     pair.meta_b = _meta_from_report(legs['acct_b'].symbol_report('GC1226'))
     assert pair.meta_b['width'] > pair.meta_a['width']
@@ -316,7 +316,7 @@ def test_the_quoting_leg_defaults_to_the_wider_book_and_can_be_overridden(
 
 def test_quoting_leg_a_prices_off_leg_b(pair, legs):
     """The mirror of the default, and the arithmetic divides by beta."""
-    from okxtrader.spread import compute_spread
+    from ibtrader.spread import compute_spread
     pair.hedge_ratio = 2.0
     md = compute_spread(pair, legs['acct_a'].tick('XAUUSD_'),
                         legs['acct_b'].tick('GC1226'), 2.0)

@@ -1,6 +1,6 @@
 """The open-P&L total must not treat an unmarkable position as zero."""
 
-from okxtrader.coordinator import Coordinator
+from ibtrader.coordinator import Coordinator
 
 
 def totals(marks):

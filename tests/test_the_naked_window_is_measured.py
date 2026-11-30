@@ -17,8 +17,8 @@ Unmeasured stays None and renders as a dash. A naked window shown as
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import SpreadSide
 
 
 #: The one-leg quote (WORKING_ORDERS = QUOTE); see conftest.
@@ -129,10 +129,10 @@ def test_it_survives_a_restart_and_is_still_there(engine, pair, legs,
                                                   tmp_path):
     """A number that vanishes at the next restart cannot be audited the
     next morning, which is when anyone asks."""
-    from okxtrader.database import Store
-    from okxtrader.models import SpreadPosition
+    from ibtrader.database import Store
+    from ibtrader.models import SpreadPosition
 
-    store = Store(str(tmp_path / 'okxtrader.db'))
+    store = Store(str(tmp_path / 'ibtrader.db'))
     coordinator = engine
     ticket = rest_one(coordinator, pair, legs)
     legs['acct_b'].broker.fill_pending(ticket)
@@ -155,7 +155,7 @@ def test_a_database_written_before_this_column_existed_still_opens(tmp_path):
     naked_ms' on the first write after an update - with a position on.
     """
     import sqlite3
-    from okxtrader.database import Store
+    from ibtrader.database import Store
 
     path = str(tmp_path / 'old.db')
     connection = sqlite3.connect(path)
@@ -183,7 +183,7 @@ def test_a_database_written_before_this_column_existed_still_opens(tmp_path):
 def test_CONTROL_the_migration_does_not_run_twice_or_lose_a_row(tmp_path):
     """The control: opening the same database again must be a no-op,
     not a second ALTER and not a rebuilt table."""
-    from okxtrader.database import Store
+    from ibtrader.database import Store
 
     path = str(tmp_path / 'again.db')
     Store(path)

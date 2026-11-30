@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from okxtrader import okx_sim
+from ibtrader import okx_sim
 
 ROOT = Path(__file__).resolve().parent.parent
 

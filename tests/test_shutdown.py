@@ -2,8 +2,8 @@
 
 import io
 
-from okxtrader.models import LegFill, OrderSide, SpreadPosition, SpreadSide
-from okxtrader.shutdown import prompt_text, should_close
+from ibtrader.models import LegFill, OrderSide, SpreadPosition, SpreadSide
+from ibtrader.shutdown import prompt_text, should_close
 
 
 def a_position():

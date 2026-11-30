@@ -9,8 +9,8 @@ import threading
 
 import pytest
 
-from okxtrader import okx_sim
-from okxtrader.webapp import create_app
+from ibtrader import okx_sim
+from ibtrader.webapp import create_app
 
 KEY, SECRET, PASS = 'k-123', 's-456', 'p-789'
 
@@ -44,7 +44,7 @@ def web(tmp_path, okx, monkeypatch):
                      command_path=str(tmp_path / 'commands.jsonl'),
                      results_path=str(tmp_path / 'results.json'),
                      config_path=str(config),
-                     db_path=str(tmp_path / 'okxtrader.db'))
+                     db_path=str(tmp_path / 'ibtrader.db'))
     client = app.test_client()
     client.url = url
     client.tmp = tmp_path

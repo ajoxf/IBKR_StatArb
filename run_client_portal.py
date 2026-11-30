@@ -17,7 +17,7 @@ The desk itself should never be opened this way.
 import argparse
 import os
 
-from okxtrader.client_portal import create_portal
+from ibtrader.client_portal import create_portal
 
 
 def main():

@@ -29,8 +29,8 @@ import logging
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import SpreadSide
 
 
 #: The one-leg quote (WORKING_ORDERS = QUOTE); see conftest.

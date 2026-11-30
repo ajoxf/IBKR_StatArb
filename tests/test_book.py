@@ -2,8 +2,8 @@
 
 import pytest
 
-from okxtrader.book import Book
-from okxtrader.models import OrderType, SpreadPosition, SpreadSide
+from ibtrader.book import Book
+from ibtrader.models import OrderType, SpreadPosition, SpreadSide
 
 
 def short(pair, quantity, opened_at):
@@ -80,9 +80,9 @@ def test_net_position_is_signed_and_the_average_is_none_when_flat(pair):
 
 
 def test_the_average_entry_is_weighted_by_quantity(pair, config, legs):
-    from okxtrader.coordinator import _meta_from_report
-    from okxtrader.executor import PairExecutor
-    from okxtrader.spread import compute_spread
+    from ibtrader.coordinator import _meta_from_report
+    from ibtrader.executor import PairExecutor
+    from ibtrader.spread import compute_spread
 
     pair.meta_a = _meta_from_report(legs['acct_a'].symbol_report(pair.symbol_a))
     pair.meta_b = _meta_from_report(legs['acct_b'].symbol_report(pair.symbol_b))

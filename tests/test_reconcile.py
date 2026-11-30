@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import OrderSide, SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import OrderSide, SpreadSide
 
 
 @pytest.fixture
@@ -18,7 +18,7 @@ def engine(config, pair, legs, tmp_path):
     cannot know what was open, and the reconciler holds its fire rather
     than call a live position an orphan.
     """
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     coordinator = Coordinator(config, legs, sleep=lambda s: None,
                               store=Store(str(tmp_path / 'test.db')))
     coordinator.start()
@@ -233,7 +233,7 @@ def test_a_position_already_there_at_startup_is_never_auto_closed(
         config, pair, legs, tmp_path):
     """A position we cannot explain is exactly the one an automatic
     close must not touch. It goes on the screen for a person instead."""
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     an_orphan(legs)                      # it is there BEFORE we start
     coordinator = Coordinator(config, legs, sleep=lambda s: None,
                               store=Store(str(tmp_path / 'test.db')))
@@ -274,8 +274,8 @@ def test_an_unclaimed_pair_can_be_adopted_and_is_then_managed(
     """For what the operator can see and we cannot: two legs that went
     on before this build. Adopted, it is marked and closable like any
     other position."""
-    from okxtrader.database import Store
-    from okxtrader.models import OrderSide
+    from ibtrader.database import Store
+    from ibtrader.models import OrderSide
     ticket_b = an_orphan(legs, 'GC1226', OrderSide.SELL, 0.1, 'acct_b')
     ticket_a = an_orphan(legs, 'XAUUSD_', OrderSide.BUY, 0.1, 'acct_a')
     coordinator = Coordinator(config, legs, sleep=lambda s: None,
@@ -300,8 +300,8 @@ def test_adopting_two_tickets_that_are_not_a_hedge_is_refused(
     """The control: adopting two positions on the SAME side would book
     a spread that does not exist and mark it against a hedge nobody
     holds."""
-    from okxtrader.database import Store
-    from okxtrader.models import OrderSide
+    from ibtrader.database import Store
+    from ibtrader.models import OrderSide
     ticket_b = an_orphan(legs, 'GC1226', OrderSide.SELL, 0.1, 'acct_b')
     ticket_a = an_orphan(legs, 'XAUUSD_', OrderSide.SELL, 0.1, 'acct_a')
     coordinator = Coordinator(config, legs, sleep=lambda s: None,
@@ -317,7 +317,7 @@ def test_adopting_two_tickets_that_are_not_a_hedge_is_refused(
 
 def test_an_unclaimed_position_can_be_closed_by_hand(config, pair, legs,
                                                       tmp_path):
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     ticket = an_orphan(legs)
     coordinator = Coordinator(config, legs, sleep=lambda s: None,
                               store=Store(str(tmp_path / 'test.db')))
@@ -358,7 +358,7 @@ def test_our_own_leg_seen_through_a_second_account_is_not_an_orphan(engine,
     """
     coordinator = engine
     pair = list(coordinator.config.pairs.values())[0]
-    from okxtrader.models import OrderType
+    from ibtrader.models import OrderType
     pair.order_type = OrderType.MARKET          # a POSITION, not an order
     answer = coordinator.click(
         pair.key, SpreadSide.BUY,
@@ -403,8 +403,8 @@ def test_an_adopted_position_appears_on_the_dashboard(config, pair, legs,
     Until it is adopted the position is only on the Reconciler tab -
     real money the screen cannot mark, ladder or Flatten. Afterwards it
     is in the pair's own row, which is what the Positions tab renders."""
-    from okxtrader.database import Store
-    from okxtrader.models import OrderSide
+    from ibtrader.database import Store
+    from ibtrader.models import OrderSide
     ticket_b = an_orphan(legs, 'GC1226', OrderSide.SELL, 0.1, 'acct_b')
     ticket_a = an_orphan(legs, 'XAUUSD_', OrderSide.BUY, 0.1, 'acct_a')
     coordinator = Coordinator(config, legs, sleep=lambda s: None,
@@ -431,8 +431,8 @@ def test_control_a_refused_adopt_leaves_the_dashboard_alone(config, pair,
                                                             legs, tmp_path):
     """The control. A refusal must not half-adopt: the position stays
     on the Reconciler tab, where a person can still close it."""
-    from okxtrader.database import Store
-    from okxtrader.models import OrderSide
+    from ibtrader.database import Store
+    from ibtrader.models import OrderSide
     ticket_b = an_orphan(legs, 'GC1226', OrderSide.SELL, 0.1, 'acct_b')
     ticket_a = an_orphan(legs, 'XAUUSD_', OrderSide.SELL, 0.1, 'acct_a')
     coordinator = Coordinator(config, legs, sleep=lambda s: None,
@@ -461,7 +461,7 @@ def test_the_snapshot_says_which_account_each_leg_trades(config, pair, legs):
 # --- The screen the operator actually uses ------------------------------
 
 APP_JS = (Path(__file__).resolve().parent.parent /
-          'okxtrader' / 'static' / 'app.js').read_text(encoding='utf-8')
+          'ibtrader' / 'static' / 'app.js').read_text(encoding='utf-8')
 
 
 def test_the_reconciler_tab_offers_both_things_it_tells_you_to_do():
@@ -502,7 +502,7 @@ def test_the_half_filled_form_survives_a_snapshot():
 #     fallen out of the book was indistinguishable from a stray
 #     position somebody opened by hand.
 
-from okxtrader.reconcile import is_ours                      # noqa: E402
+from ibtrader.reconcile import is_ours                      # noqa: E402
 
 
 def test_a_position_carrying_our_own_comment_is_ours():
@@ -527,10 +527,10 @@ def test_the_broker_reports_the_comment_at_all(tmp_path):
     fire, however correct it is. OKX's broker hands back the comment
     each order was sent with, on every position it opened."""
     import types
-    from okxtrader.models import OrderSide
-    from okxtrader.okx_api import OKXClient
-    from okxtrader.okx_broker import OKXBroker
-    from okxtrader.okx_sim import SimOKX
+    from ibtrader.models import OrderSide
+    from ibtrader.okx_api import OKXClient
+    from ibtrader.okx_broker import OKXBroker
+    from ibtrader.okx_sim import SimOKX
     sim = SimOKX(seed=5, autostart=False)
     broker = OKXBroker(types.SimpleNamespace(name='okx', demo=True),
                        client=OKXClient(transport=sim.handle),
@@ -546,8 +546,8 @@ def test_the_broker_reports_the_comment_at_all(tmp_path):
 def test_our_own_leg_is_never_auto_closed(config, pair, legs, tmp_path):
     """The whole point, end to end: a position at the broker carrying
     our comment, missing from the book, survives every strike."""
-    from okxtrader.database import Store
-    from okxtrader.models import OrderSide
+    from ibtrader.database import Store
+    from ibtrader.models import OrderSide
     ticket = an_orphan(legs, 'XAUUSD_', OrderSide.BUY, 0.1, 'acct_a',
                        comment='LADDER0001-887b:A')
     broker = legs['acct_a'].broker
@@ -588,8 +588,8 @@ def test_a_ticket_we_have_ever_held_is_never_auto_closed(config, pair, legs,
                                                           tmp_path):
     """No comment at all, no book entry - and still not closed, because
     OUR OWN records say we placed it."""
-    from okxtrader.database import Store
-    from okxtrader.models import OrderSide
+    from ibtrader.database import Store
+    from ibtrader.models import OrderSide
     store = Store(str(tmp_path / 'test.db'))
     ticket = an_orphan(legs, 'XAUUSD_', OrderSide.BUY, 0.1, 'acct_a',
                        comment='')          # an LP that drops comments
@@ -611,7 +611,7 @@ def test_control_a_ticket_that_is_not_in_our_records_is_still_an_orphan():
     """The control, and the one that keeps the reconciler useful. A
     position carrying our magic that we have never held, with no
     comment of ours, is exactly what it is for."""
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     import tempfile
     store = Store(str(Path(tempfile.mkdtemp()) / 'test.db'))
     store.remember_tickets([('acct_a', '111', 'A|B')])
@@ -624,14 +624,14 @@ def test_the_ledger_remembers_a_ticket_the_book_has_forgotten(config, pair,
                                                               legs, tmp_path):
     """The whole point. The book holding it is not the guard - the book
     is what failed. The ledger is what is left when it does."""
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     store = Store(str(tmp_path / 'test.db'))
     coordinator = Coordinator(config, legs, sleep=lambda s: None, store=store)
     coordinator.start()
     coordinator.poll_once()
     # A position in the book, by the shortest honest route: what is
     # being tested is the STAMPING, not the execution path.
-    from okxtrader.models import LegFill, OrderSide, SpreadPosition, \
+    from ibtrader.models import LegFill, OrderSide, SpreadPosition, \
         SpreadSide, OrderType
     leg_a = LegFill(pair.account_a, pair.symbol_a, OrderSide.BUY, 0.1, 100.0,
                     position_tickets=[9001])
@@ -661,6 +661,6 @@ def test_a_broken_ledger_is_not_a_claim_that_nothing_is_ours(config, pair,
         def our_tickets(self):
             raise RuntimeError('disk gone')
 
-    from okxtrader.reconcile import Reconciler
+    from ibtrader.reconcile import Reconciler
     reconciler = Reconciler(config, legs, None, None, store=Broken())
     assert reconciler.ledger() == set()

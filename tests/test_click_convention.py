@@ -5,8 +5,8 @@ and is a resting BUY. This app read the other way — asks buy — so every
 click a trader made was the opposite of the one they intended.
 """
 
-from okxtrader.commands import CommandRunner
-from okxtrader.config import DEFAULT_SETTINGS
+from ibtrader.commands import CommandRunner
+from ibtrader.config import DEFAULT_SETTINGS
 
 
 def coerce(value):
@@ -32,9 +32,9 @@ def test_control_the_three_places_that_default_it_now_agree():
     label."""
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
-    settings_js = (root / 'okxtrader' / 'static' /
+    settings_js = (root / 'ibtrader' / 'static' /
                    'settings.js').read_text(encoding='utf-8')
-    coordinator = (root / 'okxtrader' /
+    coordinator = (root / 'ibtrader' /
                    'coordinator.py').read_text(encoding='utf-8')
     assert "settings.CLICK_CONVENTION || 'TT'" in settings_js
     assert "self.config.get('CLICK_CONVENTION', 'TT')" in coordinator
@@ -45,7 +45,7 @@ def test_a_desk_that_chose_touch_keeps_it():
     """Nobody who set it deliberately is moved by the default, and a
     machine that has ever pressed Apply on the Trading pane carries its
     own value."""
-    from okxtrader.config import TraderConfig
+    from ibtrader.config import TraderConfig
     config = TraderConfig.from_raw(
         {'accounts': {}, 'pairs': {},
          'settings': {'CLICK_CONVENTION': 'TOUCH'}}, 'x.json')
@@ -81,7 +81,7 @@ def test_the_engine_never_sees_a_column():
     coordinator already decided, so sizing, hedging and execution are
     identical under either convention."""
     import inspect
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     source = inspect.getsource(Coordinator._click)
     assert "'ask'" not in source and "'bid'" not in source
 
@@ -108,7 +108,7 @@ def test_a_fresh_install_carries_it_explicitly():
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-APP_JS = (ROOT / 'okxtrader' / 'static' / 'app.js').read_text(encoding='utf-8')
+APP_JS = (ROOT / 'ibtrader' / 'static' / 'app.js').read_text(encoding='utf-8')
 
 
 def test_the_side_is_decided_in_exactly_one_place():
@@ -117,9 +117,9 @@ def test_the_side_is_decided_in_exactly_one_place():
     re-applied the convention, every click would be inverted twice and
     a desk on TT would trade TOUCH."""
     import re
-    server = (ROOT / 'okxtrader' / 'coordinator.py').read_text(
-        encoding='utf-8') + (ROOT / 'okxtrader' / 'commands.py').read_text(
-        encoding='utf-8') + (ROOT / 'okxtrader' / 'executor.py').read_text(
+    server = (ROOT / 'ibtrader' / 'coordinator.py').read_text(
+        encoding='utf-8') + (ROOT / 'ibtrader' / 'commands.py').read_text(
+        encoding='utf-8') + (ROOT / 'ibtrader' / 'executor.py').read_text(
         encoding='utf-8')
     # The server may PUBLISH it and COERCE it. It must never branch on
     # it to choose a side.
@@ -151,9 +151,9 @@ def test_a_snapshot_without_the_field_agrees_with_everything_else():
 def test_control_all_four_defaults_now_agree():
     """The control. Any one of them drifting puts a ladder back to
     trading against its own label."""
-    settings_js = (ROOT / 'okxtrader' / 'static' /
+    settings_js = (ROOT / 'ibtrader' / 'static' /
                    'settings.js').read_text(encoding='utf-8')
-    coordinator = (ROOT / 'okxtrader' /
+    coordinator = (ROOT / 'ibtrader' /
                    'coordinator.py').read_text(encoding='utf-8')
     assert DEFAULT_SETTINGS['CLICK_CONVENTION'] == 'TT'          # engine
     assert "self.config.get('CLICK_CONVENTION', 'TT')" in coordinator

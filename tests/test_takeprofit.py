@@ -9,8 +9,8 @@ to the broker from it.
 
 import pytest
 
-from okxtrader import takeprofit
-from okxtrader.models import SpreadSide
+from ibtrader import takeprofit
+from ibtrader.models import SpreadSide
 
 
 SETTINGS = {'COMMISSION_PER_LOT_A': 2.0, 'COMMISSION_PER_LOT_B': 3.0,
@@ -95,13 +95,13 @@ def test_a_zero_target_shows_break_even_alone(pair):
 
 def test_a_position_is_anchored_on_what_it_was_entered_at(pair, config, legs):
     """A take-profit that moves with the market is not a take-profit."""
-    from okxtrader.executor import PairExecutor
-    from okxtrader.coordinator import _meta_from_report
+    from ibtrader.executor import PairExecutor
+    from ibtrader.coordinator import _meta_from_report
     pair.meta_a = _meta_from_report(legs['acct_a'].symbol_report(pair.symbol_a))
     pair.meta_b = _meta_from_report(legs['acct_b'].symbol_report(pair.symbol_b))
     pair.clip_lots_a = pair.clip_lots_b = 0.1
     executor = PairExecutor(config, legs, sleep=lambda s: None)
-    from okxtrader.spread import compute_spread
+    from ibtrader.spread import compute_spread
     md = compute_spread(pair, legs['acct_a'].tick(pair.symbol_a),
                         legs['acct_b'].tick(pair.symbol_b), pair.hedge_ratio)
     position = executor.market_entry(pair, SpreadSide.BUY, md, 1.0).position
@@ -123,7 +123,7 @@ def test_the_engine_prices_the_margin_from_both_terminals(config, pair, legs):
     """One spread ties up margin on BOTH accounts, and each terminal
     prices its own — leverage, margin mode and account group are the
     broker's, not something to derive here."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     legs['acct_a'].broker.margin_per_lot = 3000.0
     legs['acct_b'].broker.margin_per_lot = 2000.0
     coordinator = Coordinator(config, legs)
@@ -141,7 +141,7 @@ def test_a_leg_the_terminal_cannot_price_falls_back_to_ITS_OWN_leverage(
     of the account that leg trades on. And the fallback is LABELLED —
     a target computed off a different base looks like a considered
     number."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     legs['acct_a'].broker.margin_per_lot = 3000.0
     legs['acct_b'].broker.margin_per_lot = None
     coordinator = Coordinator(config, legs)
@@ -161,7 +161,7 @@ def test_no_leverage_either_means_NO_target_rather_than_another_base(
     """The control, and the rule: a target on a base nobody set is
     worse than no target — it looks considered. Break-even, which needs
     no margin at all, still stands."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     legs['acct_a'].broker.margin_per_lot = 3000.0
     legs['acct_b'].broker.margin_per_lot = None
     for leg in legs.values():
@@ -205,8 +205,8 @@ def test_reaching_break_even_books_exactly_zero(pair):
     crossings — they are in the two prices — so the only fee still to
     subtract is commission. Land the closing touch on break-even and
     the net is zero, to the cent."""
-    from okxtrader.executor import mark_position
-    from okxtrader.models import LegFill, SpreadPosition
+    from ibtrader.executor import mark_position
+    from ibtrader.models import LegFill, SpreadPosition
     pair.clip_lots_a = pair.clip_lots_b = 0.1
 
     body = takeprofit.describe(pair, market(), SETTINGS, spread_units=10.0)

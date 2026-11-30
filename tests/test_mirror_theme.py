@@ -9,7 +9,7 @@ update the hash here in the same commit and say so.
 import hashlib
 from pathlib import Path
 
-STATIC = Path(__file__).resolve().parent.parent / 'okxtrader' / 'static'
+STATIC = Path(__file__).resolve().parent.parent / 'ibtrader' / 'static'
 
 #: sha256 of Mirror's mt5trader/static/ladder.css (claude/clever-bell-h72qf4-telegram @ 7b5028d, the new Slippage page).
 MIRROR_LADDER_CSS = '92b30a1beaac45c4ddc136c042e6dc7fe7eba0e396b6eed827e46dce79f549d9'

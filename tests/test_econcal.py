@@ -3,7 +3,7 @@
 import datetime
 import json
 
-from okxtrader import econcal as ec
+from ibtrader import econcal as ec
 
 
 def utc(y, m, d, hh, mm):
@@ -251,7 +251,7 @@ def test_the_state_survives_a_restart(tmp_path):
 # -- the engine and the screen -------------------------------------------------
 
 def _app(tmp_path):
-    from okxtrader.webapp import create_app
+    from ibtrader.webapp import create_app
     (tmp_path / 'config.json').write_text('{"accounts": {}, "pairs": {}}')
     return create_app(str(tmp_path / 'status.json'),
                       str(tmp_path / 'c.jsonl'), str(tmp_path / 'r.json'),
@@ -337,7 +337,7 @@ def test_a_release_forexfactory_has_on_another_day_is_one_release(tmp_path):
 
 
 def test_the_account_ledger_is_kept_by_bill_id(tmp_path):
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     store = Store(str(tmp_path / 'x.db'))
     rows = [{'billId': 'b1', 'ts': '1000', 'type': '2', 'instId': 'BTC',
              'balChg': '-0.2', 'bal': '3499.8', 'fee': '-0.2',
@@ -488,7 +488,7 @@ def test_a_past_event_without_its_figures_is_not_next(tmp_path):
 
 def test_the_engine_hands_its_spreads_over_and_publishes_the_reading(tmp_path):
     from types import SimpleNamespace
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     clock = Clock(utc(2026, 11, 25, 13, 0))
     agencies = Agencies()
     agencies.pages['faireconomy'] = json.dumps(FF_WEEK)
@@ -531,5 +531,5 @@ def test_the_calendar_is_parked_by_default():
     """Read from the source: the tests switch it off themselves, so the
     setting in force here says nothing about the one that ships."""
     import pathlib
-    import okxtrader.config as cfg
+    import ibtrader.config as cfg
     assert "'CALENDAR_ON': False," in pathlib.Path(cfg.__file__).read_text()

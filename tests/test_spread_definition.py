@@ -2,8 +2,8 @@
 
 import pytest
 
-from okxtrader.models import SpreadSide
-from okxtrader.spread import (closing_prices, compute_spread,
+from ibtrader.models import SpreadSide
+from ibtrader.spread import (closing_prices, compute_spread,
                               executable_spread)
 
 

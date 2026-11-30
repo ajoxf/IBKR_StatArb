@@ -9,7 +9,7 @@ Every test that shows the warm-up withholding an entry has a CONTROL
 beside it, the warm-up done (or off), showing the same stretch entered.
 """
 
-from okxtrader.coordinator import Coordinator
+from ibtrader.coordinator import Coordinator
 
 from test_algo_desk import QUIET, Clock, give_history
 
@@ -50,7 +50,7 @@ def stretch(coordinator, legs, pair):
 
 
 def test_the_default_is_a_90_minute_warm_up():
-    from okxtrader import algo
+    from ibtrader import algo
     assert algo.DEFAULT_PARAMS['warmup_min'] == 90
 
 
@@ -181,7 +181,7 @@ def pair_of(config):
 
 
 def warmed(config, legs, tmp_path, minutes=2):
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     give_history(legs)
     pair = pair_of(config)
     pair.algo_params = dict(QUIET, warmup_min=minutes)
@@ -276,7 +276,7 @@ def test_the_CONTROL_after_a_long_gap_the_arming_is_gone(config, pair, legs,
 
 
 def test_a_warm_up_saved_before_arming_was_kept_reads_as_unarmed(tmp_path):
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     store = Store(str(tmp_path / 'trader.db'))
     store.save_warmup('K', 300.0, 1000.0)
     assert store.warmup_state('K')['armed'] == {'SELL': False, 'BUY': False}

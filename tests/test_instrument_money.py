@@ -17,8 +17,8 @@ Neither was checked anywhere. Both are cheap to check and impossible to
 notice, which is the worst combination a number can have.
 """
 
-from okxtrader import diagnostics
-from okxtrader.diagnostics import FAIL, PASS, WARN
+from ibtrader import diagnostics
+from ibtrader.diagnostics import FAIL, PASS, WARN
 
 
 def symbol(**over):
@@ -168,7 +168,7 @@ def test_the_example_eth_btc_beta_is_derived_from_live_prices():
     engine re-derives it on first start instead of trusting a number
     from another year's prices."""
     import json, os
-    from okxtrader import hedgeratio
+    from ibtrader import hedgeratio
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     pairs = json.load(open(os.path.join(here, 'config.example.json')))['pairs']
     pair = pairs['BTC-USDT-SWAP|ETH-USDT-SWAP']

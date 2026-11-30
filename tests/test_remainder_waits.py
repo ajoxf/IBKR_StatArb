@@ -25,8 +25,8 @@ So the remainder now rides on the close and opens only after it.
 
 import pytest
 
-from okxtrader.quoter import QuoteGroup, closing_trigger_reached
-from okxtrader.models import SpreadSide
+from ibtrader.quoter import QuoteGroup, closing_trigger_reached
+from ibtrader.models import SpreadSide
 
 
 def group(side=SpreadSide.BUY, level=46.16, position_id='POS-OLD'):
@@ -48,7 +48,7 @@ def test_the_remainder_is_recorded_on_the_close_not_rested():
 
 def test_the_click_hands_the_remainder_over_instead_of_opening_it():
     import inspect
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
 
     source = inspect.getsource(Coordinator._click)
     # Both resting paths.
@@ -64,7 +64,7 @@ def test_the_remainder_opens_only_after_a_FULL_close():
     """Not on a partial. Half a close with the remainder already on is
     the same wrong net position in a smaller size."""
     import inspect
-    from okxtrader.quoter import Quoter
+    from ibtrader.quoter import Quoter
 
     source = inspect.getsource(Quoter._work_closing)
     partial = source.index("action': 'closed_part_at_level'")
@@ -83,7 +83,7 @@ def test_a_position_closed_elsewhere_DROPS_the_remainder():
     position on by itself minutes later is the last thing anyone wants
     from a ladder."""
     import inspect
-    from okxtrader.quoter import Quoter
+    from ibtrader.quoter import Quoter
 
     source = inspect.getsource(Quoter._work_closing)
     gone = source.index('or not position.is_open')

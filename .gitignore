@@ -57,7 +57,7 @@ config.json
 status.json
 commands.jsonl
 results.json
-okxtrader.db*
+ibtrader.db*
 logs/
 screen_layout.json
 chart.json

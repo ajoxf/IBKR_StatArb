@@ -56,13 +56,13 @@ except ImportError as exc:                 # missing, or a blocked DLL
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from conftest import FakeBroker, FakeSymbol                      # noqa: E402
-from okxtrader.commands import CommandRunner                     # noqa: E402
-from okxtrader.config import PairConfig, TraderConfig            # noqa: E402
-from okxtrader.coordinator import Coordinator                    # noqa: E402
-from okxtrader.database import Store                             # noqa: E402
-from okxtrader.legs import LocalLeg                              # noqa: E402
-from okxtrader.models import OrderSide                           # noqa: E402
-from okxtrader.webapp import create_app                          # noqa: E402
+from ibtrader.commands import CommandRunner                     # noqa: E402
+from ibtrader.config import PairConfig, TraderConfig            # noqa: E402
+from ibtrader.coordinator import Coordinator                    # noqa: E402
+from ibtrader.database import Store                             # noqa: E402
+from ibtrader.legs import LocalLeg                              # noqa: E402
+from ibtrader.models import OrderSide                           # noqa: E402
+from ibtrader.webapp import create_app                          # noqa: E402
 from test_ui_browser import chromium_path                        # noqa: E402
 
 
@@ -159,7 +159,7 @@ class Desk:
         browser is the only piece missing here, and everything the click
         actually costs money through is still in it.
         """
-        from okxtrader.commands import CommandLog
+        from ibtrader.commands import CommandLog
         command_id = CommandLog(self.paths['commands']).submit(kind, payload)
         self.wait_for(lambda: self.result(command_id) is not None,
                       f'the {kind} command was never executed', timeout)

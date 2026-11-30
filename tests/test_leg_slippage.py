@@ -10,10 +10,10 @@ both ends.
 
 import pytest
 
-from okxtrader import slippage
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import LegFill, SpreadPosition, SpreadSide
+from ibtrader import slippage
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import LegFill, SpreadPosition, SpreadSide
 
 
 @pytest.fixture

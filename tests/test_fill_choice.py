@@ -3,9 +3,9 @@ taker (Mirror's quote), or taker both legs - per ladder."""
 
 import types
 
-from okxtrader import maker as maker_module
-from okxtrader.config import PairConfig, clean_fill_style
-from okxtrader.quoter import QuoteGroup, Quoter, passive_clamp
+from ibtrader import maker as maker_module
+from ibtrader.config import PairConfig, clean_fill_style
+from ibtrader.quoter import QuoteGroup, Quoter, passive_clamp
 
 
 def pair(**over):

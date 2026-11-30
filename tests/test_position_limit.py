@@ -9,10 +9,10 @@ counted thing away, and shows the same click going through.
 
 import pytest
 
-from okxtrader.commands import CommandRunner
-from okxtrader.config import PairConfig, _clean_max_positions
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import OrderType
+from ibtrader.commands import CommandRunner
+from ibtrader.config import PairConfig, _clean_max_positions
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import OrderType
 
 
 @pytest.fixture

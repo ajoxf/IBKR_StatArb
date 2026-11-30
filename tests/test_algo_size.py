@@ -50,7 +50,7 @@ def test_a_held_back_signal_is_journalled_once_per_reason(config, pair,
                                                           legs, tmp_path):
     """The answer to "why did it not trade?" has to survive the screen:
     a held-back signal goes into the journal — once, not once a poll."""
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     from test_algo_desk import QUIET, Clock, engine as desk_engine
     give_history(legs)
     pair.algo_params = dict(QUIET, warmup_min=0, algo_qty=0.5)
@@ -79,7 +79,7 @@ def test_a_held_back_signal_is_journalled_once_per_reason(config, pair,
 def test_the_report_says_why_nothing_was_entered(tmp_path):
     import io
     import sys
-    from okxtrader.database import Store
+    from ibtrader.database import Store
     sys.path.insert(0, str(__import__('pathlib').Path(__file__).parents[1]
                            / 'tools'))
     import algo_report

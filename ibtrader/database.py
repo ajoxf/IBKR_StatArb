@@ -346,7 +346,7 @@ def _resolve(resolve, account, row):
 class Store:
     """One SQLite file, opened the same way everywhere."""
 
-    def __init__(self, path='okxtrader.db', clock=time.time):
+    def __init__(self, path='ibtrader.db', clock=time.time):
         self.path = path
         self.clock = clock
         self._ensure()

@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from okxtrader import atomicfile
+from ibtrader import atomicfile
 
 
 def test_a_collision_is_waited_out_rather_than_raised(tmp_path):
@@ -93,7 +93,7 @@ def test_the_engine_keeps_publishing_through_a_locked_reader(config, pair,
     """End to end: a poll whose replace is refused does not fail the
     poll. The screen shows the previous snapshot and its age, which is
     what the staleness banner is for."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     status = tmp_path / 'status.json'
     coordinator = Coordinator(config, legs, status_path=str(status))
     coordinator.start()

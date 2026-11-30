@@ -7,8 +7,8 @@ only ever sees a refusal passes on an Algo that never trades at all.
 
 import pytest
 
-from okxtrader import algofilters as f
-from okxtrader.coordinator import Coordinator
+from ibtrader import algofilters as f
+from ibtrader.coordinator import Coordinator
 
 from test_algo_desk import QUIET, Clock, give_history
 
@@ -160,7 +160,7 @@ def test_the_probability_gate_is_withdrawn_even_if_a_config_asks_for_it(
     """It priced the mean before the z-stop, not TP before SL, and read
     ~99% on every entry. Withdrawn: a saved prob_on=True must not keep
     it filtering trades from behind a screen that no longer shows it."""
-    from okxtrader import algo
+    from ibtrader import algo
     assert algo.DEFAULT_PARAMS['prob_on'] is False
     assert algo.clean_params({'prob_on': True})['prob_on'] is False
     give_history(legs)

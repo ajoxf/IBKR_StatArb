@@ -12,11 +12,11 @@ import types
 
 import pytest
 
-from okxtrader import mirror as m
-from okxtrader.models import OrderSide
-from okxtrader.okx_api import OKXClient
-from okxtrader.okx_broker import OKXBroker, OrderResult
-from okxtrader.okx_sim import SimOKX
+from ibtrader import mirror as m
+from ibtrader.models import OrderSide
+from ibtrader.okx_api import OKXClient
+from ibtrader.okx_broker import OKXBroker, OrderResult
+from ibtrader.okx_sim import SimOKX
 
 
 @pytest.fixture
@@ -577,7 +577,7 @@ def test_the_report_rows_are_closed_copies_with_their_pnl_only(tmp_path):
 def test_each_follower_has_a_trader_and_a_client_report(tmp_path):
     """/mirror/report: the follower's own copies - the Trader's with the
     trades, the Client's with returns on its capital only."""
-    from okxtrader.webapp import create_app
+    from ibtrader.webapp import create_app
     acct = Account()
     status = tmp_path / 'status.json'
     status.write_text('{}')
@@ -609,7 +609,7 @@ def test_each_follower_has_a_trader_and_a_client_report(tmp_path):
 
 
 def test_the_mirror_buttons_reach_the_engine_as_a_command(tmp_path):
-    from okxtrader import commands
+    from ibtrader import commands
 
     class Desk:
         def __init__(self):
@@ -630,7 +630,7 @@ def test_the_mirror_buttons_reach_the_engine_as_a_command(tmp_path):
 # -- MANAGED ACCOUNTS: set up from the screen, taken live ---------------------
 
 def managed_app(tmp_path, status=None):
-    from okxtrader.webapp import create_app
+    from ibtrader.webapp import create_app
     (tmp_path / 'status.json').write_text(json.dumps(status or {}))
     (tmp_path / 'config.json').write_text(json.dumps(
         {'accounts': {}, 'pairs': {'ethbtc': {'name': 'ETH vs BTC'}}}))

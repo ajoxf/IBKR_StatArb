@@ -27,14 +27,14 @@ import types
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from okxtrader import diagnostics                          # noqa: E402
-from okxtrader.config import PairConfig, TraderConfig      # noqa: E402
-from okxtrader.executor import PairExecutor                # noqa: E402
-from okxtrader.legs import LocalLeg                        # noqa: E402
-from okxtrader.maker import MakerCloses, MakerFills        # noqa: E402
-from okxtrader.models import OrderSide, SpreadSide         # noqa: E402
-from okxtrader.okx_broker import OKXBroker                 # noqa: E402
-from okxtrader.spread import compute_spread                # noqa: E402
+from ibtrader import diagnostics                          # noqa: E402
+from ibtrader.config import PairConfig, TraderConfig      # noqa: E402
+from ibtrader.executor import PairExecutor                # noqa: E402
+from ibtrader.legs import LocalLeg                        # noqa: E402
+from ibtrader.maker import MakerCloses, MakerFills        # noqa: E402
+from ibtrader.models import OrderSide, SpreadSide         # noqa: E402
+from ibtrader.okx_broker import OKXBroker                 # noqa: E402
+from ibtrader.spread import compute_spread                # noqa: E402
 
 PERP_A, PERP_B, SPOT = 'BTC-USDT-SWAP', 'ETH-USDT-SWAP', 'BTC-USDT'
 TAG = 'LADDER-CHECK'

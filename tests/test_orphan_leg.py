@@ -27,10 +27,10 @@ import types
 
 import pytest
 
-from okxtrader.executor import PairExecutor
-from okxtrader.legs import LocalLeg
-from okxtrader.models import OrderSide, SpreadSide
-from okxtrader.spread import compute_spread
+from ibtrader.executor import PairExecutor
+from ibtrader.legs import LocalLeg
+from ibtrader.models import OrderSide, SpreadSide
+from ibtrader.spread import compute_spread
 
 
 def snapshot(pair, legs):
@@ -40,7 +40,7 @@ def snapshot(pair, legs):
 
 
 def resolved(pair, legs):
-    from okxtrader.coordinator import _meta_from_report
+    from ibtrader.coordinator import _meta_from_report
     pair.meta_a = _meta_from_report(
         legs['acct_a'].symbol_report(pair.symbol_a))
     pair.meta_b = _meta_from_report(

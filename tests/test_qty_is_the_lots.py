@@ -25,8 +25,8 @@ import logging
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import SpreadSide
 
 
 @pytest.fixture
@@ -198,8 +198,8 @@ def test_clearing_the_override_goes_back_to_MT5(pair):
 
 
 def test_diagnose_names_a_contract_size_that_disagrees_with_the_broker():
-    from okxtrader import diagnostics
-    from okxtrader.diagnostics import WARN
+    from ibtrader import diagnostics
+    from ibtrader.diagnostics import WARN
 
     class Pair:
         key = 'K'
@@ -323,7 +323,7 @@ def test_the_quiet_pair_still_prices_orders_while_the_fast_one_guards(
     """The control that matters: raising it for one pair must actually
     let that pair rest an order, and a leg that has genuinely stopped
     must still be caught."""
-    from okxtrader.spread import stale_quote
+    from ibtrader.spread import stale_quote
     md = {'leg_a_quote_age_sec': 2.0, 'leg_b_quote_age_sec': 20.0}
 
     # At the desk-wide 15s this pair is stale and every order is held.
@@ -339,7 +339,7 @@ def test_the_quiet_pair_still_prices_orders_while_the_fast_one_guards(
 def test_the_stale_reason_names_the_limit_it_broke():
     """So the NOT AT THE BROKER row is the whole answer: which leg, how
     long, and the number it was measured against."""
-    from okxtrader.spread import stale_quote
+    from ibtrader.spread import stale_quote
     said = stale_quote({'leg_a_quote_age_sec': 1.0,
                         'leg_b_quote_age_sec': 15.1}, 15.0)
     assert 'Leg B' in said and '15.1s' in said and 'limit 15s' in said

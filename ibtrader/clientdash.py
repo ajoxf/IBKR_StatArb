@@ -187,7 +187,7 @@ def bars(months, width=1100, height=190):
             + ''.join(out) + '</svg>')
 
 
-def render(data, preview=False, logout=True, desk_name='Nexus'):
+def render(data, preview=False, logout=True, desk_name='NEXUS IB'):
     s = data['summary']
     months = data['months']
     share_pct = data.get('share_pct') or 0.0
@@ -341,7 +341,7 @@ color:#fff;font-size:14px;font-weight:600;cursor:pointer}
 """
 
 
-def login_page(error=None, desk_name='Nexus'):
+def login_page(error=None, desk_name='NEXUS IB'):
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{_e(desk_name)} · Client login</title><style>{LOGIN_CSS}</style>

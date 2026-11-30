@@ -4,8 +4,8 @@ from it, and a failed read never stops a poll."""
 
 import pytest
 
-from okxtrader import dominance
-from okxtrader.coordinator import Coordinator
+from ibtrader import dominance
+from ibtrader.coordinator import Coordinator
 
 GLOBAL = {'data': {'market_cap_percentage': {'btc': 57.0, 'eth': 9.1},
                    'market_cap_change_percentage_24h_usd': -2.0,
@@ -99,7 +99,7 @@ def test_the_desk_publishes_it_and_a_dead_source_never_stops_a_poll(
 
 
 def test_telegram_says_it_in_one_line():
-    from okxtrader.telegram import btc_dominance_text
+    from ibtrader.telegram import btc_dominance_text
     assert btc_dominance_text({'pct': 57.123, 'change_24h': 0.314}) == \
         '57.12% (24h +0.31)'
     assert btc_dominance_text({'pct': 57.0, 'change_24h': -1.2,

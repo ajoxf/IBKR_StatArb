@@ -10,10 +10,10 @@ minimum is 0.1 lots, so these tests use 2 and 3 spreads.)
 
 import pytest
 
-from okxtrader import takeprofit
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import SpreadPosition, SpreadSide
+from ibtrader import takeprofit
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import SpreadPosition, SpreadSide
 
 SETTINGS = {'TP_TARGET_PCT_OF_MARGIN': 2.0}
 MARGIN = 500.0                       # per ONE spread
@@ -122,7 +122,7 @@ def test_each_level_says_what_closing_there_is_worth_net(config, pair, legs,
     """The $ beside the TP and SL is the net P&L of the whole position
     closing at that price - checked against the mark the desk itself
     uses, not against the formula that made it."""
-    from okxtrader.executor import mark_position
+    from ibtrader.executor import mark_position
     coordinator = engine(config, legs)
     pair.algo_params = {'stop_loss_on': True, 'stop_loss_pct': 5.0}
     position = opened(coordinator, pair, 2.0, side=side)

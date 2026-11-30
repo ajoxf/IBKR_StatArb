@@ -47,7 +47,7 @@ STATUS_STALE_SEC = 2.0
 
 def create_app(status_path='status.json', command_path='commands.jsonl',
                results_path='results.json', config_path='config.json',
-               db_path='okxtrader.db'):
+               db_path='ibtrader.db'):
     app = Flask(__name__)
     # The TEMPLATE is compiled once and cached for the life of the
     # process unless this is on. A `git pull` therefore updated the CSS
@@ -454,7 +454,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         newest = 0.0
         for name in ('static/app.js', 'static/settings.js',
                      'static/managed.js',
-                     'static/ladder.css', 'static/okx.css',
+                     'static/ladder.css', 'static/desk.css',
                      'templates/index.html'):
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 name)
@@ -1364,7 +1364,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         def link(mode):
             query = dict(request.args.items(), pnl=mode)
             return '/mirror/report?' + urlencode(query)
-        title = f'Nexus \u00b7 {name}'
+        title = f'NEXUS IB \u00b7 {name}'
         if request.args.get('view') == 'client':
             page = trade_report.render_client(
                 body, days, now, logo=trade_report.logo_html(folder),
@@ -2355,9 +2355,9 @@ def main():
     parser.add_argument('--status', default='status.json')
     parser.add_argument('--commands', default='commands.jsonl')
     parser.add_argument('--results', default='results.json')
-    parser.add_argument('--db', default='okxtrader.db')
+    parser.add_argument('--db', default='ibtrader.db')
     parser.add_argument('--host', default='127.0.0.1')
-    parser.add_argument('--port', type=int, default=8000)
+    parser.add_argument('--port', type=int, default=8010)
     args = parser.parse_args()
     # The screen's own process logs too: a refused command, a lock, a
     # settings change. Without it the only record of what the operator

@@ -7,7 +7,7 @@ a long recovers its costs UP and a short DOWN, and a level that could
 not be priced is None rather than zero.
 """
 
-from okxtrader import zones
+from ibtrader import zones
 
 
 def test_the_entry_side_is_the_one_the_algo_would_take():

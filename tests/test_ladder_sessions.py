@@ -11,10 +11,10 @@ from datetime import datetime
 
 import pytest
 
-from okxtrader import algo, config as cfg
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import OvernightMode, SpreadSide
-from okxtrader.session import PairSession, clean_hhmm, parse_hhmm
+from ibtrader import algo, config as cfg
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import OvernightMode, SpreadSide
+from ibtrader.session import PairSession, clean_hhmm, parse_hhmm
 
 from test_algo_signal import STATS, feed, touch_signal
 
@@ -209,7 +209,7 @@ def test_the_hours_are_saved_and_read_back(pair):
 
 @pytest.fixture
 def client(tmp_path):
-    from okxtrader.webapp import create_app
+    from ibtrader.webapp import create_app
     paths = {k: str(tmp_path / k) for k in ('status.json', 'commands.jsonl',
                                              'results.json', 'config.json')}
     cfg.save_raw(paths['config.json'], {'accounts': {'a': {}},

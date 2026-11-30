@@ -12,9 +12,9 @@ import types
 
 import pytest
 
-from okxtrader import takeprofit
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import SpreadSide
+from ibtrader import takeprofit
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import SpreadSide
 
 
 class Maker:

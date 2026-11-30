@@ -21,8 +21,8 @@ and the day it means something nobody looks.
 
 import pytest
 
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import SpreadSide
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import SpreadSide
 
 
 @pytest.fixture

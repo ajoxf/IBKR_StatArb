@@ -3,7 +3,7 @@ OKX's own fills."""
 
 import pytest
 
-from okxtrader import analysis
+from ibtrader import analysis
 
 
 def position(pid, closed_at, ta, tb, pnl=10.0, gross=12.0):
@@ -66,8 +66,8 @@ def test_a_fill_shared_by_two_trades_is_counted_once():
 import json
 import time
 
-from okxtrader.database import Store
-from okxtrader.webapp import create_app
+from ibtrader.database import Store
+from ibtrader.webapp import create_app
 
 
 def _app(tmp_path, settings):
@@ -371,7 +371,7 @@ def test_the_gap_between_a_trades_balance_and_okx_now_is_explained():
 
 def test_a_refused_ledger_read_is_read_again_and_said():
     from types import SimpleNamespace
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
 
     class Broker:
         last_error = None

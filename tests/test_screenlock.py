@@ -15,8 +15,8 @@ import tempfile
 
 import pytest
 
-from okxtrader import screenlock
-from okxtrader.webapp import create_app
+from ibtrader import screenlock
+from ibtrader.webapp import create_app
 
 
 @pytest.fixture
@@ -46,7 +46,9 @@ def app(tmp_path, monkeypatch):
 
 def test_the_pin_is_never_stored_only_a_salted_hash_of_it():
     stored = screenlock.hash_pin('2468')
-    assert '2468' not in stored
+    # No FIELD of the stored value is the PIN. (A bare substring test
+    # failed ~0.15% of runs: random salt/hash hex contains "2468".)
+    assert '2468' not in stored.split('$')
     assert stored.startswith('pbkdf2_sha256$')
     assert screenlock.verify_pin('2468', stored)
 
@@ -220,10 +222,10 @@ def test_a_restart_comes_back_locked():
 from pathlib import Path                                    # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-APP_JS = (ROOT / 'okxtrader' / 'static' / 'app.js').read_text(encoding='utf-8')
-INDEX = (ROOT / 'okxtrader' / 'templates' /
+APP_JS = (ROOT / 'ibtrader' / 'static' / 'app.js').read_text(encoding='utf-8')
+INDEX = (ROOT / 'ibtrader' / 'templates' /
          'index.html').read_text(encoding='utf-8')
-SETTINGS_JS = (ROOT / 'okxtrader' / 'static' /
+SETTINGS_JS = (ROOT / 'ibtrader' / 'static' /
                'settings.js').read_text(encoding='utf-8')
 
 

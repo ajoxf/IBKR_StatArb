@@ -10,7 +10,7 @@ import random
 
 import pytest
 
-from okxtrader import backtest
+from ibtrader import backtest
 
 TF = 900.0
 COST = {'k': 10.0, 'commission': 0.0, 'slippage': 0.0}
@@ -98,7 +98,7 @@ def test_the_backtest_cannot_reach_an_order():
 
 
 def test_the_engine_backtests_a_ladder_from_mt5_history(config, pair, legs):
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     from test_algo_desk import Clock, give_history
     give_history(legs, count=80)
     coordinator = Coordinator(config, legs, sleep=lambda s: None,
@@ -115,7 +115,7 @@ def test_the_engine_backtests_a_ladder_from_mt5_history(config, pair, legs):
 
 
 def test_the_engine_says_why_it_cannot_backtest(config, pair, legs):
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     from test_algo_desk import Clock
     coordinator = Coordinator(config, legs, sleep=lambda s: None,
                               clock=Clock())
@@ -171,8 +171,8 @@ def give_reverting_history(legs, count=600):
 
 
 def backfill_engine(config, legs, tmp_path, count=600):
-    from okxtrader.coordinator import Coordinator
-    from okxtrader.database import Store
+    from ibtrader.coordinator import Coordinator
+    from ibtrader.database import Store
     from test_algo_desk import Clock
     give_reverting_history(legs, count=count)
     store = Store(str(tmp_path / 'trader.db'))
@@ -261,8 +261,8 @@ def test_a_derived_row_names_its_accounts_and_its_edge(config, pair, legs,
 
 def test_a_ladder_with_no_history_says_so_and_writes_nothing(config, pair,
                                                              legs, tmp_path):
-    from okxtrader.coordinator import Coordinator
-    from okxtrader.database import Store
+    from ibtrader.coordinator import Coordinator
+    from ibtrader.database import Store
     from test_algo_desk import Clock
     store = Store(str(tmp_path / 'trader.db'))
     coordinator = Coordinator(config, legs, sleep=lambda s: None,

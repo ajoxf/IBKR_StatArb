@@ -2,7 +2,7 @@
 
     python tools/algo_report.py                 # the last 24 hours
     python tools/algo_report.py --hours 72
-    python tools/algo_report.py --db path\\to\\okxtrader.db
+    python tools/algo_report.py --db path\\to\\ibtrader.db
 
 Safe to run while the program is running: it only reads.
 
@@ -27,7 +27,7 @@ import time
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from okxtrader.database import Store                          # noqa: E402
+from ibtrader.database import Store                          # noqa: E402
 
 KINDS = ('algo_switch', 'algo_signal', 'algo_order', 'algo_blocked',
          'refused')
@@ -113,7 +113,7 @@ def report(store, hours, out=sys.stdout, now=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--db', default='okxtrader.db')
+    parser.add_argument('--db', default='ibtrader.db')
     parser.add_argument('--hours', type=float, default=24.0)
     args = parser.parse_args(argv)
     if not os.path.exists(args.db):

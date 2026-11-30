@@ -9,7 +9,7 @@ click on and not get.
 
 import pytest
 
-from okxtrader import depth
+from ibtrader import depth
 
 
 def flat(sizes, digits=4):
@@ -119,7 +119,7 @@ def test_the_coordinator_puts_the_sizes_on_the_ladder_rows(config, pair,
     """End to end through the engine: both books read, matched, and
     attached to the rows the ladder draws — so the Work column, the
     click and the size all come off one list."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     legs['acct_a'].broker.depth_book = book(bids=[(4292.00, 1.0)],
                                             asks=[(4292.20, 1.0)])
     legs['acct_b'].broker.depth_book = book(bids=[(4351.00, 1.0)],
@@ -142,7 +142,7 @@ def test_the_coordinator_puts_the_sizes_on_the_ladder_rows(config, pair,
 def test_with_no_depth_published_the_ladder_says_so_rather_than_showing_zero(
         config, pair, legs):
     """The control: the same engine, brokers that publish nothing."""
-    from okxtrader.coordinator import Coordinator
+    from ibtrader.coordinator import Coordinator
     coordinator = Coordinator(config, legs)
     coordinator.start()
     coordinator.poll_once()

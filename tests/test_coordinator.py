@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from okxtrader.coordinator import Coordinator, ladder_rows
-from okxtrader.models import OrderSide, SpreadSide
+from ibtrader.coordinator import Coordinator, ladder_rows
+from ibtrader.models import OrderSide, SpreadSide
 
 
 def test_the_ladder_and_the_grid_read_one_snapshot(config, pair, legs,
@@ -46,7 +46,7 @@ def test_account_info_is_cached_not_polled(config, legs):
 
 def test_two_pairs_on_one_symbol_cost_one_tick_each_poll(config, pair, legs):
     """The poll budget is what decides whether the ladder keeps up."""
-    from okxtrader.config import PairConfig
+    from ibtrader.config import PairConfig
     twin = PairConfig('twin', leg_a={'account': 'acct_a', 'symbol': 'XAUUSD_'},
                       leg_b={'account': 'acct_b', 'symbol': 'GC1226'},
                       increment=0.01)

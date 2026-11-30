@@ -8,7 +8,7 @@ OKX: the same requests, the same parsing, the same error handling.
 Two ways in:
   * `SimOKX().handle(method, path, params, body)` — in-process, injected
     as `OKXClient(transport=...)`;
-  * `python -m okxtrader.okx_sim --port 8771` — an HTTP server, so the
+  * `python -m ibtrader.okx_sim --port 8771` — an HTTP server, so the
     web process and the engine (two processes) share ONE exchange, and
     the broker's real HTTP + signing path is exercised. Point the desk
     at it with OKX_BASE_URL=http://127.0.0.1:8771.

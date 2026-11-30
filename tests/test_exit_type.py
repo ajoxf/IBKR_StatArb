@@ -7,8 +7,8 @@ them.)
 
 import pytest
 
-from okxtrader.config import PairConfig
-from okxtrader.coordinator import Coordinator
+from ibtrader.config import PairConfig
+from ibtrader.coordinator import Coordinator
 
 
 @pytest.fixture

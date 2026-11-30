@@ -49,7 +49,7 @@ ALLOWED = {
 
 
 def _sources():
-    for path in sorted(ROOT.glob('okxtrader/*.py')):
+    for path in sorted(ROOT.glob('ibtrader/*.py')):
         yield path
     yield ROOT / 'start.py'
 

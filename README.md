@@ -1,4 +1,4 @@
-# Nexus — the OKX spread desk
+# NEXUS IB — futures spread signals
 
 A spread-trading desk for OKX: price ladders on the spread between two
 OKX instruments, an Algo that signals or trades them, and a Trading
@@ -19,7 +19,7 @@ and then runs `start.py`.
 
 `start.py` is the only file to run. On the first run it creates
 `config.json` and `.env` from the examples, opens the screen at
-http://127.0.0.1:8000, and starts the engine. When you save an account
+http://127.0.0.1:8010, and starts the engine. When you save an account
 or a pair, it restarts the engine by itself.
 
 ## Set up
@@ -119,7 +119,7 @@ start.py              the launcher - the only thing to run
 START-TRADING.bat     Windows: dependencies, safety tests, then start.py
 config.example.json   copied to config.json on the first run
 .env.example          copied to .env on the first run (secrets live here)
-okxtrader/            the desk: engine, OKX broker, web UI, Telegram
+ibtrader/            the desk: engine, OKX broker, web UI, Telegram
   okx_api.py          OKX v5 REST: signing, demo header, OKX's errors
   okx_broker.py       the OKX broker the engine trades through
   okx_sim.py          a simulated OKX for tests and demos
@@ -132,7 +132,7 @@ tools/                reports and maintenance scripts
 ## Try it without OKX
 
 ```
-python3 -m okxtrader.okx_sim --port 8771
+python3 -m ibtrader.okx_sim --port 8771
 ```
 
 Then set the `okx` account's Base URL on the Exchanges page to

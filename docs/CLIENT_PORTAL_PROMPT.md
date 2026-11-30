@@ -6,16 +6,16 @@ Paste everything below into a new chat. It is self-contained.
 
 ## Who I am and what exists
 
-I run **Nexus**, a spread-trading desk for OKX USDT perpetual swaps (ETH vs BTC, SOL vs BTC). It lives in the GitHub repo `ajoxf/Stat_Arb_W3`, folder `okxtrader/`, on branch `claude/crypto-arbitrage-system-RN3Jr-c2Lx8`. It is a Python/Flask desk that runs on my own Windows PC (`python start.py`).
+I run **Nexus**, a spread-trading desk for OKX USDT perpetual swaps (ETH vs BTC, SOL vs BTC). It lives in the GitHub repo `ajoxf/Stat_Arb_W3`, folder `ibtrader/`, on branch `claude/crypto-arbitrage-system-RN3Jr-c2Lx8`. It is a Python/Flask desk that runs on my own Windows PC (`python start.py`).
 
-The desk's **Algo** trades my own account. A **mirror** add-on (`okxtrader/mirror.py`) copies every Algo trade into my clients' accounts. Each client account is an **OKX Managed Trading Sub-account** bound to my desk and traded with its own API key. Each client takes a **multiple** of my trade size.
+The desk's **Algo** trades my own account. A **mirror** add-on (`ibtrader/mirror.py`) copies every Algo trade into my clients' accounts. Each client account is an **OKX Managed Trading Sub-account** bound to my desk and traded with its own API key. Each client takes a **multiple** of my trade size.
 
 As **fund manager**, I take a **Profit payout**: a percentage, set per client in the desk's **Managed accounts** screen, of each month's profit. A losing month pays nothing, and there is **no high-water mark**. I mark each month's payout **paid** once it has been paid.
 
 Today the desk has a **local** client dashboard:
-- `okxtrader/clientdash.py` (the page);
-- `okxtrader/clientbook.py` (the accounting);
-- `okxtrader/client_portal.py` plus `run_client_portal.py` (a separate read-only Flask server with its own logins).
+- `ibtrader/clientdash.py` (the page);
+- `ibtrader/clientbook.py` (the accounting);
+- `ibtrader/client_portal.py` plus `run_client_portal.py` (a separate read-only Flask server with its own logins).
 
 It only runs on my PC. **Read these files first.** They define exactly what the client sees and how every number is worked out.
 
@@ -47,14 +47,14 @@ A **real, hosted client portal**: Next.js on **Vercel**, with data and logins in
 ```
 Desk PC (Python, existing)                      Cloud
 ─────────────────────────                       ─────────────────────────────
-okxtrader engine + mirror  ──push (HTTPS)──▶    Supabase (Postgres + Auth + RLS)
+ibtrader engine + mirror  ──push (HTTPS)──▶    Supabase (Postgres + Auth + RLS)
   reads OKX: balances, funding history,                ▲
   closed copies' P&L, payouts marked paid              │ client reads its own rows
                                                 Next.js app on Vercel  ◀── clients log in
 ```
 
 - **The desk pushes. Nothing pulls from the desk.** The desk stays on my PC and is never exposed to the internet. The portal cannot reach the desk and cannot trade.
-- **A new desk module, `okxtrader/portal_sync.py`,** pushes each client's data to Supabase:
+- **A new desk module, `ibtrader/portal_sync.py`,** pushes each client's data to Supabase:
   - every few minutes, and right after a payout is marked paid or unmarked;
   - using the Supabase **service-role key**, which lives **only in the desk's `.env`** (never in the browser, never in git, never in Vercel's public env);
   - with idempotent upserts keyed on natural ids (OKX bill id, desk position id, `(client_id, month)`).
@@ -108,7 +108,7 @@ The Vercel MCP tools are connected to Claude Code. Use them to create the projec
   - `/reset-password`
   - `/` (dashboard: the client's own; for a manager, a client picker)
   - `/account` (change password, MFA)
-- **Design:** clean and professional; reproduce the local dashboard's layout and wording. I'll attach screenshots of it; its exact HTML and CSS are in `okxtrader/clientdash.py`. Server-rendered, works on a phone (two tiles per row), prints well, light theme. No external fonts or scripts beyond what Next.js needs.
+- **Design:** clean and professional; reproduce the local dashboard's layout and wording. I'll attach screenshots of it; its exact HTML and CSS are in `ibtrader/clientdash.py`. Server-rendered, works on a phone (two tiles per row), prints well, light theme. No external fonts or scripts beyond what Next.js needs.
 - **HTTPS only,** with security headers (CSP, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`) and no indexing (`robots: noindex`).
 - **A custom domain later.** Give me the steps; don't buy anything.
 
@@ -124,7 +124,7 @@ The Vercel MCP tools are connected to Claude Code. Use them to create the projec
 
 - Push only to branch `claude/crypto-arbitrage-system-RN3Jr-c2Lx8`. **No pull requests unless I ask.**
 - **Never commit with failing tests.** The desk has about 1,680 pytest tests (`python -m pytest -q`); add tests for every change. The portal gets its own tests (unit tests for any arithmetic, RLS tests, and a Playwright smoke test of login and dashboard).
-- `okxtrader/static/ladder.css` must stay byte-identical (a test pins its hash).
+- `ibtrader/static/ladder.css` must stay byte-identical (a test pins its hash).
 - Credentials only in `.env`, never in chat or git.
 - Commit messages end with the attribution lines; no model names in code or commits.
 - Analyse first, and **ask before changing anything that affects trading**. The portal work must not touch execution.

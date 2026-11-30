@@ -432,7 +432,7 @@ def analysis_risk(trips):
 
 
 def render(body, names=None, days=7.0, pair_key=None, now=None,
-           logo='', desk_name='Nexus', pnl='show', link=None):
+           logo='', desk_name='NEXUS IB', pnl='show', link=None):
     """The whole report as one HTML page. `pnl`: one of PNL_MODES.
     `link(mode)`: this report's address in that mode, for the toolbar."""
     pnl = pnl if pnl in PNL_MODES else 'show'
@@ -895,7 +895,7 @@ def _gross_periods(trips, monthly):
     return out
 
 
-def render_client(body, days=7.0, now=None, logo='', desk_name='Nexus',
+def render_client(body, days=7.0, now=None, logo='', desk_name='NEXUS IB',
                   pnl='show', link=None):
     """The CLIENT's report: what the capital returned over the period,
     and how far it fell on the way. Nothing about what was traded, or
@@ -1091,7 +1091,7 @@ Funding is not included. Past results do not promise future ones.</footer>
 
 CSS = """
 @page { size: A4 landscape; margin: 9mm 9mm 11mm;
-  @bottom-left { content: "Nexus \\2014  Trading Report"; font: 8px Segoe UI, Arial, sans-serif; color: #6b7280; }
+  @bottom-left { content: "NEXUS IB \\2014  Trading Report"; font: 8px Segoe UI, Arial, sans-serif; color: #6b7280; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8px Segoe UI, Arial, sans-serif; color: #6b7280; } }
 :root { --ink:#1f2933; --mute:#6b7280; --line:#d5dae1; --band:#f3f5f8;
   --navy:#16324f; --up:#127a3a; --down:#b42318; }

@@ -61,7 +61,7 @@ from.
   Stops, the cutoff, kills and manual closes are never re-checked.
 - A refusal carries the broker's own words (`10027 AutoTrading disabled
   by client`), never "check the log".
-- `okxtrader/broker.py` is the only module allowed to import
+- `ibtrader/broker.py` is the only module allowed to import
   MetaTrader5.
 - Every test that asserts a guard withholds something needs a
   **control** that turns the guard off and asserts the opposite.

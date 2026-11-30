@@ -4,9 +4,9 @@ coordinator, and never replayed.
 
 import pytest
 
-from okxtrader.commands import CommandLog, CommandRunner
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import OrderType, SpreadSide
+from ibtrader.commands import CommandLog, CommandRunner
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import OrderType, SpreadSide
 
 
 @pytest.fixture

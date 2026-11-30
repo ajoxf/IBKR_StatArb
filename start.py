@@ -32,7 +32,7 @@ import subprocess
 import sys
 import time
 
-from okxtrader.config import TraderConfig, engine_hold_reasons
+from ibtrader.config import TraderConfig, engine_hold_reasons
 
 #: How long a child gets to finish its own shutdown before it is killed.
 #: The coordinator's sweep is two round trips per account, so this is
@@ -305,8 +305,8 @@ def main():
     parser.add_argument('--status', default='status.json')
     parser.add_argument('--commands', default='commands.jsonl')
     parser.add_argument('--results', default='results.json')
-    parser.add_argument('--db', default='okxtrader.db')
-    parser.add_argument('--web-port', type=int, default=8000)
+    parser.add_argument('--db', default='ibtrader.db')
+    parser.add_argument('--web-port', type=int, default=8010)
     parser.add_argument('--host', default='127.0.0.1',
                         help='the UI has no password — leave this on '
                              'localhost and reach it through a tunnel')
@@ -324,7 +324,7 @@ def main():
     if args.print_shortcut:
         # Before anything else starts: this answers a question and
         # trades nothing.
-        from okxtrader import appwindow
+        from ibtrader import appwindow
         line = appwindow.shortcut_target(
             f'http://127.0.0.1:{args.web_port}/')
         print(line or '')
@@ -334,7 +334,7 @@ def main():
     # it restarted, why it held the engine down - go on disk too. It is
     # the process that knows what the others were told to do.
     try:
-        from okxtrader import logsetup
+        from ibtrader import logsetup
         logging.basicConfig(level=logging.INFO,
                             format='%(asctime)s [launcher] %(message)s',
                             handlers=[logging.StreamHandler()])
@@ -363,7 +363,7 @@ def main():
         # FIRST, and before anything can refuse to start: the accounts
         # are entered on this page, so it has to be reachable even when
         # there are none.
-        web = Child('web', [sys.executable, '-m', 'okxtrader.webapp',
+        web = Child('web', [sys.executable, '-m', 'ibtrader.webapp',
                             '--config', args.config, '--status', args.status,
                             '--commands', args.commands,
                             '--results', args.results, '--db', args.db,
@@ -393,9 +393,9 @@ def main():
                 # Windows starts at sign-in.
                 print('[launcher] opening the screen now')
                 # A WINDOW OF ITS OWN, not a tab. See
-                # okxtrader/appwindow.py for why that matters on a
+                # ibtrader/appwindow.py for why that matters on a
                 # screen that sends live orders.
-                from okxtrader import appwindow
+                from ibtrader import appwindow
                 appwindow.open_window(url)
             else:
                 print(f'[launcher] the screen has not come up yet - no '

@@ -8,10 +8,10 @@ under whichever ladder came first in the config.
 
 import pytest
 
-from okxtrader.config import PairConfig, TraderConfig
-from okxtrader.coordinator import Coordinator
-from okxtrader.database import Store
-from okxtrader.models import LegFill, SpreadPosition, SpreadSide
+from ibtrader.config import PairConfig, TraderConfig
+from ibtrader.coordinator import Coordinator
+from ibtrader.database import Store
+from ibtrader.models import LegFill, SpreadPosition, SpreadSide
 
 
 def _pairs():
@@ -91,7 +91,7 @@ def test_the_journal_files_each_fill_by_its_ticket(desk):
 # -- what a position's P&L is a percent OF ----------------------------------------
 
 def test_a_positions_return_is_a_share_of_notional_and_of_margin():
-    from okxtrader.coordinator import position_returns
+    from ibtrader.coordinator import position_returns
     basis, ethbtc = _pairs()
     leg_a = LegFill('okx', 'BTC-USDT-SWAP', 'SELL', 1.0, 65000.0,
                     position_tickets=[1], contract_size=0.01)
@@ -109,7 +109,7 @@ def test_a_positions_return_is_a_share_of_notional_and_of_margin():
 
 
 def test_CONTROL_an_unmeasured_return_is_None_not_zero():
-    from okxtrader.coordinator import position_returns
+    from ibtrader.coordinator import position_returns
     basis, _ = _pairs()
     leg = LegFill('okx', 'BTC-USDT', 'BUY', 0.01, 65000.0,
                   position_tickets=[1], contract_size=1.0)
@@ -122,7 +122,7 @@ def test_CONTROL_an_unmeasured_return_is_None_not_zero():
 
 
 def test_a_ladders_open_pnl_is_a_share_of_all_its_positions():
-    from okxtrader.coordinator import ladder_returns
+    from ibtrader.coordinator import ladder_returns
     rows = [{'notional': 1000.0, 'margin': 100.0},
             {'notional': 3000.0, 'margin': 300.0}]
     got = ladder_returns(rows, open_pnl=-4.0)
@@ -135,7 +135,7 @@ def test_a_ladders_open_pnl_is_a_share_of_all_its_positions():
 
 
 def test_a_combined_position_reads_its_total_over_its_total_bases():
-    from okxtrader import combined
+    from ibtrader import combined
     rows = [{'position_id': 'P1', 'side': 'BUY', 'quantity': 1.0,
              'opened_at': 1.0, 'net_pnl': 3.0, 'notional': 1000.0,
              'margin': 100.0},
@@ -150,6 +150,6 @@ def test_a_combined_position_reads_its_total_over_its_total_bases():
 def test_the_algo_window_is_handed_the_positions_return():
     """The Algo passes only a named list of position fields to its
     window; the % figures must be on it or the panel never sees them."""
-    from okxtrader import algo
+    from ibtrader import algo
     for name in ('notional', 'margin', 'pnl_pct_notional', 'pnl_pct_margin'):
         assert name in algo._POSITION_DISPLAY

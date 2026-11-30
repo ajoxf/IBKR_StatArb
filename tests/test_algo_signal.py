@@ -9,7 +9,7 @@ import math
 
 import pytest
 
-from okxtrader import algo, bands
+from ibtrader import algo, bands
 
 TF = 900.0                                   # 15-minute candles
 

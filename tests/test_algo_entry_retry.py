@@ -11,9 +11,9 @@ import types
 
 import pytest
 
-from okxtrader import algo
-from okxtrader.algodesk import AlgoDesk
-from okxtrader.coordinator import Coordinator
+from ibtrader import algo
+from ibtrader.algodesk import AlgoDesk
+from ibtrader.coordinator import Coordinator
 
 from test_algo_signal import feed
 

@@ -12,10 +12,10 @@ import types
 
 import pytest
 
-from okxtrader.okx_api import OKXClient
-from okxtrader.okx_broker import OKXBroker
-from okxtrader.okx_sim import SimOKX
-from okxtrader.okx_ws import STALE_SEC, PriceStream
+from ibtrader.okx_api import OKXClient
+from ibtrader.okx_broker import OKXBroker
+from ibtrader.okx_sim import SimOKX
+from ibtrader.okx_ws import STALE_SEC, PriceStream
 
 
 class Clock:

@@ -9,7 +9,7 @@ leaves the split unmeasured.
 
 import pytest
 
-from okxtrader import slippage
+from ibtrader import slippage
 from test_leg_slippage import engine, round_trip          # noqa: F401
 
 

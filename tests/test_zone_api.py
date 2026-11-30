@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from okxtrader.database import Store
-from okxtrader.webapp import create_app
+from ibtrader.database import Store
+from ibtrader.webapp import create_app
 
 DAY = 86400.0
 

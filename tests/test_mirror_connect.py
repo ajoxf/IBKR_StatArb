@@ -5,8 +5,8 @@ trade, its equity - and the multiple is capital-proportional."""
 import json
 import time
 
-from okxtrader.okx_api import OKXError
-from okxtrader.webapp import create_app
+from ibtrader.okx_api import OKXError
+from ibtrader.webapp import create_app
 
 
 class FakeOKX:

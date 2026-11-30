@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-APP = Path(__file__).resolve().parent.parent / 'okxtrader' / 'static' / 'app.js'
+APP = Path(__file__).resolve().parent.parent / 'ibtrader' / 'static' / 'app.js'
 
 #: Fields that hold a SIZE — a lot count, a spread count, a net. Every
 #: one of them is the result of arithmetic somewhere, so every one of

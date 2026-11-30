@@ -16,8 +16,8 @@ that reach the brokers, unchanged except by each broker's own step.
 
 import pytest
 
-from okxtrader.config import PairConfig
-from okxtrader.sizing import (clip_plan, leg_ratio, max_qty,
+from ibtrader.config import PairConfig
+from ibtrader.sizing import (clip_plan, leg_ratio, max_qty,
                               minimum_notional, round_step, spread_units)
 
 

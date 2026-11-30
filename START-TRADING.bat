@@ -23,13 +23,15 @@ REM  Plain ASCII on purpose: a console running the default code page
 REM  turns anything else into mojibake in the one message that matters.
 
 setlocal
-title OKX spread desk
+chcp 65001 >nul
+set "PYTHONIOENCODING=utf-8"
+title NEXUS IB - futures spread signals
 cd /d "%~dp0"
 color 0F
 
 echo.
 echo   =====================================================
-echo     OKX spread desk - starting up
+echo     NEXUS IB - futures spread signals - starting up
 echo   =====================================================
 echo.
 

@@ -52,7 +52,7 @@ try:
 except ImportError as exc:                 # missing, or a blocked DLL
     pytest.skip(f'playwright unavailable: {exc}', allow_module_level=True)
 
-from okxtrader.webapp import create_app                        # noqa: E402
+from ibtrader.webapp import create_app                        # noqa: E402
 
 
 #: How long a browser test waits for a publish to reach the screen.
@@ -1672,7 +1672,7 @@ def test_tidy_puts_every_window_back_in_the_row(page):
 
     assert page.locator('.window.floating').count() == 0
     assert page.evaluate(
-        "() => window.localStorage.getItem('okxtrader.windows.v1')") in (
+        "() => window.localStorage.getItem('ibtrader.windows.v1')") in (
             None, '{}')
 
 
@@ -1688,7 +1688,7 @@ def test_tidy_keeps_the_fair_window_in_the_row_across_renders(page):
     page.wait_for_selector('.window.fairwin', state='detached',
                            timeout=WAIT)
     page.evaluate("""() => {
-        window.localStorage.removeItem('okxtrader.windows.v1');
+        window.localStorage.removeItem('ibtrader.windows.v1');
         window.MT5Trader.showFairWindow('XAUUSD_|GC1226', true);
     }""")
     page.wait_for_selector('.window.fairwin', timeout=WAIT)
@@ -2955,7 +2955,7 @@ def test_nothing_about_the_take_profit_is_sent_to_the_broker():
     """It is a price on the SCREEN. No bracket order, no broker-side
     stop — one leg stopping alone converts the hedge into a naked
     position, which is the rule this whole system is built around."""
-    source = (Path(__file__).resolve().parent.parent / 'okxtrader'
+    source = (Path(__file__).resolve().parent.parent / 'ibtrader'
               / 'takeprofit.py').read_text(encoding='utf-8')
     for forbidden in ('place_limit', 'order(', 'send_market_order',
                       'sl=', 'tp='):
@@ -4378,7 +4378,7 @@ def test_an_ordinary_OUTCOME_is_not_toasted_as_an_error(page):
 def test_the_system_says_its_own_name_top_left(page):
     """It is called Nexus, and a screen that a desk sits in front of all
     day should say what it is. Top left, where a name belongs."""
-    assert page.title() == 'Nexus'
+    assert page.title() == 'NEXUS IB'
 
     brand = page.locator('#brand')
     assert brand.count() == 1
@@ -6015,7 +6015,7 @@ def write_chart_history(page, key, tf, count=150, age_sec=0.0,
                         volume=False):
     """What the engine writes when the chart asks for MT5's candles.
     `age_sec`: how long ago it was read - its candles end then."""
-    from okxtrader import chart
+    from ibtrader import chart
     seconds = tf * 60
     now = time.time() - age_sec
     end = now - now % seconds
@@ -6284,7 +6284,7 @@ def test_the_monitor_takes_the_room_there_is(page):
     """A flat 560px default left the bottom third of the screen as bare
     desktop under a tab that is several screens long."""
     page.evaluate("""() => {
-        window.localStorage.removeItem('okxtrader.windows.v1');
+        window.localStorage.removeItem('ibtrader.windows.v1');
         const s = window.MT5Trader.state;
         s.open = ['monitor:'];
         s.monitorTab = 'analysis';
@@ -6706,7 +6706,7 @@ def test_an_error_toast_is_given_a_timer_so_refusals_stop_stacking(page):
 
 def _slip_report(**over):
     """A report as `/api/slippage` builds it, from the real report code."""
-    from okxtrader import slippage
+    from ibtrader import slippage
     from test_slippage_split import position
     body = slippage.report([position(**over)], names={'OIL': 'USOIL|UKOIL'},
                            window={'label': 'since Wed 18 Nov 16:55 broker '
@@ -7335,7 +7335,7 @@ def test_tidy_tiles_the_desk_edge_to_edge(page):
                     bottom(box['ladder']))
         # Saved like a layout made by hand.
         saved = page.evaluate(
-            "() => JSON.parse(localStorage.getItem('okxtrader.windows.v1'))")
+            "() => JSON.parse(localStorage.getItem('ibtrader.windows.v1'))")
         assert saved['monitor:']['auto'] is False
         assert page.errors == []
         # Shift-Tidy: the plain row.

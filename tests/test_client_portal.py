@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from okxtrader import client_portal as cp
-from okxtrader import clientdash
+from ibtrader import client_portal as cp
+from ibtrader import clientdash
 
 
 def at(year, month, day=10):
@@ -146,7 +146,7 @@ def test_payouts_are_marked_paid_from_the_desk_and_the_client_sees_it(
     (when, how much, the reference) on the desk and on the client's own
     dashboard; a month still running, or one that owes nothing, cannot be
     marked; Undo puts it back to due."""
-    from okxtrader.webapp import create_app
+    from ibtrader.webapp import create_app
     folder, portal, _clock = desk
     app = create_app(str(folder / 'status.json'), str(folder / 'c.jsonl'),
                      str(folder / 'r.json'), str(folder / 'config.json'),

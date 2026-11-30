@@ -8,9 +8,9 @@ combined break-even, target and stop are money-weighted averages.
 
 import pytest
 
-from okxtrader import combined
-from okxtrader.coordinator import Coordinator
-from okxtrader.models import OrderType
+from ibtrader import combined
+from ibtrader.coordinator import Coordinator
+from ibtrader.models import OrderType
 
 K = 1000.0          # money per 1.00 of spread, per spread (1 lot x 1,000)
 
@@ -168,7 +168,7 @@ def test_CONTROL_LIVE_is_never_combined(engine, pair):
 
 
 def test_the_exit_alert_names_the_whole_position():
-    from okxtrader import algodesk
+    from ibtrader import algodesk
     [row] = combined.combine([fill('P1', 9.48, 1.0), fill('P2', 10.04, 2.0)])
     intent = {'action': 'EXIT', 'side': 'SELL', 'reason': 'STOP_LOSS',
               'position_id': row['position_id'], 'spread': 10.24,

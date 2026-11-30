@@ -17,10 +17,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from okxtrader.okx_broker import OrderResult                        # noqa: E402
-from okxtrader.config import PairConfig, TraderConfig           # noqa: E402
-from okxtrader.legs import LocalLeg                             # noqa: E402
-from okxtrader.models import MAGIC_NUMBER, OrderSide            # noqa: E402
+from ibtrader.okx_broker import OrderResult                        # noqa: E402
+from ibtrader.config import PairConfig, TraderConfig           # noqa: E402
+from ibtrader.legs import LocalLeg                             # noqa: E402
+from ibtrader.models import MAGIC_NUMBER, OrderSide            # noqa: E402
 
 
 class FakeSymbol:
@@ -622,7 +622,7 @@ def _fill_style():
     market), which stays available as FILL_STYLE = taker. The W3 maker
     fill, the OKX default, has its own tests against the simulated
     exchange (test_maker.py, test_maker_desk.py)."""
-    from okxtrader import config as cfg
+    from ibtrader import config as cfg
     was = (cfg.DEFAULT_SETTINGS['FILL_STYLE'],
            cfg.DEFAULT_SETTINGS['MARKET_HOURS'])
     # ...and Mirror's session cutoff, which its session tests exercise;
@@ -639,7 +639,7 @@ def _no_coingecko(monkeypatch):
     """BTC.D is read from CoinGecko on the trading PC. Never from a
     test: a coordinator built here gets a stand-in that refuses, so no
     test waits on - or depends on - the internet."""
-    from okxtrader import dominance
+    from ibtrader import dominance
 
     def offline(url, timeout=10.0):
         raise ConnectionError('no network in tests')
@@ -651,7 +651,7 @@ def _no_economic_calendar(monkeypatch):
     """The calendar reads BLS, DOL and EIA on the trading PC. A
     coordinator built in a test has it off; the tests of the calendar
     itself switch it on, with agencies of their own."""
-    from okxtrader import config as cfg, econcal
+    from ibtrader import config as cfg, econcal
 
     def offline(*args, **kwargs):
         raise ConnectionError('no network in tests')
@@ -667,5 +667,5 @@ def _working_orders(request, monkeypatch):
     naked legs it can leave - still run against it, marked `quote`, so
     the desk setting that brings it back stays safe."""
     if request.node.get_closest_marker('quote'):
-        from okxtrader import config as cfg
+        from ibtrader import config as cfg
         monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'WORKING_ORDERS', 'QUOTE')

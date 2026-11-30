@@ -19,7 +19,7 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from okxtrader.config import env_key_for                      # noqa: E402
+from ibtrader.config import env_key_for                      # noqa: E402
 
 
 def rename(config_path, env_path, old, new):

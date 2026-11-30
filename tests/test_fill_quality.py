@@ -5,10 +5,10 @@ import types
 
 import pytest
 
-from okxtrader import slippage
-from okxtrader.okx_api import OKXClient
-from okxtrader.okx_broker import OKXBroker
-from okxtrader.okx_sim import SimOKX
+from ibtrader import slippage
+from ibtrader.okx_api import OKXClient
+from ibtrader.okx_broker import OKXBroker
+from ibtrader.okx_sim import SimOKX
 
 PAIR = 'BTC-USDT-SWAP|ETH-USDT-SWAP'
 RATES = {PAIR: {'a': {'maker': 2.0, 'taker': 5.0},
@@ -81,7 +81,7 @@ def test_okx_orders_come_back_with_the_desk_ticket(tmp_path):
                   ledger_path=tmp_path)
     assert b.initialize()
     tick = b.symbol_tick('ETH-USDT-SWAP')
-    from okxtrader.models import OrderSide
+    from ibtrader.models import OrderSide
     placed = b.place_pending_limit('ETH-USDT-SWAP', OrderSide.BUY, 0.35,
                                    round(tick.bid * 0.99, 2),
                                    comment='LADDER-MK:B')

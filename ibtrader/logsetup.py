@@ -68,7 +68,7 @@ def setup(name, root=None, level=logging.INFO, max_bytes=MAX_BYTES,
     path = os.path.join(directory, f'{name}.log')
     logger = logging.getLogger()
     for existing in logger.handlers:
-        if getattr(existing, '_okxtrader_log', None) == path:
+        if getattr(existing, '_ibtrader_log', None) == path:
             return path
     try:
         os.makedirs(directory, exist_ok=True)
@@ -81,7 +81,7 @@ def setup(name, root=None, level=logging.INFO, max_bytes=MAX_BYTES,
         return None
     handler.setFormatter(logging.Formatter(FORMAT, datefmt=DATEFMT))
     handler.setLevel(level)
-    handler._okxtrader_log = path
+    handler._ibtrader_log = path
     logger.addHandler(handler)
     # The ROOT logger has to pass the record down to the handler at all.
     # Left at WARNING, an INFO line is dropped before any handler sees
@@ -103,7 +103,7 @@ def _problems_file(logger, directory, name, max_bytes, backups):
     """
     path = os.path.join(directory, f'{name}.problems.log')
     for existing in logger.handlers:
-        if getattr(existing, '_okxtrader_log', None) == path:
+        if getattr(existing, '_ibtrader_log', None) == path:
             return path
     try:
         handler = logging.handlers.RotatingFileHandler(
@@ -113,7 +113,7 @@ def _problems_file(logger, directory, name, max_bytes, backups):
         return None
     handler.setFormatter(logging.Formatter(FORMAT, datefmt=DATEFMT))
     handler.setLevel(logging.WARNING)
-    handler._okxtrader_log = path
+    handler._ibtrader_log = path
     logger.addHandler(handler)
     return path
 

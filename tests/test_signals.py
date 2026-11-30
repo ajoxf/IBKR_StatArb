@@ -14,7 +14,7 @@ the tally and the journal.
 
 import pytest
 
-from okxtrader import algo as algo_module, signals
+from ibtrader import algo as algo_module, signals
 
 
 PARAMS = dict(algo_module.DEFAULT_PARAMS)      # entry_z 2.5, back 0.5, 50%
