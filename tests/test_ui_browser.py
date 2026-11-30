@@ -6599,11 +6599,11 @@ def test_the_price_source_is_IBKR_saved_from_its_row_with_no_key_asked(
     for gone in ('.f-key', '.f-secret', '.f-passphrase', '.f-baseurl'):
         assert settings.locator(gone).count() == 0, gone
     sources = page.eval_on_selector(
-        '.window.settings tr.okx-new .f-exchange',
+        '.window.settings tr[data-account=""] .f-exchange',
         'el => [...el.options].map(o => o.value)')
     assert sources == ['IBKR', 'SIM']
 
-    row = page.locator('.window.settings tr.okx-new')
+    row = page.locator('.window.settings tr[data-account=""]')
     row.locator('.f-name').fill('ibkr')
     row.locator('.f-app').select_option('TWS')
     row.locator('.f-port').fill('7497')
