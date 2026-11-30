@@ -249,11 +249,11 @@ def test_a_restart_comes_back_OFF_with_its_candles_kept(config, pair, legs,
     assert block(second, pair)['ready'] is True
 
 
-def test_a_click_is_IDENTICAL_with_the_algo_on_and_signalling(config, pair,
-                                                              legs):
-    """Manual trading stays exactly as it was. The same click with the
-    Algo off and then on, shouting SELL — indistinguishable at the
-    broker."""
+def test_a_click_is_REFUSED_with_the_algo_on_and_signalling(config, pair,
+                                                            legs):
+    """W3's "Algo or Manual, never both": with the Algo on (SIGNALS) the
+    ladder is greyed and a click records nothing; with it off (the
+    control) the same click goes through."""
     give_history(legs)
     pair.algo_params = dict(QUIET)
     pair.order_type = OrderType.MARKET
@@ -273,9 +273,13 @@ def test_a_click_is_IDENTICAL_with_the_algo_on_and_signalling(config, pair,
                 + legs['acct_b'].broker.sent]
         for entry in sent:
             entry.pop('comment', None)          # carries a unique id
-        return answer.get('ok'), sent
+        return answer, sent
 
-    assert click_once(False) == click_once(True)
+    on, sent_on = click_once(True)
+    assert on['ok'] is False and 'the Algo is on (SIGNALS)' in on['reason']
+    assert sent_on == []
+    off, _ = click_once(False)
+    assert 'the Algo is on' not in str(off.get('reason'))
 
 
 def test_LIVE_is_refused_in_words_confirmed_or_not(config, pair, legs,
@@ -301,7 +305,9 @@ def test_LIVE_is_refused_in_words_confirmed_or_not(config, pair, legs,
     coordinator.algos.turn_off(pair.key)
     assert coordinator.algos.turn_on(pair, mode='DRY_RUN')['ok']
     assert coordinator.algos.mode(pair.key) == 'SIGNALS'
-    # And it never takes the ladder from the trader.
+    # On, it greys the ladder (no NEW manual record); off, it does not.
+    assert 'SIGNALS' in coordinator.algos.manual_order_refusal(pair.key)
+    coordinator.algos.turn_off(pair.key)
     assert coordinator.algos.manual_order_refusal(pair.key) is None
 
 

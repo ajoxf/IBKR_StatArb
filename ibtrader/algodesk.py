@@ -288,9 +288,21 @@ class AlgoDesk:
         return {'ok': True, 'pair': key, 'on': False}
 
     def manual_order_refusal(self, key):
-        """The Algo refuses no manual record: the trader keeps the
-        ladder in SIGNALS. Always None."""
-        return None
+        """Why a NEW manual record on this ladder is refused, or None.
+
+        W3's "Algo or Manual, never both", on the RECORD path (not only
+        on the screen, where a keyboard shortcut or a second browser
+        would walk round it). While this ladder's Algo is on (SIGNALS)
+        the ladder is greyed: the Algo reads and signals, and an entry
+        is taken with "Record it" on its signal. Closes never come
+        through here: Close, CLOSE ALL and the Algo's exits still record.
+        """
+        if key not in self._runs:
+            return None
+        return ('the Algo is on (SIGNALS) on this ladder — the ladder takes '
+                'no new trades. Take an entry with "Record it" on the '
+                "Algo's signal; Close and CLOSE ALL still record. Turn the "
+                'Algo OFF to record by hand.')
 
     def adopt(self, key, position_id, z=None):
         """A recorded entry the trader took on this ladder's signal is

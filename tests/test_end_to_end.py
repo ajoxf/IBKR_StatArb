@@ -119,7 +119,9 @@ class Desk:
             # this is the smallest size that clears both.
             clip_lots_a=0.10, clip_lots_b=0.10)
         config = TraderConfig(pairs={pair.key: pair})
-        config.settings.update({'POLL_INTERVAL_SEC': 0.05,
+        # The ladder's own clicks are under test: Algo OFF, as W3 starts.
+        config.settings.update({'ALGO_ON_AT_START': False,
+                                'POLL_INTERVAL_SEC': 0.05,
                                 'COMMAND_POLL_SEC': 0.01,
                                 'COMMISSION_PER_LOT_A': COMMISSION_A,
                                 'COMMISSION_PER_LOT_B': COMMISSION_B})

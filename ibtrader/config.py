@@ -142,6 +142,9 @@ DEFAULT_SETTINGS = {
     #: Warn this many days before a leg's last trade date. A roll is
     #: never silent: it is a new pair, or an explicit Roll.
     'ROLL_WARN_DAYS': 5,
+    # Every enabled pair's Algo starts in SIGNALS, so the Algo window
+    # and chart calculate from the first poll (records nothing itself).
+    'ALGO_ON_AT_START': True,
     #: A margin figure older than this many days says "last checked N
     #: days ago" beside it: Orient's margins change.
     'MARGIN_STALE_DAYS': 30,

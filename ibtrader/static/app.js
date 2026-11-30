@@ -404,8 +404,11 @@
     });
     state.alertsPrimed = true;
     var html = alerts.map(function (alert) {
-      return '<div class="exit-alert" data-alert="' + escapeHtml(alert.id) +
-        '"><b>EXIT</b> ' + escapeHtml(alert.pair || '') + ' · ' +
+      var pairRow = ((state.snapshot || {}).pairs || {})[alert.pair] || {};
+      return '<div class="exit-alert' + (alert.kind === 'EXIT' ? ''
+        : ' entry-alert') + '" data-alert="' + escapeHtml(alert.id) +
+        '"><b>' + (alert.kind === 'EXIT' ? 'EXIT' : 'ENTRY') + '</b> ' +
+        escapeHtml(pairRow.name || alert.pair || '') + ' · ' +
         escapeHtml(alert.position_id || '') + ' — ' +
         escapeHtml(alert.text || '') +
         (alert.reason ? ' <small>(' + escapeHtml(alert.reason) + ')</small>'
@@ -699,6 +702,24 @@
      * is still on the desk. */
     if (state.layoutRestored) { return; }
     state.layoutRestored = true;
+    if (!layout._open) {
+      // FIRST LOAD, no layout saved: W3's desk. Each pair's ladder, its
+      // Algo window (it opens with the Algo, which starts on) and its
+      // chart, and the Trading Monitor - all reading and calculating
+      // from the first snapshot.
+      Object.keys(snapshot.pairs || {}).forEach(function (key) {
+        var chart = panelId('chart', key);
+        if (state.open.indexOf(chart) < 0 && !state.closed[chart]) {
+          state.open.push(chart);
+        }
+      });
+      var monitor = panelId('monitor');
+      if (state.open.indexOf(monitor) < 0 && !state.closed[monitor]) {
+        state.open.push(monitor);
+      }
+      state.deskLayout = true;
+      return;
+    }
     (layout._open || []).forEach(function (id) {
       var kind = id.split(':')[0], key = id.split(':').slice(1).join(':');
       if (SAVED_KINDS.indexOf(kind) < 0) { return; }
@@ -950,6 +971,70 @@
     writeLayout();
   }
 
+  function deskSlot(id) {
+    /* W3's desk, for a first load with no saved layout: the ladders in
+     * the row; beside them each pair's Algo window side by side, the
+     * Trading Monitor under them across the same width; each pair's
+     * chart stacked in a column on the right. Fitted to the screen
+     * there is; with more pairs than fit, the Algo windows step over
+     * each other (the taskbar reaches each one). Null for any window
+     * that is not part of it, or once the trader has a layout. */
+    if (!state.deskLayout) { return null; }
+    var kind = id.split(':')[0], key = id.split(':').slice(1).join(':');
+    if (['algo', 'chart', 'monitor'].indexOf(kind) < 0) { return null; }
+    var keys = Object.keys((state.snapshot || {}).pairs || {});
+    var n = Math.max(keys.length, 1);
+    var desktop = desktopBox();
+    if (!desktop.width) { return null; }
+    var origin = desktopOrigin();
+    var ladders = document.querySelectorAll('.window.ladder');
+    // Measured once every ladder is on the desk: placed earlier, the
+    // first window would be fitted around one ladder and the last
+    // around all of them.
+    if (ladders.length < keys.length) { return {wait: true}; }
+    // From the FIRST ladder, not the last: a tool window not placed yet
+    // still sits in the row between ladders and pushes the later ones
+    // along, so their edges are not where they will end up.
+    var first = ladders[0].getBoundingClientRect();
+    var free = first.left - origin.left + n * (first.width + 2);
+    var room = Math.max(desktop.width - free - 2, 640);
+    var chartW = Math.max(380, Math.min(520, Math.round(room * 0.3)));
+    var algoArea = Math.max(room - chartW - 2, 300);
+    var algoW = Math.floor(algoArea / n);
+    var step = 0;
+    if (algoW < 300) {                         // does not fit: step them
+      algoW = Math.min(360, algoArea);
+      step = Math.max(Math.floor((algoArea - algoW) / Math.max(n - 1, 1)),
+                      24);
+    }
+    var algoH = Math.round(desktop.height * 0.6);
+    var index = Math.max(keys.indexOf(key), 0);
+    if (kind === 'algo') {
+      return {left: free + index * (step || algoW), top: 0,
+              w: algoW - 2, h: algoH - 2};
+    }
+    if (kind === 'monitor') {
+      return {left: free, top: algoH, w: algoArea - 2,
+              h: desktop.height - algoH - 2};
+    }
+    var chartH = Math.floor(desktop.height / n);
+    return {left: free + algoArea, top: index * chartH, w: chartW - 2,
+            h: chartH - 2};
+  }
+
+  function deskFloat(node, id) {
+    var slot = deskSlot(id);
+    if (!slot) { return false; }
+    if (slot.wait) { return true; }            // placed on a later render
+    var wanted = size(node, slot.w, slot.h);
+    var at = place(node, slot.left, slot.top);
+    node.style.zIndex = nextZ();
+    layout[id] = {left: at.left, top: at.top, z: topZ,
+                  w: wanted.w, h: wanted.h, auto: false};
+    writeLayout();
+    return true;
+  }
+
   function applyLayout(node) {
     /* Put a window back where it was left. Called for every window on
      * every render, because panels are created lazily — the monitor
@@ -964,6 +1049,7 @@
       // width. Marked on the ELEMENT, so a window closed and opened
       // again is a new one and lands where new ones land.
       if (node.dataset.tidied) { return; }
+      if (deskFloat(node, id)) { return; }
       if (FLOATING_BY_DEFAULT.indexOf(id) >= 0) { floatByDefault(node, id); }
       else if (node.classList.contains('fairwin') ||
                node.classList.contains('algowin') ||
@@ -3527,9 +3613,11 @@
   }
 
   function algoTrades(row) {
-    /* No Algo on this desk trades: the switch is OFF or SIGNALS, and the
-     * trader keeps the ladder either way. */
-    return false;
+    /* W3's "Algo or Manual, never both". The Algo never trades here, but
+     * while it is on (SIGNALS) it owns the ladder's ENTRIES: the ladder
+     * is greyed and records nothing new, and an entry is taken with
+     * "Record it" on the Algo's signal. The engine refuses it too. */
+    return !!(row && row.algo_on);
   }
 
   function clickLevel(key, side, level) {
@@ -3538,9 +3626,10 @@
     // BUY/SELL, the B and S keys and the Market Grid. The ENGINE refuses
     // it too; this only saves sending what will be refused.
     if (algoTrades(pair)) {
-      toast((pair.name || key) + ': the Algo is trading this ladder ' +
-            '(LIVE) — manual orders are off. CLOSE ALL still closes; ' +
-            'turn the Algo off in the title bar to trade by hand.');
+      toast((pair.name || key) + ': the Algo is on (SIGNALS) — the ' +
+            'ladder takes no new trades. Use "Record it" on the Algo\'s ' +
+            'signal; Close and CLOSE ALL still record. Turn the Algo OFF ' +
+            'in the title bar to record by hand.');
       return;
     }
     var armed = armedFor(key, side);
@@ -6890,8 +6979,8 @@
         'say what to close in TT">Close</button></td>';
       html += '</tr>';
       html += '<tr class="detail"><td colspan="16">' +
-        legDetail(position.leg_a, 'A') + ' &nbsp; ' +
-        legDetail(position.leg_b, 'B') + '</td></tr>';
+        legDetail(position.leg_a, 'A', row.symbol_a) + ' &nbsp; ' +
+        legDetail(position.leg_b, 'B', row.symbol_b) + '</td></tr>';
     });
     if (!any) { html += '<tr><td colspan="16">nothing open</td></tr>'; }
     html += '</tbody></table>';
@@ -6931,9 +7020,10 @@
     return leg.side + ' ' + qty(leg.volume) + ' @ ' + fmt(leg.price, 2);
   }
 
-  function legDetail(leg, label) {
+  function legDetail(leg, label, name) {
     if (!leg) { return 'leg ' + label + ': ' + DASH; }
-    return 'leg ' + label + ' ' + leg.symbol + ' on ' + leg.account +
+    return 'leg ' + label + ' ' + (name || leg.symbol) + ' (conId ' +
+      leg.symbol + ') on ' + leg.account +
       ' · ' + (leg.position_tickets.join(', ') || DASH) +
       ' · ' + qty(leg.volume) + ' contracts × ' +
       (leg.contract_size || DASH) + ' per point' +
@@ -6947,8 +7037,9 @@
      * never redraws a box while it is being typed in. */
     which = which || 'entry';
     var position = null;
+    var pairRow = {};
     eachPosition(function (key, row, p) {
-      if (p.position_id === positionId) { position = p; }
+      if (p.position_id === positionId) { position = p; pairRow = row; }
     });
     var box = el('tt-modal');
     if (!box) { return; }
@@ -6964,7 +7055,8 @@
       el('tt-' + leg + '-label').textContent = 'Leg ' + leg.toUpperCase() +
         ' ' + (fill.side ? (which === 'exit'
           ? (fill.side === 'BUY' ? 'SELL' : 'BUY') : fill.side) : '') +
-        ' ' + (fill.symbol || '');
+        ' ' + ((leg === 'a' ? pairRow.symbol_a : pairRow.symbol_b) ||
+               fill.symbol || '');
     });
     el('tt-error').textContent = '';
     box.classList.remove('hidden');

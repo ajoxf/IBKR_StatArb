@@ -295,6 +295,15 @@ def config(pair):
 
 
 @pytest.fixture(autouse=True)
+def _algos_start_off(monkeypatch):
+    """The desk starts every Algo in SIGNALS (ALGO_ON_AT_START). The
+    tests written for W3's ladder start with it OFF, as W3 did; the
+    tests of the auto-start switch it back on."""
+    from ibtrader import config as cfg
+    monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'ALGO_ON_AT_START', False)
+
+
+@pytest.fixture(autouse=True)
 def _no_economic_calendar(monkeypatch):
     """The calendar reads BLS, DOL and EIA on the trading PC. A
     coordinator built in a test has it off; the tests of the calendar

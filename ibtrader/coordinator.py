@@ -323,8 +323,30 @@ class Coordinator:
         Nothing is swept: nothing of ours rests anywhere."""
         self.resolve_symbols()
         self.recover()
+        self.algos_on_at_start()
         return {'when': 'startup', 'cancelled': [], 'failed': [],
                 'unknown': []}
+
+    def algos_on_at_start(self):
+        """ALGO_ON_AT_START (default on): every enabled pair's Algo starts
+        in SIGNALS, so the Algo window and its chart read and calculate
+        from the first poll. It records nothing by itself - an entry is
+        the trader's "Record it". Set it false to start every Algo OFF."""
+        if not self.config.get('ALGO_ON_AT_START', True):
+            return []
+        started = []
+        for key, pair in self.config.pairs.items():
+            if not getattr(pair, 'enabled', True) or self.algos.is_on(key):
+                continue
+            try:
+                answer = self.set_algo(key, algo_module.ALGO,
+                                       algo_module.SIGNALS)
+            except Exception as e:
+                logging.error('[ALGO %s] could not start: %s', key, e)
+                continue
+            if answer.get('ok'):
+                started.append(key)
+        return started
 
     def recover(self):
         """Bring back the RECORDED positions that were open when we
@@ -2828,6 +2850,12 @@ class Coordinator:
         pair = self.config.pairs.get(pair_key)
         if pair is None:
             return {'ok': False, 'reason': f'no pair {pair_key}'}
+        # Algo or Manual, never both: while this ladder's Algo is on a
+        # NEW manual record is refused here, in words. Closes do not come
+        # through this path.
+        refusal = self.algos.manual_order_refusal(pair_key)
+        if refusal:
+            return self._refuse(pair_key, side, level, refusal)
         refusal = self._over_position_limit(
             pair, side, pair.default_quantity if quantity is None
             else quantity)
