@@ -357,12 +357,13 @@
       '</h3><div class="fields trading-fields">';
     html += field('Market clicks',
       '<label class="check"><input type="checkbox" class="s-confirm"' +
-      (confirm ? ' checked' : '') + '> ask before crossing</label>' +
+      (confirm ? ' checked' : '') + '> ask before recording</label>' +
       '<div class="hint">' + (confirm
         ? 'ON: every market click asks first. Slower, and deliberate.'
-        : 'OFF (default): ONE CLICK IS ONE ORDER — a market click ' +
-          'crosses both accounts immediately. The arming carries the ' +
-          'weight instead: the mode badge, the tinted columns, the ' +
+        : 'OFF (default): ONE CLICK IS ONE RECORD — a market click ' +
+          'records both legs at the touch at once, and says what to ' +
+          'place in TT. Nothing is sent anywhere. The arming carries ' +
+          'the weight instead: the mode badge, the tinted columns, the ' +
           'cursor.') + '</div>');
     var tt = (settings.CLICK_CONVENTION || 'TT') !== 'TOUCH';
     html += field('Ladder click',
@@ -436,9 +437,10 @@
     html += field('Slippage protection (ticks)',
       '<input class="s-protection" type="number" min="0" step="0.5" ' +
       'value="' + escape(settings.MARKET_PROTECTION_TICKS) + '">' +
-      '<div class="hint">A market click is market-WITH-protection: a ' +
-      'fill worse than the clicked spread by more than this many ' +
-      'increments is refused, and the ladder says why. 0 turns it off.' +
+      '<div class="hint">A market click is recorded WITH protection: a ' +
+      'touch worse than the clicked spread by more than this many ' +
+      'increments records nothing, and the ladder says why. 0 turns it ' +
+      'off.' +
       '</div>');
     html += field('Fees per contract, per side (default)',
       'A <input class="s-fee-a" type="number" min="0" step="0.01" ' +
@@ -464,19 +466,13 @@
       '<input class="s-drain" type="number" min="0.005" max="1" ' +
       'step="0.005" value="' + escape(settings.COMMAND_POLL_SEC) + '">' +
       '<div class="hint">How often the engine picks clicks up, on its ' +
-      'own thread. This is the click-to-order latency you feel; the ' +
+      'own thread. This is the click-to-record latency you feel; the ' +
       'price poll is separate and slower.</div>');
-    html += field('Re-peg dead band (ticks)',
-      '<input class="s-repeg" type="number" min="0" step="0.5" value="' +
-      escape(settings.REPEG_DEAD_BAND_TICKS) + '">' +
-      '<div class="hint">LIMIT mode only. Every re-peg loses queue ' +
-      'position, so a tight band means never being at the front of a ' +
-      'queue — which defeats quoting.</div>');
     html += field('Stale quote limit (seconds)',
       '<input class="s-stale" type="number" min="0" step="0.5" value="' +
       escape(settings.MAX_QUOTE_AGE_SEC) + '">' +
       '<div class="hint">A pair is only as good as its worse leg. 0 ' +
-      'turns the guard off — it can withhold an order, never a close.' +
+      'turns the guard off — it can withhold an entry, never a close.' +
       '</div>');
     html += '</div>';
 
@@ -633,7 +629,8 @@
     }
     var clock = state.broker_clock || {};
     if (clock.broker_time) {
-      html += '<div class="hint">Broker time ' + escape(clock.broker_time) +
+      html += '<div class="hint">Exchange time (US Central) ' +
+        escape(clock.broker_time) +
         ' · ' + escape(clock.note) + '</div>';
     } else if (clock.note) {
       html += '<div class="hint problem-text">' + escape(clock.note) +
@@ -645,19 +642,23 @@
   // -- pairs ---------------------------------------------------------------
 
   function pairsHtml() {
-    var html = '<h3>Pairs <small>each ladder is leg A on one account and ' +
-      'leg B on the other; the spread is B − β × A</small></h3>';
+    var html = '<h3>Pairs <small>each ladder is two IBKR contracts, ' +
+      'leg A and leg B, picked from IBKR; the spread is B − β × A from ' +
+      'each leg\u2019s mid</small></h3>';
     html += '<table class="grid-form"><thead><tr><th>Key</th><th>Name</th>' +
       '<th>Leg A</th><th>Leg B</th><th>β</th><th>Increment</th>' +
       '<th>Enabled</th><th>Status</th><th></th></tr></thead><tbody>';
+    var live = (((window.MT5Trader || {}).state || {}).snapshot || {})
+      .pairs || {};
     Object.keys(local.pairs).forEach(function (key) {
       var pair = local.pairs[key];
+      var row = live[key] || {};
       html += '<tr data-pair="' + escape(key) + '">';
       html += '<td>' + escape(key) + '</td>';
       html += '<td>' + escape(pair.name || key) + '</td>';
-      html += '<td>' + legText(pair.leg_a) + '</td>';
-      html += '<td>' + legText(pair.leg_b) + '</td>';
-      html += '<td>' + escape(pair.hedge_ratio) +
+      html += '<td>' + legText(pair.leg_a, row.meta_a) + '</td>';
+      html += '<td>' + legText(pair.leg_b, row.meta_b) + '</td>';
+      html += '<td>' + escape(short(pair.hedge_ratio)) +
         (pair.hedge_ratio_for
           ? '<div class="hint">stamped for ' + escape(pair.hedge_ratio_for) +
             '</div>'
@@ -665,7 +666,8 @@
         '</td>';
       html += '<td>' + escape(pair.increment === null ||
                               pair.increment === undefined
-                              ? 'derived' : pair.increment) + '</td>';
+                              ? 'derived' : short(pair.increment)) +
+        '</td>';
       html += '<td>' + (pair.enabled === false ? 'no' : 'yes') + '</td>';
       html += pairStatusCell(key, pair);
       html += '<td class="actions">' +
@@ -728,7 +730,14 @@
       escape(status.text) + '</td>';
   }
 
-  function legText(leg) {
+  function short(value) {
+    /* Six significant figures on the screen; the full number is kept. */
+    var n = Number(value);
+    return value === null || value === undefined || value === '' ||
+      isNaN(n) ? value : String(Number(n.toPrecision(6)));
+  }
+
+  function legText(leg, meta) {
     /* The symbol, and the ACCOUNT it trades on — by name, IBKR account and
      * server. Two accounts is the whole architecture of this thing, and
      * which login a leg is actually on is the first question anyone
@@ -743,9 +752,8 @@
       if (row.name === leg.account) { account = row; }
     });
     var detail = escape(leg.account || '?');
-    if (account && account.login) { detail += ' · #' + escape(account.login); }
-    if (account && account.server) {
-      detail += ' · ' + escape(account.server);
+    if (account && account.app) {
+      detail += ' · ' + escape(account.app === 'TWS' ? 'TWS' : 'IB Gateway');
     }
     if (!account) {
       // A leg pointing at an account that is no longer configured is a
@@ -753,7 +761,17 @@
       // first click.
       detail += ' — no such account';
     }
-    return escape(leg.symbol) + '<div class="hint">on ' + detail + '</div>';
+    // The contract as the trader knows it - local symbol, trading class
+    // and multiplier - with IBKR's conId beside it, never the conId alone.
+    var name = meta && meta.local_symbol
+      ? '<b>' + escape(meta.local_symbol) + '</b> ' +
+        escape(meta.exchange || '') + ' · ' +
+        escape(meta.trading_class || '') + ' · ×' +
+        escape(meta.multiplier) + ' <span class="hint">conId ' +
+        escape(leg.symbol) + '</span>'
+      : 'conId ' + escape(leg.symbol) +
+        ' <span class="hint">(contract details when IBKR answers)</span>';
+    return name + '<div class="hint">prices from ' + detail + '</div>';
   }
 
   function pairForm() {
@@ -1143,7 +1161,6 @@
       MARKET_PROTECTION_TICKS: number('.s-protection'),
       ROW_HEIGHT_PX: number('.s-rowheight'),
       COMMAND_POLL_SEC: number('.s-drain'),
-      REPEG_DEAD_BAND_TICKS: number('.s-repeg'),
       MAX_QUOTE_AGE_SEC: number('.s-stale'),
       COMMISSION_PER_LOT_A: number('.s-fee-a'),
       COMMISSION_PER_LOT_B: number('.s-fee-b'),

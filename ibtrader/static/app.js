@@ -3637,18 +3637,18 @@
     var payload = {pair: key, side: side, level: level};
     if (armed) { payload.quantity = armed; }
 
-    // ONE CLICK IS ONE ORDER. A market click crosses both accounts
-    // immediately — that is the product. The arming is what carries the
+    // ONE CLICK IS ONE RECORD. A market click records both legs at the
+    // touch immediately — that is the product. The arming is what carries the
     // weight instead: the mode badge, the tinted columns, the cursor.
     // A desk that wants the extra gesture turns CONFIRM_MARKET_CLICKS on.
     if (pair.order_type === 'MARKET' && state.snapshot.confirm_market_clicks) {
-      ask('Cross both legs now?',
+      ask('Record both legs now?',
           key + '\n' + side + ' ' + quantity + ' spread(s) at ' +
           fmt(level, 4) + '.\n\n' +
-          'MARKET crosses both legs immediately. The clicked price is the ' +
-          'slippage guard: a fill worse than it by more than the ' +
-          'protection is refused.',
-          'Send it', function () { fire(key, side, level, payload); });
+          'MARKET records both legs at the touch now; nothing is sent - ' +
+          'you place it in TT. The clicked price is the guard: a touch ' +
+          'worse than it by more than the protection is refused.',
+          'Record it', function () { fire(key, side, level, payload); });
       return;
     }
     fire(key, side, level, payload);

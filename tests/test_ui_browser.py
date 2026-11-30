@@ -1233,7 +1233,8 @@ def test_the_operator_is_told_when_the_system_is_connected(page):
     assert 'CONNECTED' in page.text_content('.conn.up')
     assert 'You can trade' in page.text_content('.conn.up')
     # And which clock the session cutoff is on.
-    assert 'Broker time 19:55:02' in page.text_content('.conn.up')
+    assert 'Exchange time (US Central) 19:55:02' in \
+        page.text_content('.conn.up')
     assert "the 16:55 cutoff is on the broker's clock" in \
         page.text_content('.conn.up')
     # It is also said once, out loud.
@@ -3039,9 +3040,9 @@ def test_an_unapplied_setting_survives_the_connection_repaint(page):
     # And the CONTROL: a field nobody touched still follows the server,
     # or this would be a form frozen against its own data.
     rendered = page.evaluate(
-        '() => document.querySelector(".window.settings .s-repeg")'
+        '() => document.querySelector(".window.settings .s-drain")'
         '.dataset.rendered')
-    assert page.input_value('.window.settings .s-repeg') == rendered
+    assert page.input_value('.window.settings .s-drain') == rendered
 
 
 def test_the_close_button_sits_at_the_right_of_the_title_bar(page):

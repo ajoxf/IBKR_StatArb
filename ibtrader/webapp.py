@@ -1294,7 +1294,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             'broker_clock': snapshot.get('broker_clock'),
             'blockers': blockers,
             'summary': ('Connected — IBKR answering and prices arriving. '
-                        'Signals are live; every trade is placed in TT.'
+                        'The Algo signals; every trade is placed in TT.'
                         if not blockers else
                         'Not ready: ' + blockers[0]),
         })
