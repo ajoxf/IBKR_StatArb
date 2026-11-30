@@ -1075,12 +1075,12 @@ def test_every_setting_shows_the_value_ACTUALLY_IN_FORCE(page):
         # every ladder.
         assert page.input_value('.ladder .ls-rows') == '30'
 
-        # OKX: a commission this pair has never been given is priced
-        # from the account's VIP fees - the box stays EMPTY and says so,
+        # A commission this pair has never been given is priced from the
+        # desk's per-contract fees - the box stays EMPTY and says so,
         # because copying the desk default in would freeze it on Apply.
         assert page.input_value('.ladder .ls-comm-a') == ''
         assert page.get_attribute('.ladder .ls-comm-a',
-                                  'placeholder').startswith('OKX')
+                                  'placeholder').startswith('IBKR')
 
         # ...and one it HAS been given shows that.
         assert page.input_value('.ladder .ls-comm-b') == '3.5'
