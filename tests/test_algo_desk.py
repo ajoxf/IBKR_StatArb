@@ -75,6 +75,14 @@ def block(coordinator, pair):
     return coordinator.snapshot()['pairs'][pair.key]['algo_block']
 
 
+def enter_margin(pair, a=3000.0, b=2000.0):
+    """The trader types each leg's outright margin per contract: at
+    0.1 lots a leg, one Qty ties up 300 + 200."""
+    pair.margin = {'a': {'initial': a}, 'b': {'initial': b},
+                   'basis': 'OUTRIGHT', 'source': 'Orient',
+                   'confirmed': True}
+
+
 def nothing_sent(legs):
     return legs['acct_a'].broker.sent == [] and \
         legs['acct_b'].broker.sent == []
@@ -149,17 +157,32 @@ def test_a_signal_is_RECORDED_and_nothing_is_sent(config, pair, legs,
     coordinator.poll_once()
     body = block(coordinator, pair)
     assert body['state'] == 'SIGNAL' and body['signal'] == 'SELL'
-    assert body['mode'] == 'DRY_RUN'
+    assert body['mode'] == 'SIGNALS'
 
     [event] = store.events('algo_signal')
     assert event['pair_key'] == pair.key
     assert event['detail']['action'] == 'ENTER'
     assert event['detail']['side'] == 'SELL'
-    assert event['detail']['mode'] == 'DRY_RUN'
+    assert event['detail']['mode'] == 'SIGNALS'
+    assert store.events('algo_order') == []
     assert body['recent'][0]['action'] == 'ENTER'
-    # The whole promise: a signal, and not one request at either broker.
+    alert = body['signal_alert']
+    assert alert['kind'] == 'ENTRY' and alert['side'] == 'SELL'
+    assert alert['recorded'] is None and alert['tt']
+    # The whole promise: a signal, and not one request at either broker,
+    # and nothing recorded until the trader says so.
     assert nothing_sent(legs)
     assert coordinator.book.positions(pair.key) == []
+
+    # The control: the trader's "Record it" records it - and only then.
+    answer = coordinator.record_signal(pair.key, alert['id'])
+    assert answer['ok'], answer
+    [position] = coordinator.book.positions(pair.key)
+    assert position.position_id == answer['position_id']
+    assert position.source == 'ALGO'
+    assert block(coordinator, pair)['signal_alert']['recorded'] == \
+        position.position_id
+    assert nothing_sent(legs)
 
 
 def test_an_exit_is_signalled_on_the_traders_REAL_position(config, pair,
@@ -194,8 +217,14 @@ def test_an_exit_is_signalled_on_the_traders_REAL_position(config, pair,
     [event] = [e for e in store.events('algo_signal')
                if e['detail']['action'] == 'EXIT']
     assert event['detail']['position_id'] == held.position_id
-    # Signalled, not done: the position is still on, nothing was sent.
-    assert held.is_open
+    # SIGNALS: the exit RECORDS the close of the position, by its
+    # ticket, and says it for TT - nothing is sent anywhere.
+    [outcome] = store.events('algo_exit_recorded')
+    assert outcome['detail']['position_id'] == held.position_id
+    assert outcome['detail']['ok'] is True
+    assert not held.is_open
+    alert = body['signal_alert']
+    assert alert['kind'] == 'EXIT' and alert['tt']
     assert (len(legs['acct_a'].broker.sent),
             len(legs['acct_b'].broker.sent)) == sent_before
 
@@ -249,16 +278,30 @@ def test_a_click_is_IDENTICAL_with_the_algo_on_and_signalling(config, pair,
     assert click_once(False) == click_once(True)
 
 
-def test_LIVE_is_never_implied_it_has_to_be_confirmed(config, pair, legs):
-    coordinator = engine(config, legs)
-    answer = coordinator.algos.turn_on(pair, mode='LIVE')
-    assert answer['ok'] is False and 'confirmed' in answer['reason']
+def test_LIVE_is_refused_in_words_confirmed_or_not(config, pair, legs,
+                                                  tmp_path):
+    """This desk never trades: a mode that would is refused, in words,
+    however it is asked for - and the refusal is in the audit trail."""
+    store = Store(str(tmp_path / 'trader.db'))
+    coordinator = engine(config, legs, store=store)
+    for confirmed in (False, True):
+        answer = coordinator.algos.turn_on(pair, mode='LIVE',
+                                           confirmed=confirmed)
+        assert answer['ok'] is False and 'never trades' in answer['reason']
+        assert coordinator.algos.is_on(pair.key) is False
+    answer = coordinator.set_algo(pair.key, 'ALGO', mode='LIVE',
+                                  confirmed=True)
+    assert answer['ok'] is False and 'never trades' in answer['reason']
     assert coordinator.algos.is_on(pair.key) is False
-    # The control: confirmed, it goes LIVE.
-    assert coordinator.algos.turn_on(pair, mode='LIVE', confirmed=True)['ok']
-    assert coordinator.algos.mode(pair.key) == 'LIVE'
-    # And a dry run never takes the ladder from the trader.
-    coordinator.algos.turn_on(pair, mode='DRY_RUN')
+    [switch] = store.events('algo_switch')
+    assert switch['detail']['ok'] is False
+    # The control: SIGNALS is accepted - and W3's DRY_RUN means it.
+    assert coordinator.set_algo(pair.key, 'ALGO', mode='SIGNALS')['ok']
+    assert coordinator.algos.mode(pair.key) == algo.SIGNALS
+    coordinator.algos.turn_off(pair.key)
+    assert coordinator.algos.turn_on(pair, mode='DRY_RUN')['ok']
+    assert coordinator.algos.mode(pair.key) == 'SIGNALS'
+    # And it never takes the ladder from the trader.
     assert coordinator.algos.manual_order_refusal(pair.key) is None
 
 
@@ -407,8 +450,13 @@ def test_a_real_position_gets_a_stop_loss_from_its_margin(config, pair, legs):
     assert coordinator.click(pair.key, SpreadSide.BUY,
                              md['long_spread']).get('ok')
     [held] = coordinator.book.positions(pair.key)
+    # No margin entered: no stop - None, never a stop off a margin of 0.
+    assert coordinator.margin_detail(pair)['money'] is None
+    [row] = coordinator._algo_positions(pair, coordinator.market[pair.key])
+    assert row['sl'] is None
+    enter_margin(pair)
     margin = coordinator.margin_detail(pair)['money']
-    assert margin
+    assert margin == pytest.approx(500.0)
     [row] = coordinator._algo_positions(pair, coordinator.market[pair.key])
     expected = 0.02 * margin * held.quantity / (held.spread_units
                                                 * held.quantity)
@@ -421,6 +469,7 @@ def test_a_real_position_gets_a_stop_loss_from_its_margin(config, pair, legs):
 
 def test_a_new_entrys_stop_is_shown_beside_its_target(config, pair, legs):
     give_history(legs)
+    enter_margin(pair)
     coordinator = engine(config, legs)
     coordinator.set_algo(pair.key, 'ALGO')
     coordinator.poll_once()

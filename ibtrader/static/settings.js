@@ -23,7 +23,7 @@
     pairs: {},
     editing: null,          // the pair key being edited, '' for a new one
     draft: {},              // the pair form's current values
-    derived: null,          // what OKX says about the draft's two legs
+    derived: null,          // what IBKR says about the draft's two legs
     symbols: {},            // account -> last search result
     tests: {},              // account -> last connectivity answer
     settings: null,         // the engine's tunables, with their defaults
@@ -167,8 +167,7 @@
   }
 
   //: The blank "new account" row's fields, in render order.
-  var NEW_ACCOUNT_FIELDS = ['f-name', 'f-key', 'f-secret', 'f-passphrase',
-                            'f-baseurl'];
+  var NEW_ACCOUNT_FIELDS = ['f-name', 'f-host', 'f-port', 'f-client'];
 
   function newAccountDraft(section) {
     // The blank row at the bottom of the OKX accounts.
@@ -390,10 +389,9 @@
       (reduce ? ' checked' : '') + '> reduce before opening</label>' +
       '<div class="hint">' + (reduce
         ? 'ON (default): a click the other way CLOSES open tickets ' +
-          'first, oldest first, taking the last one in part. These ' +
-          'accounts are in long/short mode, so OKX never nets — without this, ' +
-          'covering a short leaves you holding a short AND a long, ' +
-          'both paying carry. On a mixed book a click that ADDS to ' +
+          'first, oldest first, taking the last one in part. The ' +
+          'recorded book keeps each trade by its own ticket — without ' +
+          'this, covering a short leaves you holding a short AND a long. On a mixed book a click that ADDS to ' +
           'the net still clears an opposite ticket: the net moves by ' +
           'what you clicked either way, but that part CROSSES when ' +
           'the level prints instead of earning it.'
@@ -425,8 +423,8 @@
           'screen locks when you ask it to and when it is left alone - ' +
           'nothing on a locked screen can trade.') +
       ' It is stored as a one-way hash in .env, never as the PIN. ' +
-      'It does NOT stop somebody trading on the OKX app or website ' +
-      'directly: a separate OKX sub-account per trader is what does that.' +
+      'It does NOT stop somebody trading in TT directly: this desk only ' +
+      'records and signals.' +
       '</div>');
     html += field('Lock itself after (minutes)',
       '<input class="s-autolock" type="number" min="0" step="1" ' +
@@ -489,82 +487,85 @@
   // -- accounts -----------------------------------------------------------
 
   function okxAccountsHtml(rows) {
-    /* OKX: an account is an API key, not a terminal. Key, secret and
-     * passphrase go to .env when saved and are never shown again - the
-     * row says only whether each is set, and under which .env name. */
-    var html = '<table class="grid-form okx-accounts"><thead><tr>' +
-      '<th>Name</th><th>Mode</th><th>API key</th><th>Secret key</th>' +
-      '<th>Passphrase</th><th title="Leave blank. Only for a test ' +
-      'exchange.">Server</th><th></th></tr></thead><tbody>';
+    /* IBKR: the price source. IB Gateway (the default) or TWS, running
+     * and logged in on this PC. No password is kept or seen here: you
+     * log into IB Gateway / TWS yourself. These settings live in .env
+     * (IB_APP, IB_HOST, IB_PORT, IB_CLIENT_ID, IB_PAPER). */
+    var html = '<table class="grid-form ib-accounts"><thead><tr>' +
+      '<th>Name</th><th>Source</th><th>App</th><th>Host</th>' +
+      '<th title="Blank: the app\u2019s default - IB Gateway 4001 live / ' +
+      '4002 paper, TWS 7496 live / 7497 paper">Port</th>' +
+      '<th title="A number no other API program on that IB Gateway / TWS ' +
+      'uses">Client ID</th><th>Account</th><th></th></tr></thead><tbody>';
     rows.forEach(function (account) { html += okxAccountRow(account); });
-    html += okxAccountRow({name: '', demo: true, isNew: true});
+    if (!rows.length) {
+      html += okxAccountRow({name: '', exchange: 'IBKR', app: 'GATEWAY',
+                             isNew: true});
+    }
     html += '</tbody></table>';
-    html += '<div class="hint"><b>To connect OKX:</b> on the OKX website ' +
-      'or app go to <b>Profile &gt; API &gt; Create API key</b>, tick ' +
-      '<b>Read</b> and <b>Trade</b> (never Withdraw), and choose a ' +
-      'passphrase. Paste the API key, the secret key and that passphrase ' +
-      'into the row above, press <b>Save</b>, then <b>Test</b>. ' +
-      'This is not your OKX login password - the desk never asks for ' +
-      'that. A key made under Demo trading only works with Mode = Demo ' +
-      'trading.</div>';
+    html += '<div class="hint"><b>Setting up IB Gateway (or TWS) for this ' +
+      'program:</b> start it and log in yourself. Then <b>Configure &gt; ' +
+      'Settings &gt; API &gt; Settings</b> (TWS: <b>File / Edit &gt; Global ' +
+      'Configuration &gt; API &gt; Settings</b>): tick <b>Enable ActiveX and ' +
+      'Socket Clients</b>, tick <b>Read-Only API</b>, check the socket ' +
+      'port, and add <b>127.0.0.1</b> to Trusted IPs (and allow ' +
+      'connections from localhost only). Then press <b>Test</b>. This ' +
+      'program reads prices only and never sends an order: you trade in ' +
+      'TT.</div>';
     return html;
-  }
-
-  function okxSecret(cls, set, envName, isNew, label) {
-    // Said for a trader, not a developer: where it is kept is a detail,
-    // shown on hover. Once saved it is never shown again - only whether
-    // it is there.
-    return '<td><input class="' + cls + '" type="password" ' +
-      'autocomplete="off" placeholder="' + (set ? 'saved — type to replace'
-                                            : 'paste your ' + label) + '"' +
-      ' title="' + (envName ? 'kept on this PC as ' + escape(envName) +
-                              ' in .env' : 'kept on this PC only') + '">' +
-      '<div class="hint">' + (set ? '\u2713 saved on this PC'
-                                  : 'kept on this PC only') + '</div></td>';
   }
 
   function okxAccountRow(account) {
     var test = local.tests[account.name];
     var html = '<tr data-account="' + escape(account.name) + '"' +
-      ' data-exchange="okx"' + (account.isNew ? ' class="okx-new"' : '') +
-      '>';
+      ' data-exchange="' + escape(account.exchange || 'IBKR') + '"' +
+      (account.isNew ? ' class="okx-new"' : '') + '>';
     html += '<td>' + (account.isNew
-      ? '<input class="f-name" placeholder="e.g. okx">'
+      ? '<input class="f-name" placeholder="e.g. ibkr" value="ibkr">'
       : escape(account.name)) + '</td>';
-    html += '<td><select class="f-demo">' +
-      '<option value="demo"' + (account.demo ? ' selected' : '') +
-      '>Demo trading</option><option value="live"' +
-      (account.demo ? '' : ' selected') + '>LIVE</option></select></td>';
-    html += okxSecret('f-key', account.key_set, account.key_env,
-                      account.isNew, 'API key');
-    html += okxSecret('f-secret', account.secret_set, account.secret_env,
-                      account.isNew, 'secret');
-    html += okxSecret('f-passphrase', account.passphrase_set,
-                      account.passphrase_env, account.isNew, 'passphrase');
-    html += '<td><input class="f-baseurl" value="' +
-      escape(account.base_url || '') + '" placeholder="OKX — leave blank"' +
-      ' title="Leave blank to trade on OKX. Only for a test exchange.">' +
+    html += '<td><select class="f-exchange">' +
+      '<option value="IBKR"' + (account.exchange !== 'SIM' ? ' selected' : '') +
+      '>IBKR</option><option value="SIM"' +
+      (account.exchange === 'SIM' ? ' selected' : '') +
+      '>Simulator (demo)</option></select></td>';
+    html += '<td><select class="f-app">' +
+      '<option value="GATEWAY"' + (account.app !== 'TWS' ? ' selected' : '') +
+      '>IB Gateway</option><option value="TWS"' +
+      (account.app === 'TWS' ? ' selected' : '') + '>TWS</option></select>' +
       '</td>';
+    html += '<td><input class="f-host" value="' +
+      escape(account.host || '127.0.0.1') + '" size="11"></td>';
+    html += '<td><input class="f-port" value="' + escape(account.port || '') +
+      '" size="5" placeholder="default"></td>';
+    html += '<td><input class="f-client" value="' +
+      escape(account.client_id === undefined ? '' : account.client_id) +
+      '" size="4"></td>';
+    html += '<td><select class="f-paper"><option value="live"' +
+      (account.paper ? '' : ' selected') + '>Live</option><option ' +
+      'value="paper"' + (account.paper ? ' selected' : '') +
+      '>Paper</option></select></td>';
     html += '<td class="actions"><button class="btn save-account">Save' +
       '</button>' + (account.isNew ? '' :
-        '<button class="btn test-account" title="Reach OKX, check the key ' +
-        'is accepted, has Trade permission, the account is in Long/short ' +
-        'mode and can short spot - and read the fee tier">Test</button>' +
-        '<button class="btn diagnose-account" title="Everything Test ' +
-        'checks, plus every instrument and pair on this account">' +
-        'Diagnose</button>' +
+        '<button class="btn test-account" title="What answered: which app, ' +
+        'its server version, live or paper, and the market-data farms. ' +
+        'If nothing answers, the other app\u2019s ports are tried and ' +
+        'said - never switched to by itself.">Test</button>' +
         '<button class="btn danger delete-account">Delete</button>') +
       '</td></tr>';
     if (test) {
-      html += '<tr class="checklist"><td colspan="7">' +
-        checklistHtml(test) + '</td></tr>';
+      html += '<tr class="checklist"><td colspan="8">' +
+        checklistHtml(test) +
+        (test.found ? ' <button class="btn use-found" data-app="' +
+          escape(test.found.app) + '" data-port="' + escape(test.found.port) +
+          '" data-paper="' + (test.found.kind === 'paper' ? '1' : '') +
+          '">Use it</button>' : '') + '</td></tr>';
     }
     return html;
   }
 
   function accountsHtml() {
-    var html = '<h3>Exchanges <small>OKX accounts: one API key each, ' +
-      'demo or live</small></h3>';
+    var html = '<h3>Exchanges <small>IBKR: prices only, from IB Gateway or ' +
+      'TWS on this PC</small></h3>';
     html += connectionHtml();
     html += okxAccountsHtml(local.accounts);
     return html;
@@ -836,7 +837,7 @@
         (derived.min_notional_usd
           ? UI.money(derived.min_notional_usd) + ' a leg' : DASH) +
         '</b> — state it before anyone tries to trade under it</div>';
-      html += '<div>Contract sizes read from OKX: A ' +
+      html += '<div>Money per point read from IBKR: A ' +
         escape((derived.specs.a || {}).contract_size) + ' · B ' +
         escape((derived.specs.b || {}).contract_size) +
         ' (never typed in)</div>';
@@ -861,7 +862,7 @@
       html += '</div>';
     }
     html += '<div class="actions">' +
-      '<button class="btn derive-pair">Read both legs from OKX</button>' +
+      '<button class="btn derive-pair">Read both legs from IBKR</button>' +
       '<button class="btn save-pair">Save pair</button>' +
       '<button class="btn cancel-pair">Cancel</button></div></div>';
     return html;
@@ -977,6 +978,13 @@
     if (button.classList.contains('connect-account')) {
       return runCheck(row.dataset.account, 'connect', button);
     }
+    if (button.classList.contains('use-found')) {
+      // The trader's own choice: "found IB Gateway on 4001 — use it?"
+      var target = button.closest('tr').previousElementSibling;
+      return saveAccount(target, {app: button.dataset.app,
+                                  port: button.dataset.port,
+                                  paper: !!button.dataset.paper});
+    }
     if (button.classList.contains('test-account')) {
       return runCheck(row.dataset.account, 'test', button);
     }
@@ -985,9 +993,8 @@
     }
     if (button.classList.contains('delete-account')) {
       var target = row.dataset.account;
-      return UI.ask('Delete account ' + target + '?',
-        'The password stays in .env until you clear it there. A pair ' +
-        'still routing to this account will refuse the deletion.',
+      return UI.ask('Delete price source ' + target + '?',
+        'A pair still reading this source will refuse the deletion.',
         'Delete', function () {
           api('/api/accounts/' + encodeURIComponent(target),
               {method: 'DELETE'}).then(afterWrite);
@@ -1134,21 +1141,21 @@
       });
   }
 
-  function saveAccount(row) {
+  function saveAccount(row, override) {
     var name = row.dataset.account ||
       (row.querySelector('.f-name') || {}).value;
     if (!name) {
-      UI.toast('an account needs a name before it can be saved');
+      UI.toast('the price source needs a name before it can be saved');
       return;
     }
-    var body = {
-      exchange: 'okx',
-      demo: row.querySelector('.f-demo').value === 'demo',
-      api_key: row.querySelector('.f-key').value,
-      secret: row.querySelector('.f-secret').value,
-      passphrase: row.querySelector('.f-passphrase').value,
-      base_url: row.querySelector('.f-baseurl').value
-    };
+    var body = Object.assign({
+      exchange: row.querySelector('.f-exchange').value,
+      app: row.querySelector('.f-app').value,
+      host: row.querySelector('.f-host').value.trim(),
+      port: row.querySelector('.f-port').value.trim(),
+      client_id: row.querySelector('.f-client').value.trim(),
+      paper: row.querySelector('.f-paper').value === 'paper'
+    }, override || {});
     return api('/api/accounts/' + encodeURIComponent(name),
                {method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(body)}).then(function (result) {
@@ -1163,12 +1170,6 @@
       // any quotes - instead of carrying the pasted text back over it.
       Array.prototype.forEach.call(row.querySelectorAll('input'),
         function (input) { input.dataset.rendered = input.value; });
-      // A key, secret or passphrase is never left on the page once it
-      // is saved: the row now says only that it is set.
-      ['.f-key', '.f-secret', '.f-passphrase'].forEach(function (cls) {
-        var input = row.querySelector(cls);
-        if (input) { input.value = ''; input.dataset.rendered = ''; }
-      });
       if (result.body.terminal_missing) {
         // Saved, and still not launchable: say so plainly, not 'ok'.
         UI.toast('saved ' + name + ' \u2014 but ' +

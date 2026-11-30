@@ -1634,7 +1634,14 @@ class Bot:
             '%Y-%m-%d', time.gmtime(t.get('closed_at') or 0)) == today]
         wins = [t['pnl'] for t in trips if t['pnl'] > 0]
         losses = [t['pnl'] for t in trips if t['pnl'] <= 0]
-        check = snapshot.get('pnl_check') or {}
+        unrealized = None
+        for row in (snapshot.get('pairs') or {}).values():
+            if row.get('open_pnl') is None:
+                if row.get('positions'):
+                    unrealized = None
+                    break
+                continue
+            unrealized = (unrealized or 0.0) + float(row['open_pnl'])
 
         def total(field, among):
             values = [t.get(field) for t in among]
@@ -1659,7 +1666,7 @@ class Bot:
                 ('All-time Fees', w3fee(total('fees', trips))),
                 ('All-time Net', w3(sum(t['pnl'] for t in trips))
                  if trips else '—'),
-                ('Unrealized', w3(check.get('ours'))),
+                ('Unrealized', w3(unrealized)),
                 # What this desk adds.
                 None,
                 ('Best / Worst', '—' if not trips else
@@ -1681,7 +1688,7 @@ class Bot:
             for name, what in COMMANDS])
 
     def on_balance(self, chat, message_id):
-        snapshot, _ = self._snapshot()
+        snapshot, pairs = self._snapshot()
         parts = [title('RECORDED BOOK', self.clock())]
         health = snapshot.get('account_health') or {}
         rows = []
@@ -2259,7 +2266,8 @@ class AlertWatch:
             if first or alert.get('kind') != 'EXIT':
                 continue
             out.append(title('EXIT — RECORDED', now) + '\n' + table([
-                ('Ladder', self._pair_name(pairs, alert.get('pair'))),
+                ('Ladder', esc((pairs.get(alert.get('pair')) or {})
+                               .get('name') or alert.get('pair') or '')),
                 ('Position', alert.get('position_id') or '—'),
                 ('Why', alert.get('reason') or '—'),
                 ('TT', alert.get('text') or '—')]))

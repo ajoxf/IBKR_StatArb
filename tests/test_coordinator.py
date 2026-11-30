@@ -7,7 +7,7 @@ import json
 import pytest
 
 from ibtrader.coordinator import Coordinator, ladder_rows
-from ibtrader.models import OrderSide, SpreadSide
+from ibtrader.models import SpreadSide
 
 
 def test_the_ladder_and_the_grid_read_one_snapshot(config, pair, legs,
@@ -74,29 +74,19 @@ def test_the_achieved_loop_interval_is_published(config, legs):
     assert coordinator.snapshot()['loop_interval_sec'] == pytest.approx(0.4)
 
 
-def test_the_startup_sweep_cancels_our_pendings_from_a_previous_life(
-        config, pair, legs):
-    """A pending of ours still resting is from a process that is gone —
-    and one that fills while we are down is an unhedged outright
-    position nobody is watching."""
-    legs['acct_b'].place_limit('GC1226', OrderSide.BUY.value, 0.1, 4300.0)
-    assert legs['acct_b'].pending_orders()
-
+def test_startup_sweeps_nothing_and_resolves_the_contracts(config, pair,
+                                                          legs):
+    """W3 cancelled its own pendings from a previous life at startup.
+    Nothing of this desk's rests at any broker - the trader places every
+    order in TT - so startup cancels nothing, and goes on to resolve
+    each leg's contract and recover the recorded book."""
     coordinator = Coordinator(config, legs, sleep=lambda s: None)
     report = coordinator.start()
 
-    assert len(report['cancelled']) == 1
-    assert legs['acct_b'].pending_orders() == []
-
-
-def test_a_leg_that_cannot_be_read_is_unknown_not_swept_clean(config, legs):
-    """None means the account could not be read — NOT that nothing of
-    ours is resting there."""
-    legs['acct_a'].pending_orders = lambda symbol=None: None
-    coordinator = Coordinator(config, legs, sleep=lambda s: None)
-
-    report = coordinator.sweep_pendings('startup')
-    assert report['unknown'] == ['acct_a']
+    assert report['cancelled'] == [] and report['failed'] == []
+    assert report['unknown'] == []
+    assert pair.meta_a and pair.meta_b
+    assert coordinator.recovery is not None
 
 
 def test_shutdown_cancels_the_working_orders_it_cannot_keep(config, pair,

@@ -497,3 +497,22 @@
 .nb-box .fd-head b { white-space: nowrap; }
 .nb-foot .nb-del-yes { background: #b42318; border-color: #b42318; color: #fff; }
 .nb-ask { color: #b42318; font-weight: 600; font-size: 12px; }
+
+/* NEXUS IB: exit alerts, kept until acknowledged, and "Record it". */
+#alerts {
+  position: fixed; left: 50%; transform: translateX(-50%); top: 34px;
+  z-index: 60; max-width: min(900px, 96vw); display: flex;
+  flex-direction: column; gap: 4px;
+}
+#alerts[hidden] { display: none; }
+#alerts .exit-alert {
+  background: #3a1414; color: #ffe3e0; border: 1px solid #c0342f;
+  padding: 6px 10px; font-size: 12px; border-radius: 3px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .4);
+}
+#alerts .exit-alert button, .toast .record-it {
+  margin-left: 8px; font-size: 11px; padding: 1px 8px; cursor: pointer;
+}
+.toast .record-it { background: #1f5c2e; color: #fff; border: 1px solid #2f8a45; }
+#tt-modal .tt-row { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
+#tt-modal .tt-row span { min-width: 220px; }

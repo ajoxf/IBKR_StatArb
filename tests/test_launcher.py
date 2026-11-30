@@ -105,25 +105,26 @@ def test_a_half_written_config_is_not_read_as_a_change(workdir):
     assert start.engine_fingerprint('config.json') is None
 
 
-def test_the_launcher_holds_the_engine_on_an_account_with_no_key(workdir):
-    """An OKX account with no API key cannot trade. The screen stays up
-    so the key can be entered on it, and the reason says where."""
+def test_an_IBKR_account_needs_no_key_to_start_the_engine(workdir):
+    """IBKR is reached through the trader's own logged-in IB Gateway or
+    TWS: there is no key to save, and nothing in .env is needed for the
+    engine to start."""
     (workdir / 'config.json').write_text(json.dumps({
-        'accounts': {'okx': {'exchange': 'okx', 'demo': True}},
+        'accounts': {'ibkr': {'exchange': 'IBKR'}},
         'pairs': {}}), encoding='utf-8')
 
-    problems = start.check_config('config.json')
-
-    assert problems and 'no OKX API key saved' in problems[0]
-    assert 'Exchanges page' in problems[0]
+    assert start.check_config('config.json') == []
 
 
-def test_a_config_with_no_accounts_is_not_a_problem_to_refuse(workdir):
-    """A fresh install has none — that is where every install starts,
-    and the answer is to open the page, not to exit."""
+def test_a_config_with_no_accounts_holds_the_engine_and_says_where(workdir):
+    """A fresh install has no price source. The engine is held - there
+    is nothing to read prices from - and the reason says where to add
+    one. The control for the test above."""
     (workdir / 'config.json').write_text(
         json.dumps({'accounts': {}, 'pairs': {}}), encoding='utf-8')
-    assert start.check_config('config.json') == []
+    problems = start.check_config('config.json')
+    assert problems and 'no price source' in problems[0]
+    assert 'Exchanges page' in problems[0]
 
 
 class FakeChild:
@@ -368,24 +369,3 @@ def test_the_launcher_says_when_it_is_the_one_opening_a_window():
     assert "print('[launcher] opening the screen now')" in source
     assert source.index('opening the screen now') < \
         source.index('appwindow.open_window(url)')
-
-
-def test_a_key_saved_in_env_lets_the_engine_start(workdir, monkeypatch):
-    """The launcher must read .env itself: the keys live there, and a
-    launcher that never looked held the engine for ever with the keys
-    sitting on disk (seen on a desk: 'no OKX API key saved' beside three
-    ticks saying saved)."""
-    for key in ('OKX_API_KEY', 'OKX_SECRET_KEY', 'OKX_PASSPHRASE'):
-        monkeypatch.delenv(key, raising=False)
-    (workdir / 'config.json').write_text(json.dumps({
-        'accounts': {'okx': {'exchange': 'okx', 'demo': True}},
-        'pairs': {}}), encoding='utf-8')
-    assert start.check_config('config.json')          # no key yet: held
-    (workdir / '.env').write_text(
-        'OKX_API_KEY="k"\nOKX_SECRET_KEY="s"\nOKX_PASSPHRASE="p"\n',
-        encoding='utf-8')
-    try:
-        assert start.check_config('config.json') == []
-    finally:
-        for key in ('OKX_API_KEY', 'OKX_SECRET_KEY', 'OKX_PASSPHRASE'):
-            os.environ.pop(key, None)

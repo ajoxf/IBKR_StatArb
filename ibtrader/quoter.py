@@ -270,6 +270,11 @@ class Quoter:
         key = self.key_for_group(group)
         position = self.book.position(group.position_id)
         if position is None or not position.is_open:
+            if group.open_after > 0:
+                logging.info(
+                    '%s: %s was closed elsewhere, so the %g spread(s) that '
+                    'click would have opened are dropped', pair.key,
+                    group.position_id, group.open_after)
             self.groups.pop(key, None)
             return None
         if not group.quantity:
@@ -394,6 +399,11 @@ class Quoter:
             pulled.append(order)
         for key, group in list(self.groups.items()):
             if group.position_id == position_id:
+                if group.open_after > 0:
+                    logging.info(
+                        '%s: %s — the %g spread(s) that click would have '
+                        'opened afterwards are dropped with it',
+                        group.pair_key, reason, group.open_after)
                 self.groups.pop(key, None)
         return pulled
 

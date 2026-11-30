@@ -156,15 +156,24 @@ def fed(engine, pair, mode):
 
 def test_signals_mode_reads_two_fills_as_one_position(engine, pair):
     two_shorts(engine, pair)
-    rows = fed(engine, pair, 'DRY_RUN')
+    rows = fed(engine, pair, 'SIGNALS')
     assert len(rows) == 1 and rows[0]['combined']
     assert rows[0]['quantity'] == 2.0
+    assert len(rows[0]['position_ids']) == 2
 
 
-def test_CONTROL_LIVE_is_never_combined(engine, pair):
-    two_shorts(engine, pair)
-    rows = fed(engine, pair, 'LIVE')
-    assert len(rows) == 2 and not any(r.get('combined') for r in rows)
+def test_CONTROL_one_fill_on_a_side_is_not_combined(engine, pair):
+    """W3's control was LIVE, which never combined. There is no LIVE
+    here: the Algo always folds a side - and a side with ONE fill is
+    that fill, exactly as it came."""
+    md = engine.market[pair.key]
+    pair.order_type = OrderType.MARKET
+    assert engine.click(pair.key, 'SELL', md['short_spread'], 1)['ok']
+    pair.order_type = OrderType.LIMIT
+    [held] = engine.book.positions(pair.key)
+    rows = fed(engine, pair, 'SIGNALS')
+    assert len(rows) == 1 and not rows[0].get('combined')
+    assert rows[0]['position_id'] == held.position_id
 
 
 def test_the_exit_alert_names_the_whole_position():
@@ -180,7 +189,12 @@ def test_the_exit_alert_names_the_whole_position():
 def test_the_real_Algo_passes_the_combined_position_to_the_screen(engine,
                                                                    pair):
     """Not a stand-in: the Algo itself, in Signals, with two shorts on.
-    What reaches the window is ONE position carrying its fills."""
+    What reaches the window is ONE position carrying its fills, its
+    target and stop in money priced off the margin the trader ENTERED.
+    (Nothing entered: no levels - see the control below.)"""
+    pair.margin = {'a': {'initial': 3000.0}, 'b': {'initial': 2000.0},
+                   'basis': 'OUTRIGHT', 'source': 'Orient',
+                   'confirmed': True}
     two_shorts(engine, pair)
     assert engine.algos.turn_on(pair)['ok']
     for _ in range(3):
@@ -190,3 +204,16 @@ def test_the_real_Algo_passes_the_combined_position_to_the_screen(engine,
     assert len(row['fills']) == 2 and row['close_covered'] == 0.0
     assert row['leg_a_volume'] and row['leg_b_volume']
     assert row['tp_money'] is not None and row['sl_money'] is not None
+
+
+def test_CONTROL_no_margin_entered_the_combined_levels_are_unpriced(engine,
+                                                                    pair):
+    """Margin is never read as zero: with none entered the combined
+    position is still one row, and its target and stop are None."""
+    two_shorts(engine, pair)
+    assert engine.algos.turn_on(pair)['ok']
+    for _ in range(3):
+        engine.poll_once()
+    [row] = engine.algos.block(pair.key)['positions']
+    assert row['combined'] is True and row['quantity'] == 2.0
+    assert row['tp_money'] is None and row['sl_money'] is None

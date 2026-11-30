@@ -1,11 +1,14 @@
-"""Two costs break-even and the stop used to leave out.
+"""Two costs W3 added to break-even and the stop, and what is left of
+them on two futures.
 
-- A stop exits at MARKET: taker on both legs, where break-even priced
-  the maker exit. The stop is brought in by that difference, so what it
-  loses is the % of margin asked for, not that plus a fee.
-- Selling SPOT the account does not hold borrows the coin, and OKX
-  charges interest every hour. Break-even for the side that sells the
-  spot leg carries it; the other side does not.
+- W3 brought a stop in by the taker fee a maker break-even had not
+  counted. A future's commission is per contract whichever way the
+  order goes: there is no difference, the stop is not moved (0.0).
+- W3's spot leg borrowed the coin it sold and paid hourly interest. Two
+  futures borrow nothing: `borrow_cost` is None on both sides and
+  break-even carries no borrow line. `takeprofit` (W3's, shared) still
+  prices a borrow handed to it, and still says an unreadable one rather
+  than zeroing it - those are tested with the borrow given directly.
 """
 
 import types
@@ -51,11 +54,11 @@ def position(qty=1.0):
 MD = {'leg_a_mid': 62000.0, 'leg_b_mid': 1760.0}
 
 
-def test_a_stop_is_brought_in_by_the_taker_difference():
-    # 3 bp more on $620 + $619.52 of closing value = $0.3719,
-    # over k 0.352 = 1.0564 points.
-    extra = bare().stop_taker_points(eth_btc(), MD, position())
-    assert extra == pytest.approx((620.0 + 619.52) * 3e-4 / 0.352)
+def test_a_futures_stop_is_not_moved_by_a_fee_difference():
+    """Commission per contract is the same maker or taker: even with the
+    maker exit on, the stop is brought in by nothing."""
+    assert bare(maker_on=True).stop_taker_points(
+        eth_btc(), MD, position()) == 0.0
 
 
 def test_it_scales_with_size_in_money_not_in_points():
@@ -101,31 +104,37 @@ def basis(rate=0.00000114):
     return c, pair
 
 
-def test_buying_the_spread_sells_spot_and_pays_borrow_interest():
+def test_two_futures_borrow_nothing_on_either_side():
     c, pair = basis()
-    cost = c.borrow_cost(pair, 'BUY', nights=1)
-    # 0.01 BTC x 62,000 x 0.000114%/h x 24 h
-    assert cost['money'] == pytest.approx(0.01 * 62000 * 0.00000114 * 24)
-    assert cost['ccy'] == 'BTC' and cost['hours'] == 24
-
-
-def test_CONTROL_selling_the_spread_buys_spot_and_borrows_nothing():
-    c, pair = basis()
+    assert c.borrow_cost(pair, 'BUY', nights=1) is None
     assert c.borrow_cost(pair, 'SELL', nights=1) is None
+    assert c.borrow_cost(pair, 'BUY', nights=0) is None
 
 
-def test_an_intraday_trade_still_pays_the_first_hour():
+def test_with_no_borrow_break_even_is_the_plain_one():
     c, pair = basis()
-    assert c.borrow_cost(pair, 'BUY', nights=0)['hours'] == 1.0
+    plain = takeprofit.break_even_terms(
+        types.SimpleNamespace(clip_lots_a=0.01, clip_lots_b=1.0), {}, {},
+        1.0, 0.01, 1, {'money': 0.0})
+    terms = takeprofit.break_even_terms(
+        types.SimpleNamespace(clip_lots_a=0.01, clip_lots_b=1.0), {}, {},
+        1.0, 0.01, 1, {'money': 0.0,
+                       'borrow': c.borrow_cost(pair, 'BUY', nights=1)})
+    assert terms['borrow_money'] is None and terms['borrow'] is None
+    assert terms['added_money'] == pytest.approx(plain['added_money'])
+
+
+BORROW = {'money': 0.01 * 62000 * 0.00000114 * 24, 'ccy': 'BTC',
+          'hours': 24}
 
 
 def test_borrow_interest_moves_break_even_out():
-    c, pair = basis()
-    pair.clip_lots_a = 0.01
     terms_plain = takeprofit.break_even_terms(
         types.SimpleNamespace(clip_lots_a=0.01, clip_lots_b=1.0), {}, {},
         1.0, 0.01, 1, {'money': 0.0})
-    borrow = c.borrow_cost(pair, 'BUY', nights=1)
+    """takeprofit's own rule, kept for the shared module: a borrow it is
+    handed moves break-even out by its money."""
+    borrow = dict(BORROW)
     terms = takeprofit.break_even_terms(
         types.SimpleNamespace(clip_lots_a=0.01, clip_lots_b=1.0), {}, {},
         1.0, 0.01, 1, {'money': 0.0, 'borrow': borrow})
@@ -135,8 +144,7 @@ def test_borrow_interest_moves_break_even_out():
 
 
 def test_an_unreadable_borrow_rate_is_said_not_zeroed():
-    c, pair = basis(rate=None)
-    borrow = c.borrow_cost(pair, 'BUY', nights=1)
+    borrow = {'money': None, 'ccy': 'BTC', 'hours': 24}
     terms = takeprofit.break_even_terms(
         types.SimpleNamespace(clip_lots_a=0.01, clip_lots_b=1.0), {}, {},
         1.0, 0.01, 1, {'money': 0.0, 'borrow': borrow})

@@ -81,13 +81,13 @@ def test_net_position_is_signed_and_the_average_is_none_when_flat(pair):
 
 def test_the_average_entry_is_weighted_by_quantity(pair, config, legs):
     from ibtrader.coordinator import _meta_from_report
-    from ibtrader.executor import PairExecutor
+    from ibtrader.recorder import Recorder
     from ibtrader.spread import compute_spread
 
     pair.meta_a = _meta_from_report(legs['acct_a'].symbol_report(pair.symbol_a))
     pair.meta_b = _meta_from_report(legs['acct_b'].symbol_report(pair.symbol_b))
     pair.clip_lots_a = pair.clip_lots_b = 0.1
-    executor = PairExecutor(config, legs, sleep=lambda s: None)
+    executor = Recorder(config, legs)
     book = Book()
 
     md = compute_spread(pair, legs['acct_a'].tick(pair.symbol_a),
@@ -100,6 +100,8 @@ def test_the_average_entry_is_weighted_by_quantity(pair, config, legs):
     second = executor.market_entry(pair, SpreadSide.BUY, md, 3.0)
     book.add_position(second.position)
 
+    # The recorded entry is the touch: BUY B at its ask, SELL A at its bid.
+    assert second.position.entry_spread == pytest.approx(4353.4 - 4292.00)
     net, average = book.net_position(pair.key)
     assert net == pytest.approx(4.0)
     assert average == pytest.approx(

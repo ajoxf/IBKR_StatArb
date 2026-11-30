@@ -15,9 +15,9 @@ Algo's rules, and the copy did not match:
 5. it had no day's limit, no cooldown and no confirmation.
 
 Every test here drives REAL PRICES through the real engine and reads
-what the journal wrote. The decisive one runs the Algo LIVE, with real
-fills on the test brokers, and asks the journal for exactly the trades
-the desk took.
+what the journal wrote. The decisive one runs the Algo in SIGNALS, the
+trader recording its entry and the Algo recording its exit, and asks
+the journal for exactly the trades the desk recorded.
 
 The prices are set by where they put the SELL side's executable spread
 against the band: `ARM` stretches it past the entry z, `WINDOW` brings
@@ -68,11 +68,7 @@ class Desk:
         assert on['ok'], on
         self.co.poll_once()
         self.mean = block(self.co, pair)['mean']
-        if algo == 'LIVE':
-            on = self.co.set_algo(pair.key, 'ALGO', mode='LIVE',
-                                  confirmed=True)
-            assert on['ok'], on
-        elif algo == 'OFF':
+        if algo == 'OFF':
             assert self.co.set_algo(pair.key, 'NONE')['ok']
             self.co._bands.clear()
         md = self.co.market[pair.key]
@@ -372,23 +368,32 @@ def test_CONTROL_with_the_algo_OFF_and_nothing_refusing_it_enters(
     assert legs['acct_a'].broker.sent == [] == legs['acct_b'].broker.sent
 
 
-# -- THE DECISIVE ONE: LIVE, trade for trade ----------------------------------
+# -- THE DECISIVE ONE: recorded, trade for trade ------------------------------
 
-def test_with_the_algo_LIVE_the_journal_is_the_trades_it_took(
+def test_with_the_algo_signals_recorded_the_journal_is_the_trades_taken(
         config, pair, legs, tmp_path):
-    """Real fills on the test brokers, the real Algo trading - and the
-    journal must hold exactly the trades the desk took: the same side,
-    the same entry and exit, the same exit in the same words. And the
-    stretch the desk did NOT take must say why, in the Algo's words."""
-    desk = Desk(config, pair, legs, tmp_path, algo='LIVE', edge_on=False,
+    """The real Algo signalling, the trader recording its entry ("Record
+    it") and the Algo recording its exit - and the journal must hold
+    exactly the trades the desk recorded: the same side, the same entry
+    and exit, the same exit in the same words. And the stretch the desk
+    did NOT signal must say why, in the Algo's words."""
+    desk = Desk(config, pair, legs, tmp_path, edge_on=False,
                 cooldown_min=5, **REENTRY)
-    desk.push(HOME, ARM, WINDOW, BACK)           # a trade, in and out
+    desk.push(HOME, ARM, WINDOW)                 # the ENTRY signal
+    alert = block(desk.co, pair)['signal_alert']
+    assert alert['kind'] == 'ENTRY' and alert['recorded'] is None
+    recorded = desk.co.record_signal(pair.key, alert['id'])
+    assert recorded['ok'], recorded
+    desk.push(BACK)                              # out: the exit records
     desk.push(HOME, ARM, WINDOW, HOME)           # inside the cooldown
+    assert legs['acct_a'].broker.sent == [] == legs['acct_b'].broker.sent
     real = [p for p in desk.store.positions_between(pair_key=pair.key)
             if p['source'] == 'ALGO']
     journal = desk.entered()
     assert len(real) == len(journal) == 1
     [taken], [row] = real, journal
+    assert taken['position_id'] == recorded['position_id']
+    assert taken['exit_spread'] is not None        # closed by the Algo
     assert row['side'] == taken['side']
     assert row['entry'] == pytest.approx(taken['entry_spread'], abs=1e-9)
     assert row['exit_spread'] == pytest.approx(taken['exit_spread'],
@@ -544,8 +549,8 @@ def test_a_row_names_each_legs_account_and_broker(config, pair, legs,
     assert (row['leg_a_account'], row['leg_b_account']) == \
         (pair.account_a, pair.account_b)
     # The terminal's own word for its broker, read live.
-    assert row['leg_a_broker'] == 'FakeServer'
-    assert row['leg_b_broker'] == 'FakeServer'
+    assert row['leg_a_broker'] == 'IBKR FAKE'
+    assert row['leg_b_broker'] == 'IBKR FAKE'
 
 
 def test_a_row_carries_the_edge_reading_it_was_recorded_at(

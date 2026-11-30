@@ -95,12 +95,12 @@ def test_a_zero_target_shows_break_even_alone(pair):
 
 def test_a_position_is_anchored_on_what_it_was_entered_at(pair, config, legs):
     """A take-profit that moves with the market is not a take-profit."""
-    from ibtrader.executor import PairExecutor
+    from ibtrader.recorder import Recorder
     from ibtrader.coordinator import _meta_from_report
     pair.meta_a = _meta_from_report(legs['acct_a'].symbol_report(pair.symbol_a))
     pair.meta_b = _meta_from_report(legs['acct_b'].symbol_report(pair.symbol_b))
     pair.clip_lots_a = pair.clip_lots_b = 0.1
-    executor = PairExecutor(config, legs, sleep=lambda s: None)
+    executor = Recorder(config, legs, sleep=lambda s: None)
     from ibtrader.spread import compute_spread
     md = compute_spread(pair, legs['acct_a'].tick(pair.symbol_a),
                         legs['acct_b'].tick(pair.symbol_b), pair.hedge_ratio)
@@ -119,13 +119,13 @@ def test_a_position_is_anchored_on_what_it_was_entered_at(pair, config, legs):
     assert again['tp'] == pytest.approx(body['tp'])
 
 
-def test_the_engine_prices_the_margin_from_both_terminals(config, pair, legs):
-    """One spread ties up margin on BOTH accounts, and each terminal
-    prices its own — leverage, margin mode and account group are the
-    broker's, not something to derive here."""
+def test_the_engine_prices_the_margin_from_both_entered_legs(config, pair,
+                                                             legs):
+    """One spread ties up margin on BOTH legs, and each leg's figure is
+    the one the trader entered from Orient - nothing is derived here."""
     from ibtrader.coordinator import Coordinator
-    legs['acct_a'].broker.margin_per_lot = 3000.0
-    legs['acct_b'].broker.margin_per_lot = 2000.0
+    pair.margin = {'a': {'initial': 3000.0}, 'b': {'initial': 2000.0},
+                   'basis': 'OUTRIGHT', 'source': 'Orient'}
     coordinator = Coordinator(config, legs)
     coordinator.start()
 
@@ -135,37 +135,33 @@ def test_the_engine_prices_the_margin_from_both_terminals(config, pair, legs):
     assert per_spread == pytest.approx(500.0)
 
 
-def test_a_leg_the_terminal_cannot_price_falls_back_to_ITS_OWN_leverage(
+def test_a_leg_with_no_margin_entered_is_named_and_not_guessed(
         config, pair, legs):
-    """Not one leverage for both: each leg's notional over the leverage
-    of the account that leg trades on. And the fallback is LABELLED —
-    a target computed off a different base looks like a considered
-    number."""
+    """No fallback onto a leverage or another base: a leg with nothing
+    entered leaves the margin unpriced, and the note says which leg."""
     from ibtrader.coordinator import Coordinator
-    legs['acct_a'].broker.margin_per_lot = 3000.0
-    legs['acct_b'].broker.margin_per_lot = None
+    pair.margin = {'a': {'initial': 3000.0}, 'b': {'initial': None},
+                   'basis': 'OUTRIGHT'}
     coordinator = Coordinator(config, legs)
     coordinator.start()
     coordinator.poll_once()
 
     detail = coordinator.margin_detail(pair)
 
-    assert detail['source'] == 'leverage'
-    # 300 from the terminal, plus 0.1 x 100 x 4351.40 / 100 from leverage.
-    assert detail['money'] == pytest.approx(300.0 + 435.14, abs=0.5)
-    assert 'leverage' in detail['note']
+    assert detail['money'] is None
+    assert 'leg B' in detail['note']
+    assert 'leg A' not in detail['note']
 
 
-def test_no_leverage_either_means_NO_target_rather_than_another_base(
+def test_no_margin_entered_means_NO_target_rather_than_another_base(
         config, pair, legs):
     """The control, and the rule: a target on a base nobody set is
     worse than no target — it looks considered. Break-even, which needs
-    no margin at all, still stands."""
+    no margin at all, still stands. Once B is entered, the target is
+    drawn."""
     from ibtrader.coordinator import Coordinator
-    legs['acct_a'].broker.margin_per_lot = 3000.0
-    legs['acct_b'].broker.margin_per_lot = None
-    for leg in legs.values():
-        leg.broker.leverage = None
+    pair.margin = {'a': {'initial': 3000.0}, 'b': {'initial': None},
+                   'basis': 'OUTRIGHT'}
     coordinator = Coordinator(config, legs)
     coordinator.start()
 
@@ -175,8 +171,13 @@ def test_no_leverage_either_means_NO_target_rather_than_another_base(
     row = coordinator.snapshot()['pairs'][pair.key]
     assert row['exit']['tp_buy'] is None
     assert row['exit']['break_even_buy'] is not None
-    assert 'leverage' in row['exit']['note'] or \
-        'margin' in row['exit']['note']
+    assert 'margin' in row['exit']['note']
+
+    # CONTROL: entered -> the target is drawn.
+    pair.margin['b'] = {'initial': 2000.0}
+    coordinator.poll_once()
+    row = coordinator.snapshot()['pairs'][pair.key]
+    assert row['exit']['tp_buy'] is not None
 
 
 # -- the four terms break-even is built from (spec §5.2) -----------------
@@ -205,7 +206,7 @@ def test_reaching_break_even_books_exactly_zero(pair):
     crossings — they are in the two prices — so the only fee still to
     subtract is commission. Land the closing touch on break-even and
     the net is zero, to the cent."""
-    from ibtrader.executor import mark_position
+    from ibtrader.recorder import mark_position
     from ibtrader.models import LegFill, SpreadPosition
     pair.clip_lots_a = pair.clip_lots_b = 0.1
 

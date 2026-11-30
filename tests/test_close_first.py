@@ -326,9 +326,8 @@ def test_the_market_click_REFUSES_to_open_after_a_failed_close():
 # Closing after the fact cannot fix that, because by then the broker
 # has already opened the position. A resting order that reduces has to
 # be a CLOSING order from the moment it is placed: `quoter.arm` builds
-# one carrying position=<ticket>, so executing it CLOSES that ticket
-# rather than opening a second, and the fill lands in
-# `_on_closing_fill`, which closes the other leg by ticket too.
+# one carrying position=<ticket>, so reaching it RECORDS the close of
+# that ticket (both legs, `_work_closing`) rather than a second entry.
 
 def test_the_fill_path_no_longer_opens_and_then_closes():
     """The mechanism that produced the reported fills is GONE. Two ways
@@ -338,15 +337,18 @@ def test_the_fill_path_no_longer_opens_and_then_closes():
 
     assert not hasattr(Quoter, '_reduce_after_fill'), (
         'the open-then-close mechanism is still there')
-    # Code only. The comment in `_on_fill` explains at length why it
-    # does NOT reduce, and matching prose would fail on the very
-    # comment that documents the fix.
-    code = '\n'.join(line.split('#')[0]
-                     for line in inspect.getsource(Quoter._on_fill).splitlines())
+    assert not hasattr(Quoter, '_on_fill'), (
+        'a fill path is back: nothing fills here, a level is RECORDED')
+    # Code only: the path an ENTRY level takes when it is reached
+    # records the entry and nothing else. Reducing is decided at the
+    # click (`arm`), never after the entry is booked.
+    code = '\n'.join(line.split('#')[0] for line in
+                     inspect.getsource(Quoter._work_trigger).splitlines())
+    assert 'market_entry' in code
     assert '_reduce_after_fill' not in code
     assert 'reduce_first' not in code
     assert 'close_position' not in code, (
-        '_on_fill still reaches the broker to close after a fill')
+        'an entry level still closes after it records')
 
 
 def test_a_reducing_click_rests_a_CLOSING_order_not_an_opening_one():
@@ -420,9 +422,15 @@ def test_arm_really_marks_the_order_as_CLOSING():
     assert 'self.position_id is not None' in inspect.getsource(
         QuoteGroup.closing.fget)
     work = inspect.getsource(Quoter.work)
-    assert work.index('group.closing') < work.index('_check_fill')
-    # A closing group must never reach the pending machinery.
-    assert 'closing' not in inspect.getsource(Quoter._rest_or_repeg)
+    # A closing group is dispatched BEFORE the entry path is considered,
+    # and goes to the path that closes its position by ticket.
+    assert work.index('group.closing') < work.index('_work_trigger')
+    assert work.index('_work_closing') < work.index('_work_trigger')
+    closing = inspect.getsource(Quoter._work_closing)
+    assert 'self.book.position(group.position_id)' in closing
+    assert 'close_position' in closing
+    # ...and never reaches the entry recording.
+    assert 'market_entry' not in closing
 
 
 # -- a trader's close is NOT automation -------------------------------

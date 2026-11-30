@@ -61,7 +61,7 @@ def test_a_fill_shared_by_two_trades_is_counted_once():
     assert tally['fees'] == 1.0
 
 
-# -- the capital: the account balance unless one is typed ---------------------
+# -- the capital: only what is typed - there is no broker balance ---------------
 
 import json
 import time
@@ -87,12 +87,16 @@ def _app(tmp_path, settings):
                       str(tmp_path / 'config.json'), db_path=db_path)
 
 
-def test_with_nothing_typed_the_capital_is_the_account_balance(tmp_path):
+def test_with_nothing_typed_there_is_no_capital_and_no_return_on_it(
+        tmp_path):
+    """No broker account behind this desk: an equity figure lying in the
+    status file is not a capital, and returns are not priced - None,
+    never a return on 0."""
     body = _app(tmp_path, {}).test_client().get(
         '/api/analysis').get_json()
-    # The accounts the ladders trade, not every account the desk knows.
-    assert body['summary']['capital'] == 3744.0
-    assert body['summary']['capital_source'] == 'balance'
+    assert body['summary']['capital'] is None
+    assert body['summary']['capital_source'] is None
+    assert body['summary']['return_on_capital'] is None
 
 
 def test_a_typed_capital_wins(tmp_path):
@@ -367,38 +371,6 @@ def test_the_gap_between_a_trades_balance_and_okx_now_is_explained():
     rec = analysis.reconcile_balance(account, {'main': {
         'balance': 10528.33, 'equity': 10569.17, 'profit': 0.0}})
     assert rec['ok'] and rec['other_assets'] == 40.84
-
-
-def test_a_refused_ledger_read_is_read_again_and_said():
-    from types import SimpleNamespace
-    from ibtrader.coordinator import Coordinator
-
-    class Broker:
-        last_error = None
-
-        def __init__(self, fail):
-            self.fail = fail
-
-        def account_bills(self, since):
-            if self.fail:
-                self.last_error = 'OKX 50011: too many requests'
-                return [{'billId': 'b1', 'ts': '1', 'bal': '1'}]
-            return [{'billId': 'b2', 'ts': '2', 'bal': '2'}]
-    written = []
-    broker = Broker(fail=True)
-    desk = SimpleNamespace(
-        legs={'okx': SimpleNamespace(broker=broker)},
-        store=SimpleNamespace(record_bills=lambda n, r: written.append(r)
-                              or len(r)),
-        clock=lambda: 1000.0)
-    Coordinator._read_bills(desk, 0)
-    # The partial page is kept; the long read is NOT marked done.
-    assert written and not getattr(desk, '_bills_backfilled', False)
-    assert 'too many requests' in desk.ledger_status['errors']['okx']
-    broker.fail = False
-    Coordinator._read_bills(desk, 0)
-    assert desk._bills_backfilled and desk.ledger_status['complete']
-    assert desk.ledger_status['errors'] == {}
 
 
 def test_a_ledger_read_short_of_an_orders_bills_does_not_replace_the_fills():

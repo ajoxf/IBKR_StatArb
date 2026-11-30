@@ -1,8 +1,14 @@
-"""The Algo's entry filters — and that LIVE cannot trade past them.
+"""The Algo's entry filters — and that no ENTRY signal gets past them.
 
 Each filter here is shown BLOCKING, and beside it a CONTROL that turns
-that filter off and shows the same stretch trading. A filter test that
-only ever sees a refusal passes on an Algo that never trades at all.
+that filter off and shows the same stretch signalled. A filter test that
+only ever sees a refusal passes on an Algo that never signals at all.
+
+This desk never trades: the Algo is OFF or SIGNALS. W3's "LIVE cannot
+trade past filter X" is "SIGNALS gives no ENTRY signal past filter X":
+the signal is held back (`blocked`, `last_blocked`) and nothing is
+recorded. The control's ENTRY signal is recorded with the trader's
+"Record it" and is a position.
 """
 
 import pytest
@@ -11,6 +17,7 @@ from ibtrader import algofilters as f
 from ibtrader.coordinator import Coordinator
 
 from test_algo_desk import QUIET, Clock, give_history
+from test_algo_warmup import entry_signal, record_entry, withheld
 
 STRETCH = (4352.00, 4352.10)
 
@@ -77,7 +84,7 @@ def test_half_life_is_measured_on_a_reverting_series_only():
         f.half_life([float(i) for i in range(40)]) > 5
 
 
-# -- LIVE cannot trade past them ---------------------------------------------
+# -- no ENTRY signal past them -----------------------------------------------
 
 
 def engine(config, legs, params):
@@ -87,8 +94,7 @@ def engine(config, legs, params):
                               clock=Clock())
     coordinator.start()
     coordinator.poll_once()
-    answer = coordinator.set_algo(pair.key, 'ALGO', mode='LIVE',
-                                  confirmed=True)
+    answer = coordinator.set_algo(pair.key, 'ALGO')
     assert answer['ok'], answer
     coordinator.poll_once()
     return coordinator, pair
@@ -100,42 +106,53 @@ def stretched(coordinator, legs, pair):
     return coordinator.snapshot()['pairs'][pair.key]['algo_block']
 
 
-def test_the_edge_filter_stops_a_LIVE_entry_and_says_so(config, pair, legs):
+def test_the_edge_filter_holds_an_ENTRY_signal_and_says_so(config, pair,
+                                                           legs):
     give_history(legs)
     coordinator, pair = engine(config, legs, {'edge_on': True})
     body = stretched(coordinator, legs, pair)
-    assert coordinator.book.positions(pair.key) == []
+    assert withheld(coordinator, pair)
     assert 'edge filter' in body['blocked']
     assert body['last_blocked']['side'] == 'SELL'
     assert 'edge filter' in body['last_blocked']['reason']
     assert body['filters']['edge']['on'] is True
 
 
-def test_the_CONTROL_without_the_edge_filter_it_trades(config, pair, legs):
+def test_the_CONTROL_without_the_edge_filter_it_signals(config, pair, legs):
     give_history(legs)
     coordinator, pair = engine(config, legs, {'edge_on': False})
     stretched(coordinator, legs, pair)
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert entry_signal(coordinator, pair)['side'] == 'SELL'
+    assert len(record_entry(coordinator, pair)) == 1
 
 
-def test_an_edge_that_pays_is_traded(config, pair, legs):
+def test_an_edge_that_pays_is_signalled(config, pair, legs):
     """The filter on, and a cheap enough round trip: it clears and the
-    Algo enters — the filter is a test, not a wall."""
+    Algo signals the entry — the filter is a test, not a wall."""
     give_history(legs)
     coordinator, pair = engine(config, legs, {'edge_on': True,
                                               'edge_multiple': 0.3})
     stretched(coordinator, legs, pair)
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert len(record_entry(coordinator, pair)) == 1
 
 
-def test_collecting_data_cannot_trade_LIVE(config, pair, legs):
+def test_collecting_data_gives_no_ENTRY_signal(config, pair, legs):
     """No history from MT5 and nothing collected yet: the band does not
-    exist, and no entry can be taken against it."""
+    exist, and no entry can be signalled against it."""
     coordinator, pair = engine(config, legs, {})
     body = stretched(coordinator, legs, pair)
-    assert coordinator.book.positions(pair.key) == []
+    assert withheld(coordinator, pair)
     assert body['filters']['ready'] is False
     assert 'candles' in body['blocked']
+
+
+def test_the_CONTROL_with_the_band_there_the_same_stretch_signals(
+        config, pair, legs):
+    give_history(legs)
+    coordinator, pair = engine(config, legs, {})
+    body = stretched(coordinator, legs, pair)
+    assert body['filters']['ready'] is True
+    assert len(record_entry(coordinator, pair)) == 1
 
 
 def test_a_trending_spread_is_not_entered(config, pair, legs):
@@ -146,13 +163,13 @@ def test_a_trending_spread_is_not_entered(config, pair, legs):
     coordinator, pair = engine(config, legs, {'regime_on': True})
     body = stretched(coordinator, legs, pair)
     assert body['filters']['regime']['state'] == 'TRENDING'
-    assert coordinator.book.positions(pair.key) == []
+    assert withheld(coordinator, pair)
     assert 'TRENDING' in body['blocked']
     # The control: the same trend with the regime filter off.
     pair.algo_params = dict(QUIET, regime_on=False)
     coordinator.poll_once()
     coordinator.poll_once()
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert len(record_entry(coordinator, pair)) == 1
 
 
 def test_the_probability_gate_is_withdrawn_even_if_a_config_asks_for_it(
@@ -168,19 +185,19 @@ def test_the_probability_gate_is_withdrawn_even_if_a_config_asks_for_it(
     coordinator, pair = engine(config, legs, {'prob_on': True, 'stop_z': 3.2})
     body = stretched(coordinator, legs, pair)
     assert 'probability' not in (body['blocked'] or '')
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert len(record_entry(coordinator, pair)) == 1
 
 
 def test_the_half_life_band_holds_an_entry_when_it_is_set(config, pair, legs):
     give_history(legs)
     coordinator, pair = engine(config, legs, {'half_life_min_min': 10000})
     body = stretched(coordinator, legs, pair)
-    assert coordinator.book.positions(pair.key) == []
+    assert withheld(coordinator, pair)
     assert 'half-life' in body['blocked']
     # The control: the band unset.
     pair.algo_params = dict(QUIET, half_life_min_min=0)
     coordinator.poll_once()
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert len(record_entry(coordinator, pair)) == 1
 
 
 def test_the_panel_reads_the_filters_at_the_entry_threshold(config, pair,

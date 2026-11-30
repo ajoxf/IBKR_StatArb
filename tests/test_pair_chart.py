@@ -219,10 +219,14 @@ def test_the_engine_writes_the_candles_beside_the_status_file(engine, pair,
 
 def test_each_timeframe_reads_the_finer_bars_it_is_built_from(engine, pair,
                                                               legs):
+    """IBKR's history requests are paced, so each candle is built from
+    the coarsest bars that still divide it: 5-minute bars for 15, 15 for
+    60, 60 for 240."""
     asked = legs['acct_a'].broker.rates_asked
-    for tf, sub in ((15, 1), (60, 5), (240, 15)):
+    for tf, sub in ((15, 5), (60, 15), (240, 60)):
         assert engine.chart_history(pair.key, tf)['ok']
         assert asked[-1][1] == sub
+        assert tf % sub == 0 and tf > sub
 
 
 def test_a_history_is_reused_not_refetched_every_time(engine, pair, legs):

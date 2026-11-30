@@ -7,7 +7,8 @@ be refused inside the program. It used to be found only at the order,
 with nothing on the screen but an Algo that never traded.
 """
 
-from test_algo_warmup import engine, give_history, stretch
+from test_algo_warmup import (engine, entry_signal, give_history,
+                              record_entry, stretch, withheld)
 
 
 def test_an_untradable_algo_qty_holds_entries_and_says_why(config, pair,
@@ -16,7 +17,7 @@ def test_an_untradable_algo_qty_holds_entries_and_says_why(config, pair,
     coordinator, pair, clock = engine(config, legs, {'warmup_min': 0,
                                                      'algo_qty': 0.5})
     body = stretch(coordinator, legs, pair)
-    assert coordinator.book.positions(pair.key) == []
+    assert withheld(coordinator, pair)
     assert body['blocked'].startswith('Algo qty: ')
     assert 'minimum' in body['blocked']
     # Shown even with no stretch to enter: it is the state of the ladder.
@@ -28,22 +29,40 @@ def test_the_CONTROL_a_tradable_algo_qty_enters(config, pair, legs):
     coordinator, pair, clock = engine(config, legs, {'warmup_min': 0,
                                                      'algo_qty': 1.0})
     body = stretch(coordinator, legs, pair)
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert entry_signal(coordinator, pair)['quantity'] == 1.0
     assert 'Algo qty' not in (body.get('blocked') or '')
+    assert len(record_entry(coordinator, pair)) == 1
 
 
-def test_the_last_order_and_its_outcome_reach_the_screen(config, pair,
-                                                         legs):
-    """What the panel's "Last order" line reads: the LIVE intent and
-    what became of it — `done`, and the refusal's words when not."""
+def test_the_last_signal_and_its_outcome_reach_the_screen(config, pair,
+                                                          legs):
+    """What the panel's "Last signal" line reads: the intent, and - for
+    an EXIT, which is recorded at once - what became of it: `done`, and
+    the words when not. An ENTRY is the trader's to record: the alert
+    carries the TT words and `recorded` stays None until they do."""
     give_history(legs)
     coordinator, pair, clock = engine(config, legs, {'warmup_min': 0})
     stretch(coordinator, legs, pair)
     body = coordinator.snapshot()['pairs'][pair.key]['algo_block']
     recent = body['recent']
     assert recent and recent[0]['action'] == 'ENTER'
-    assert recent[0]['done'] is True
-    assert 'result' in recent[0]
+    assert recent[0]['mode'] == 'SIGNALS'
+    assert 'done' not in recent[0]                # nothing was done
+    alert = body['signal_alert']
+    assert alert['kind'] == 'ENTRY' and alert['tt']
+    assert alert['recorded'] is None
+    [position] = record_entry(coordinator, pair)
+    assert entry_signal(coordinator, pair)['recorded'] == \
+        position.position_id
+    # The exit (a z-stop the stretch is already past): recorded at once,
+    # and its outcome on the line.
+    pair.algo_params = dict(pair.algo_params, stop_z_on=True, stop_z=0.5)
+    coordinator.poll_once()
+    recent = coordinator.snapshot()['pairs'][pair.key]['algo_block']['recent']
+    assert recent[0]['action'] == 'EXIT'
+    assert recent[0]['reason'] == 'Z_STOP'
+    assert recent[0]['done'] is True and 'result' in recent[0]
+    assert not position.is_open
 
 
 def test_a_held_back_signal_is_journalled_once_per_reason(config, pair,

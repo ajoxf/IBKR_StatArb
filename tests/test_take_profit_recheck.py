@@ -42,7 +42,29 @@ def test_a_target_seen_on_one_bad_poll_is_not_banked(holding, pair, legs):
     assert answer['ok'] is False and answer['held'] is True
     assert 'short of the take-profit' in answer['reason']
     assert position.is_open
-    assert legs['acct_b'].broker.open_positions()          # still on
+    # Nothing was recorded as closed: the book still holds it open.
+    assert coordinator.book.position(position.position_id).is_open
+
+
+def test_the_algos_recorded_exit_is_held_the_same_way(holding, pair, legs):
+    """The Algo's EXIT reaches the book through `signal_exit` - the
+    route `AlgoDesk` hands its exits to. The take-profit recheck stands
+    there too: nothing is recorded, and the answer says it is held (so
+    the Algo retries it)."""
+    coordinator, position = holding
+    seen_at_target(coordinator, pair, position)
+    answer = coordinator.signal_exit(pair, [position.position_id],
+                                     'PROFIT_TARGET')
+    assert answer['ok'] is False and answer['held'] is True
+    assert 'short of the take-profit' in answer['reason']
+    assert coordinator.book.position(position.position_id).is_open
+    # The CONTROL: the market really there, the same route records it.
+    symbol = legs['acct_b'].broker.symbols[pair.symbol_b]
+    symbol.quote(symbol.bid - 1.0, symbol.ask - 1.0)
+    answer = coordinator.signal_exit(pair, [position.position_id],
+                                     'PROFIT_TARGET')
+    assert answer['ok'] is True and not position.is_open
+    assert answer['tt']
 
 
 def test_the_CONTROL_a_target_the_market_really_reached_is_banked(

@@ -122,14 +122,20 @@ def test_the_kill_flattens_only_when_the_operator_confirmed(bridge, pair,
         pair, SpreadSide.SELL, coordinator.market[pair.key], 1.0)
     coordinator.book.add_position(result.position)
 
+    position = result.position
+
     log.submit('kill', {})
     runner.drain()
-    assert legs['acct_a'].broker.open_positions()      # still on
+    assert position.is_open                            # still on
+    assert coordinator.book.positions(pair.key) == [position]
 
+    # Confirmed: the close of both legs is RECORDED.
     log.submit('kill', {'flatten': True})
     runner.drain()
-    assert legs['acct_a'].broker.open_positions() == []
-    assert legs['acct_b'].broker.open_positions() == []
+    assert not position.is_open
+    assert position.leg_a.exit_price is not None
+    assert position.leg_b.exit_price is not None
+    assert coordinator.book.positions(pair.key) == []
 
 
 def test_a_setting_changed_in_one_panel_is_the_same_setting_in_the_other(

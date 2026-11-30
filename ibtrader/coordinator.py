@@ -173,6 +173,10 @@ class Coordinator:
         self.executor.before_close = self.quoter.disarm
         self.quoter.on_change = self.remember
         self.quoter.on_refusal = self._working_order_refused
+        # A level that RECORDS an entry is an alert the trader must act
+        # on (place it in TT). A level's close is alerted through the
+        # recorder like every other close.
+        self.quoter.on_alert = self._level_alert
         #: What was recorded during the click being handled now, so its
         #: answer can carry the words for TT.
         self._click_records = None
@@ -1639,18 +1643,16 @@ class Coordinator:
 
     def _leg_identity(self, pair):
         """Each leg's account, by the name it has on the Exchanges page,
-        and the broker that account is at - the terminal's own word for
-        it (its company, else its server), read live. None, not a guess,
-        when the terminal could not be read."""
+        and where its prices came from: 'IBKR GATEWAY', 'IBKR TWS',
+        'IBKR SIM' - the feed's own word, read live. None, not a guess,
+        when the feed could not be read."""
         out = {}
         for leg, account in (('a', pair.account_a), ('b', pair.account_b)):
             info = self.account_info(account) or {}
             if not isinstance(info, dict):
                 info = getattr(info, '_asdict', lambda: {})()
-            broker = info.get('company') or info.get('server')
-            if not broker:
-                configured = self.config.accounts.get(account)
-                broker = getattr(configured, 'server', None)
+            app = info.get('app')
+            broker = f'IBKR {app}' if app else None
             out[f'leg_{leg}_account'] = account
             out[f'leg_{leg}_broker'] = broker or None
         return out
@@ -3751,6 +3753,13 @@ class Coordinator:
                              position_id=record.get('position_id'),
                              reason=record.get('reason'),
                              live=record.get('live', True))
+
+    def _level_alert(self, alert):
+        if alert.get('kind') == 'LEVEL_ENTRY':
+            self.raise_alert(alert.get('pair'), 'ENTRY', alert.get('text'),
+                             position_id=alert.get('position_id'),
+                             level=alert.get('level'),
+                             side=alert.get('side'))
 
     def raise_alert(self, pair_key, kind, text, **extra):
         """An alert said ONCE and kept until acknowledged."""

@@ -81,7 +81,6 @@
     <button id="keys-toggle" class="tab" title="Turn the one-key shortcuts (B, S, F, X…) off or on">Keys: on</button>
     <button id="tidy" class="tab" title="Tile every window edge to edge, filling the screen: ladders on the left, the Algo windows with the Trading Monitor under them, charts and calculators down the right. Shift-click: back in a plain row.">Tidy</button>
     <button id="open-settings" class="tab" title="Accounts, pairs and connection">Exchanges</button>
-    <button id="open-managed" class="tab" title="Managed accounts: the client accounts the Algo's trades are copied into - their size, limits and API keys">Managed accounts</button>
     <span id="loop-stat" class="stat" title="The coordinator's achieved loop interval, and how old this snapshot is">—</span>
     <button id="help" class="tab" title="Keyboard shortcuts (?)">?</button>
     <button id="kill" class="kill">KILL ALL</button>
@@ -132,7 +131,28 @@
 
 <!-- Errors live here until they are dismissed. A failure that vanishes
      in 3 seconds is one the operator misses. -->
+<!-- The TT fills of one recorded trade: what TT actually filled each
+     leg at. Until they are entered, slippage is a dash - never 0.00. -->
+<div id="tt-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-box">
+    <h2 id="tt-title">TT fills</h2>
+    <p class="hint">Recorded at the touch. Enter the price TT filled each
+      leg at; leave a box blank to keep it as recorded.</p>
+    <label class="tt-row"><span id="tt-a-label">Leg A</span>
+      <input id="tt-a" type="number" step="any"></label>
+    <label class="tt-row"><span id="tt-b-label">Leg B</span>
+      <input id="tt-b" type="number" step="any"></label>
+    <p id="tt-error" class="down"></p>
+    <div class="modal-actions">
+      <button id="tt-cancel" class="btn">Cancel</button>
+      <button id="tt-save" class="btn">Save TT fills</button>
+    </div>
+  </div>
+</div>
 <div id="toasts"></div>
+<!-- EXIT ALERTS: every recorded close to make in TT, kept until the
+     trader acknowledges it. -->
+<div id="alerts" hidden></div>
 
 <!-- The shortcuts, on the screen rather than in a manual. One click is
      one order; one key is one order too. -->
@@ -369,15 +389,14 @@
       <span class="title"></span>
       <span class="route"></span>
       <span class="mode-badge"></span>
-      <!-- The Algo's switch, where the ladder is: OFF / SIGNALS / LIVE,
-           one click to the menu. LIVE still asks to confirm, and the
+      <!-- The Algo's switch, where the ladder is: OFF / SIGNALS,
+           one click to the menu. There is no mode that trades, and the
            engine still refuses what it cannot do. -->
       <span class="algo-switch">
-        <button type="button" class="algo-btn" title="This ladder's Algo — click to turn it off, to Signals, or LIVE">ALGO OFF</button>
+        <button type="button" class="algo-btn" title="This ladder's Algo — click to turn it OFF or to SIGNALS">ALGO OFF</button>
         <span class="algo-menu" hidden>
-          <button type="button" data-algo="NONE">Off</button>
-          <button type="button" data-algo="ALGO">Signals — the Algo signals, you trade</button>
-          <button type="button" data-algo="ALGO_LIVE" class="live">LIVE — it trades</button>
+          <button type="button" data-algo="NONE">OFF</button>
+          <button type="button" data-algo="ALGO">SIGNALS — the Algo signals, you trade in TT</button>
         </span>
       </span>
       <button type="button" class="chart-btn" title="Open or close this ladder&#8217;s chart: the Algo&#8217;s z with its entry and stop lines, and the spread">Chart</button>
@@ -399,7 +418,7 @@
     <!-- Algo or Manual, never both: while this ladder's Algo is LIVE
          the order controls are off, and the ladder SAYS so rather
          than letting a click fail afterwards. -->
-    <div class="algo-lock" hidden>ALGO LIVE — manual orders are off on this ladder. CLOSE ALL and Close @ LMT still close. Turn the Algo off in the title bar to trade by hand.</div>
+    <div class="algo-lock" hidden></div>
     <div class="body">
       <div class="rail">
         <!-- Which two accounts this ladder is routed across, with their
@@ -648,7 +667,7 @@
           <label class="lsf"><span>Max positions</span>
             <input class="ls-maxpos" type="number" min="0" step="1"
                    placeholder="2"
-                   title="The most positions this ladder may hold at once, counting a working order that would OPEN one. A click that would go over it is refused, in words; a CLOSE is never refused. Blank is 2. 0 turns the limit off. The LIVE Algo holds one trade and is not counted here."></label>
+                   title="The most positions this ladder may hold at once, counting a working order that would OPEN one. A click that would go over it is refused, in words; a CLOSE is never refused. Blank is 2. 0 turns the limit off."></label>
           <label class="lsf"><span>Slippage allowance</span>
             <input class="ls-slip" type="number" min="0" step="0.01" placeholder="default"></label>
           <label class="lsf"><span>Nights held</span>
@@ -700,13 +719,12 @@
         <div class="ls-group">
           <h4>Algo <small class="ls-algo-state"></small></h4>
           <label class="lsf"
-                 title="Turn this ladder&#8217;s Algo on or off. Signals: it signals entries and watches YOUR position&#8217;s TP and SL, with an alert and a chime; it sends nothing and you trade on the ladder. LIVE: it trades this ladder by its rules, and manual orders on it are off. Fair spread: no Algo, the carry reading only.">
+                 title="Turn this ladder&#8217;s Algo on or off. SIGNALS: it signals entries (Record it once you have placed them in TT) and records the close of your position at its TP and SL, with an alert and a chime; nothing is ever sent. Fair spread: no Algo, the round-trip reading only.">
             <span>Algo</span>
             <select class="ls-algo">
               <option value="NONE">Off</option>
               <option value="FAIR_SPREAD">Fair spread</option>
               <option value="ALGO">Signals</option>
-              <option value="ALGO_LIVE">LIVE (trades)</option>
             </select></label>
           <label class="lsf" title="Enter when the executable spread is this many sigma from the middle line: SELL at +z or above, BUY at &#8722;z or below.">
             <span>Entry z</span>
@@ -750,7 +768,7 @@
           <label class="lsf" title="No new entry signal for this long after an exit signal or a close.">
             <span>Cooldown (min)</span>
             <input class="ls-az-cooldown" type="number" min="0" step="1"></label>
-          <label class="lsf" title="No entry until the Algo has watched this many minutes of LIVE prices since it was turned on — even when OKX's history fills the band at once. Time with no price does not count. Signals counts: warm up in Signals, then switch to LIVE. 0 = off.">
+          <label class="lsf" title="No entry signal until the Algo has watched this many minutes of live prices since it was turned on — even when IBKR's history fills the band at once. Time with no price does not count. 0 = off.">
             <span>Warm-up (min)</span>
             <input class="ls-az-warmup" type="number" min="0" step="1"></label>
           <label class="lsf check-row" title="Also signal EXIT if the spread runs against the position to this |z|.">
@@ -895,11 +913,10 @@
             <span>Time stop</span>
             <input type="checkbox" class="ls-az-time-on">
             <input class="ls-az-time" type="number" min="1" step="1"></label>
-          <div class="lsf-note hint">Signals: the Algo signals, you trade —
-            nothing is sent, clicks on the ladder work, and your position
-            gets the Algo's TP and SL as alerts. LIVE: the Algo
-            trades this ladder (MARKET in, closes by ticket) and manual
-            orders on it are OFF; closes still work. Off again after a
+          <div class="lsf-note hint">SIGNALS: the Algo signals, you trade in
+            TT — nothing is ever sent. Clicks on the ladder RECORD what you
+            placed; at the Algo's TP or SL the close is recorded and an exit
+            alert stays until you acknowledge it. OFF again after a
             restart.</div>
         </div>
       </div>
@@ -934,7 +951,6 @@
 </div>
 <script src="{{ url_for('static', filename='app.js') }}?v={{ asset_version }}"></script>
 <script src="{{ url_for('static', filename='settings.js') }}?v={{ asset_version }}"></script>
-<script src="{{ url_for('static', filename='managed.js') }}?v={{ asset_version }}"></script>
 <script src="{{ url_for('static', filename='calendar.js') }}?v={{ asset_version }}"></script>
 <script src="{{ url_for('static', filename='sessions.js') }}?v={{ asset_version }}"></script>
 </body>

@@ -252,8 +252,8 @@ def test_a_derived_row_names_its_accounts_and_its_edge(config, pair, legs,
     for row in rows:
         assert (row['leg_a_account'], row['leg_b_account']) == \
             (pair.account_a, pair.account_b)
-        assert row['leg_a_broker'] == 'FakeServer'
-        assert row['leg_b_broker'] == 'FakeServer'
+        assert row['leg_a_broker'] == 'IBKR FAKE'
+        assert row['leg_b_broker'] == 'IBKR FAKE'
         assert row['edge_ratio'] is not None and row['edge_ratio'] > 0
         assert row['edge_required'] is not None
         assert row['edge_on'] is not None

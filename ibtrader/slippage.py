@@ -119,7 +119,7 @@ def _leg_slips(position):
                 ('entry', (side, fill.get('sent_price'), fill.get('price'))),
                 ('exit', (closing, fill.get('exit_sent_price'),
                           fill.get('exit_price')))):
-            points = _slip(s, sent, got)
+            points = _slip(s, sent, got) if _measured(fill, end) else None
             out[f'{end}_leg_{leg}'] = points
             out[f'{end}_leg_{leg}_money'] = (
                 None if points is None or size is None else points * size)
@@ -130,6 +130,17 @@ def _leg_slips(position):
                 None if points is None or not sent
                 else points / float(sent) * 1e4)
     return out
+
+
+def _measured(fill, end):
+    """A RECORDED leg is measured only once the trader entered its TT
+    fill: until then its price IS the touch it was recorded at, and the
+    slip against itself would read a flattering 0.00. A row with no
+    `tt` flag at all (an older broker fill) is measured as it was."""
+    flag = 'tt' if end == 'entry' else 'exit_tt'
+    if flag not in fill:
+        return True
+    return bool(fill.get(flag))
 
 
 def _slip(side, sent, filled):
@@ -405,7 +416,8 @@ def fills(positions):
                      fill.get('exit_sent_price'), fill.get('exit_price'))):
                 if got is None and sent is None:
                     continue                 # this end has not happened
-                points = _slip(s, sent, got)
+                points = _slip(s, sent, got) if _measured(fill, end) \
+                    else None
                 rows.append({
                     'at': at, 'position_id': position.get('position_id'),
                     'pair_key': position.get('pair_key'), 'end': end,

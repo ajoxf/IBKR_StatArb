@@ -1,9 +1,11 @@
 """The margin a position's TP %, SL % and profit % are measured on.
 
-Both legs, each priced by its own terminal ON THE SIDE IT IS ACTUALLY
-ON: a BUY spread buys B and sells A, a SELL spread the reverse. And
-where it came from is kept, so an estimate is never shown as MT5's own
-figure.
+W3 asked each terminal for its margin ON THE SIDE each leg was on. Here
+nothing is asked of a broker: the trader ENTERS each leg's margin from
+Orient, and a future's margin is the same long or short - so both
+directions price the same, and the source the figure came from is kept
+with the position, so an unconfirmed default is never shown as
+Orient's own figure.
 """
 
 import pytest
@@ -21,58 +23,56 @@ def engine(config, pair, legs):
     return co
 
 
-def spy(legs, per_lot, engine=None):
-    """Each fake terminal prices margin, and records the side asked."""
-    asked = []
-    if engine is not None:
-        engine._margin_cache.clear()      # priced again, from here
-    for name, leg in legs.items():
-        broker = leg.broker
-        broker.margin_per_lot = per_lot[name]
-
-        def margin_for(symbol, side, volume, price=None, _b=broker,
-                       _n=name):
-            asked.append((_n, side))
-            return float(_b.margin_per_lot) * float(volume)
-        broker.margin_for = margin_for
-    return asked
+def entered(pair, a=100.0, b=200.0, source='Orient', confirmed=True):
+    pair.margin = {'a': {'initial': a}, 'b': {'initial': b},
+                   'basis': 'OUTRIGHT', 'source': source,
+                   'confirmed': confirmed}
 
 
-def test_a_sell_spread_is_priced_on_the_sides_it_is_on(engine, pair, legs):
-    asked = spy(legs, {'acct_a': 100.0, 'acct_b': 200.0}, engine)
+def test_a_sell_spread_is_priced_on_the_entered_figures(engine, pair):
+    entered(pair)
     detail = engine.margin_detail(pair, 'SELL')
-    assert dict(asked) == {'acct_a': 'BUY', 'acct_b': 'SELL'}
     assert detail['money'] == pytest.approx(
         100.0 * pair.clip_lots_a + 200.0 * pair.clip_lots_b)
-    assert detail['source'] == 'terminal'
+    assert detail['source'] == 'Orient'
 
 
-def test_CONTROL_a_buy_spread_and_no_side_keep_the_old_sides(engine, pair,
-                                                             legs):
-    asked = spy(legs, {'acct_a': 100.0, 'acct_b': 200.0}, engine)
-    engine.margin_detail(pair, 'BUY')
-    assert dict(asked) == {'acct_a': 'SELL', 'acct_b': 'BUY'}
-    asked.clear()
-    engine._margin_cache.clear()
-    engine.margin_detail(pair)
-    assert dict(asked) == {'acct_a': 'SELL', 'acct_b': 'BUY'}
+def test_CONTROL_a_buy_spread_and_no_side_price_the_same(engine, pair):
+    entered(pair)
+    sell = engine.margin_detail(pair, 'SELL')['money']
+    assert engine.margin_detail(pair, 'BUY')['money'] == pytest.approx(sell)
+    assert engine.margin_detail(pair)['money'] == pytest.approx(sell)
 
 
-def test_a_position_freezes_its_own_direction_and_the_source(engine, pair,
-                                                             legs):
-    asked = spy(legs, {'acct_a': 100.0, 'acct_b': 200.0}, engine)
+def test_a_position_freezes_its_margin_and_the_source(engine, pair):
+    entered(pair)
     md = engine.market[pair.key]
     pair.order_type = OrderType.MARKET
     assert engine.click(pair.key, 'SELL', md['short_spread'], 1)['ok']
     pair.order_type = OrderType.LIMIT
     [position] = engine.book.positions(pair.key)
-    asked.clear()
     position.entry_margin = None
     engine.entry_margin(pair, position)
-    assert dict(asked) == {'acct_a': 'BUY', 'acct_b': 'SELL'}
-    assert position.entry_margin_source == 'terminal'
+    assert position.entry_margin == pytest.approx(
+        100.0 * pair.clip_lots_a + 200.0 * pair.clip_lots_b)
+    assert position.entry_margin_source == 'Orient'
     again = SpreadPosition.from_dict(position.to_dict())
-    assert again.entry_margin_source == 'terminal'           # saved
+    assert again.entry_margin_source == 'Orient'             # saved
+
+
+def test_an_unconfirmed_margin_is_frozen_as_the_default(engine, pair):
+    """A figure nobody confirmed with Orient is the desk's default, and
+    the position says so - the control for the test above."""
+    entered(pair, source=None, confirmed=False)
+    md = engine.market[pair.key]
+    pair.order_type = OrderType.MARKET
+    assert engine.click(pair.key, 'SELL', md['short_spread'], 1)['ok']
+    pair.order_type = OrderType.LIMIT
+    [position] = engine.book.positions(pair.key)
+    position.entry_margin = None
+    engine.entry_margin(pair, position)
+    assert position.entry_margin_source == 'default'
+    assert engine.margin_detail(pair)['check_with_orient'] is True
 
 
 # -- what Telegram says -----------------------------------------------------

@@ -1,24 +1,27 @@
 """NO PRICE IS NOT NOTHING TO DO.
 
-2026-09-16, live: a trader's leg filled at 18:47:12 and was hedged at
-19:00:03. Twelve minutes and fifty-one seconds naked, in silence, on a
-pair whose orders the system was supposedly working.
-
-Nothing was broken at the broker. The pending was a real order and the
-broker filled it exactly as asked. What failed was here: one leg's tick
-went missing, the coordinator's poll said
+2026-09-16, on W3: a trader's leg filled at 18:47:12 and was hedged at
+19:00:03 — twelve minutes and fifty-one seconds naked, in silence. One
+leg's tick went missing, the coordinator's poll said
 
     if not tick_a or not tick_b:
         continue
 
-and that `continue` skipped EVERYTHING below it — including the only
-call that asks whether a resting order has filled. The instant a tick
-came back, the fill was noticed and hedged in one second.
+and that `continue` skipped EVERYTHING below it: the staleness log, the
+automatic re-subscribe, and the only call that watched what was resting.
 
-So the rule this file pins is a single sentence: a price we cannot see
-is a reason to stop PLACING and the opposite of a reason to stop
-WATCHING. A pending is a real order at a real broker and it fills
-whether or not this process can price it.
+This desk sends no order, so there is no pending to fill and no leg to
+leave naked. What is left of the rule is still the rule: a leg with no
+price makes the SPREAD stale, and a stale spread is a reason to stop
+SIGNALLING and RECORDING, never a reason to stop WATCHING or to withhold
+an EXIT. So, while a leg is dark:
+
+- nothing is signalled or recorded on it — no click, no held level;
+- a held level stays held, saying why, and fires when prices return;
+- an exit is never withheld: a close is recorded on the last prices
+  seen, and says "prices not live";
+- it re-subscribes itself;
+- the screen says which leg, and why, in words.
 
 Every guard here has a CONTROL that turns the darkness off and asserts
 the opposite, because a test that only ever sees the dark path cannot
@@ -30,11 +33,7 @@ import logging
 import pytest
 
 from ibtrader.coordinator import Coordinator
-from ibtrader.models import SpreadSide
-
-
-#: The one-leg quote (WORKING_ORDERS = QUOTE); see conftest.
-pytestmark = pytest.mark.quote
+from ibtrader.models import OrderState, SpreadSide
 
 
 @pytest.fixture
@@ -45,201 +44,149 @@ def engine(config, pair, legs):
     return coordinator
 
 
-def shouted(caplog):
-    """Every CRITICAL line, rendered. A fault nobody can find in the log
-    is a fault nobody finds at all — these lines are the record the desk
-    reads back the next morning."""
-    return [r.getMessage() for r in caplog.records
-            if r.levelno >= logging.CRITICAL]
+def said(caplog, level=logging.WARNING):
+    """Every line at `level` or above, rendered. A fault nobody can find
+    in the log is a fault nobody finds at all."""
+    return [r.getMessage() for r in caplog.records if r.levelno >= level]
 
 
 def go_dark(legs, account):
     """That leg has no price at all — the shape of every cause.
 
-    A dropped Market Watch subscription, the broker, the LP, the line,
-    the PC: they all arrive here as `tick()` returning nothing, and the
-    consequence for an order already at the broker is identical. The
-    leg stays TRADABLE, because it usually is: the terminal answers
-    order requests while the feed is down, and a test that killed the
-    whole leg could not tell the hedge path from the unwind path.
+    A dropped subscription, IBKR, the line, the PC: they all arrive here
+    as `tick()` returning nothing.
     """
     legs[account].tick = lambda symbol: None
 
 
-def rest_one(coordinator, pair, legs, side=SpreadSide.BUY, offset=-5):
-    """One click, rested as a real pending on the quoting leg (B)."""
+def come_back(legs, account):
+    del legs[account].tick
+
+
+def entries(coordinator, pair):
+    """Every ENTRY recorded on this pair."""
+    return [r for r in coordinator.records
+            if r.get('pair') == pair.key and r.get('kind') == 'ENTRY']
+
+
+def hold_a_sell(coordinator, pair, ticks=20):
+    """A SELL entry level the market has not reached: held, not recorded."""
     md = coordinator.market[pair.key]
-    level = round(md['short_spread'] + offset * pair.increment, 10)
-    coordinator.click(pair.key, side, level)
+    level = round(md['short_spread'] + ticks * pair.increment, 10)
+    answer = coordinator.click(pair.key, SpreadSide.SELL, level)
+    assert answer['ok'] and not answer.get('recorded'), answer
     coordinator.poll_once()
-    pendings = legs['acct_b'].pending_orders()
-    assert len(pendings) == 1, pendings
-    return level, pendings[0]['ticket']
+    assert coordinator.book.positions(pair.key) == []
+    return level, answer['order']['order_id']
 
 
-# -- the incident itself ---------------------------------------------------
+def widen(gold_symbols, by=0.30):
+    """Leg B up: the spread can now be SOLD higher."""
+    _spot, future = gold_symbols
+    future.bid += by
+    future.ask += by
 
-def test_a_pending_that_fills_while_a_leg_is_dark_is_hedged_anyway(
-        engine, pair, legs):
-    """THE 2026-09-16 FAULT, reproduced and closed.
 
-    Leg A goes dark; the broker fills leg B's pending while it is dark.
-    Before the fix nothing looked, and the hedge waited for the feed.
-    """
+def buy_one_now(coordinator, pair):
+    pair.order_type = pair.order_type.__class__('MARKET')
+    md = coordinator.market[pair.key]
+    assert coordinator.click(pair.key, SpreadSide.BUY,
+                             md['long_spread'])['ok']
+    return coordinator.book.positions(pair.key)[0]
+
+
+# -- a held level on a dark pair --------------------------------------------
+
+@pytest.mark.parametrize('account', ['acct_a', 'acct_b'])
+def test_a_held_level_records_NOTHING_while_a_leg_is_dark_and_says_why(
+        engine, pair, legs, gold_symbols, account):
+    """The market moves through the level while one leg — either — has
+    no price. There is no spread, so nothing is reached on nothing: no
+    position, no ENTRY, and the level says why it is waiting."""
     coordinator = engine
-    _level, ticket = rest_one(coordinator, pair, legs)
+    _level, order_id = hold_a_sell(coordinator, pair)
+
+    go_dark(legs, account)
+    widen(gold_symbols)
+    coordinator.poll_once()
+
+    assert coordinator.market[pair.key] is None       # a stale SPREAD
+    assert coordinator.book.positions(pair.key) == []
+    assert entries(coordinator, pair) == []
+    order = coordinator.book.order(order_id)
+    assert order.is_working, 'the level was dropped because a feed hiccuped'
+    [held] = coordinator.quoter.snapshot(pair.key)
+    dark = 'XAUUSD_' if account == 'acct_a' else 'GC1226'
+    assert dark in (held['reason'] or ''), held['reason']
+    assert 'no spread' in held['reason']
+
+
+@pytest.mark.parametrize('account', ['acct_a', 'acct_b'])
+def test_the_level_fires_the_moment_the_prices_return(engine, pair, legs,
+                                                      gold_symbols, account):
+    """Held, not cancelled: when the leg is priced again and the spread
+    is through the level, it is recorded at the touch on that poll."""
+    coordinator = engine
+    level, order_id = hold_a_sell(coordinator, pair)
+
+    go_dark(legs, account)
+    widen(gold_symbols)
+    coordinator.poll_once()
+    assert coordinator.book.positions(pair.key) == []
+
+    come_back(legs, account)
+    coordinator.poll_once()
+
+    [position] = coordinator.book.positions(pair.key)
+    assert position.side is SpreadSide.SELL
+    assert position.entry_spread >= level - 1e-9
+    md = coordinator.market[pair.key]
+    assert position.leg_b.price == pytest.approx(md['leg_b_bid'])
+    assert position.leg_a.price == pytest.approx(md['leg_a_ask'])
+    assert coordinator.book.order(order_id).state is OrderState.FILLED
+    assert len(entries(coordinator, pair)) == 1
+
+
+def test_CONTROL_the_same_move_on_a_lit_pair_is_recorded_at_once(
+        engine, pair, legs, gold_symbols):
+    """The control: the level above waited because of the dark leg, not
+    because the move never reached it."""
+    coordinator = engine
+    level, _order_id = hold_a_sell(coordinator, pair)
+
+    widen(gold_symbols)
+    coordinator.poll_once()
+
+    [position] = coordinator.book.positions(pair.key)
+    assert position.entry_spread >= level - 1e-9
+    assert len(entries(coordinator, pair)) == 1
+
+
+def test_BOTH_legs_going_dark_names_both_and_still_holds(engine, pair, legs):
+    """The whole connection. Nothing left to price with, and every level
+    still held, saying so."""
+    coordinator = engine
+    hold_a_sell(coordinator, pair)
 
     go_dark(legs, 'acct_a')
-    legs['acct_b'].broker.fill_pending(ticket)
-
+    go_dark(legs, 'acct_b')
     coordinator.poll_once()
 
-    # ONE poll, not one tick: the hedge is on.
-    hedged = legs['acct_a'].broker.open_positions()
-    assert len(hedged) == 1, 'leg A was left naked while the pair was dark'
-    assert hedged[0]['volume'] == pytest.approx(0.10)
-    assert len(legs['acct_b'].broker.open_positions()) == 1
-    # And it is BOOKED, so the ladder and the reconciler both know.
-    assert len(coordinator.book.positions(pair.key)) == 1
-
-
-def test_CONTROL_the_same_fill_is_hedged_when_the_pair_can_be_priced(
-        engine, pair, legs):
-    """The control for the test above: with the feed up, that fill
-    hedges. Without this, a hedge that never worked at all would read
-    as the fix working."""
-    coordinator = engine
-    _level, ticket = rest_one(coordinator, pair, legs)
-
-    legs['acct_b'].broker.fill_pending(ticket)
-    coordinator.poll_once()
-
-    assert len(legs['acct_a'].broker.open_positions()) == 1
-    assert len(coordinator.book.positions(pair.key)) == 1
-
-
-def test_a_fill_that_cannot_be_hedged_is_unwound_BY_TICKET_not_left_naked(
-        engine, pair, legs, caplog):
-    """The question the trader actually asked: one leg on, and the
-    second cannot be placed.
-
-    The dark leg refuses the hedge. The answer is not to wait and not to
-    hope — it is to take the leg that DID go on straight back off, by
-    ticket, and end flat. Seconds, not minutes.
-    """
-    coordinator = engine
-    _level, ticket = rest_one(coordinator, pair, legs)
-
-    go_dark(legs, 'acct_a')
-    legs['acct_a'].broker.reject_orders['XAUUSD_'] = \
-        '10027 AutoTrading disabled by client'
-    legs['acct_b'].broker.fill_pending(ticket)
-
-    with caplog.at_level(logging.CRITICAL):
-        coordinator.poll_once()
-
-    assert legs['acct_a'].broker.open_positions() == [], 'leg A dealt anyway'
-    assert legs['acct_b'].broker.open_positions() == [], \
-        'the filled leg was left ON with no hedge — this is the naked leg'
-    # Unwound BY TICKET. On a hedging account an opposite market order
-    # opens a SECOND position and leaves the first one exactly where it
-    # was, twice the size.
-    closes = [e for e in legs['acct_b'].broker.sent if e['action'] == 'close']
-    assert len(closes) == 1 and closes[0]['ticket'] == ticket
-    assert not [e for e in legs['acct_b'].broker.sent
-                if e['action'] == 'market'], 'unwound with an opposite order'
-    # The refusal carries the BROKER'S OWN WORDS, not "check the log" —
-    # on the order the trader is looking at, and in the log.
-    rejected = [o for o in coordinator.book.orders(pair.key,
-                                                   working_only=False)
-                if o.reason and '10027' in o.reason]
-    assert rejected, 'the broker\'s own refusal never reached the trader'
-    said = shouted(caplog)
-    assert any('10027' in line for line in said)
-    assert not [line for line in said if 'UNWIND FAILED' in line]
-
-
-def test_CONTROL_without_the_refusal_the_dark_fill_ends_with_both_legs_on(
-        engine, pair, legs):
-    """The control: the unwind above is the REJECTION's doing, not
-    something the dark path does to every fill."""
-    coordinator = engine
-    _level, ticket = rest_one(coordinator, pair, legs)
-
-    go_dark(legs, 'acct_a')
-    legs['acct_b'].broker.fill_pending(ticket)
-    coordinator.poll_once()
-
-    assert len(legs['acct_a'].broker.open_positions()) == 1
-    assert len(legs['acct_b'].broker.open_positions()) == 1
-    assert not [e for e in legs['acct_b'].broker.sent
-                if e['action'] == 'close']
-
-
-# -- what a dark pair does with what is already resting --------------------
-
-def test_a_resting_pending_is_PULLED_while_the_pair_is_dark(engine, pair,
-                                                            legs):
-    """We cannot hedge what we cannot price, so an order that might fill
-    into that should not be resting. The cost is queue position; the
-    alternative is a fill with no hedge."""
-    coordinator = engine
-    rest_one(coordinator, pair, legs)
-
-    go_dark(legs, 'acct_a')
-    coordinator.poll_once()
-
-    assert legs['acct_b'].pending_orders() == []
-    # Pulled, not forgotten: the synthetic is still working and comes
-    # back when the feed does (next test).
+    reason = coordinator.snapshot()['pairs'][pair.key]['dark_reason']
+    assert 'XAUUSD_' in reason and 'GC1226' in reason
     assert len(coordinator.book.orders(pair.key)) == 1
-
-
-def test_CONTROL_a_lit_pair_leaves_the_same_pending_resting(engine, pair,
-                                                            legs):
-    coordinator = engine
-    _level, ticket = rest_one(coordinator, pair, legs)
-
-    coordinator.poll_once()
-
-    resting = legs['acct_b'].pending_orders()
-    assert len(resting) == 1 and resting[0]['ticket'] == ticket
-
-
-def test_the_order_is_re_rested_at_the_same_level_when_the_feed_returns(
-        engine, pair, legs):
-    """Pulled is not cancelled. The synthetic is still working; only the
-    broker-side order went away, and it comes back where it was."""
-    coordinator = engine
-    level, _ticket = rest_one(coordinator, pair, legs)
-    priced = legs['acct_b'].pending_orders()[0]['price']
-
-    go_dark(legs, 'acct_a')
-    coordinator.poll_once()
-    assert legs['acct_b'].pending_orders() == []
-
-    del legs['acct_a'].tick            # the feed comes back
-    coordinator.poll_once()
-
-    back = legs['acct_b'].pending_orders()
-    assert len(back) == 1
-    assert back[0]['price'] == pytest.approx(priced)
-    assert len(coordinator.book.orders(pair.key)) == 1
-    assert coordinator.book.orders(pair.key)[0].level == pytest.approx(level)
+    [held] = coordinator.quoter.snapshot(pair.key)
+    assert 'XAUUSD_' in held['reason'] and 'GC1226' in held['reason']
 
 
 # -- a guard must never prevent a close ------------------------------------
 
 def test_a_dark_pair_does_not_touch_a_resting_CLOSE(engine, pair, legs):
-    """A closing order rests NOTHING at the broker — it is a level this
-    process watches and a close by ticket when the market reaches it.
-    There is nothing to pull, and pulling it would delete a trader's
-    exit because a feed hiccuped."""
+    """A closing level is a trader's exit. Pulling it because a feed
+    hiccuped would leave a position with no exit and nobody told."""
     coordinator = engine
-    pair.order_type = pair.order_type.__class__('MARKET')
+    position = buy_one_now(coordinator, pair)
     md = coordinator.market[pair.key]
-    coordinator.click(pair.key, SpreadSide.BUY, md['long_spread'])
-    position = coordinator.book.positions(pair.key)[0]
     assert coordinator.close_at_limit(pair.key, md['short_spread'] + 5.0)['ok']
 
     go_dark(legs, 'acct_a')
@@ -256,9 +203,8 @@ def test_CONTROL_that_same_resting_close_still_fires_when_the_market_arrives(
     """The control: the exit above survived because nothing pulled it,
     not because it was already dead."""
     coordinator = engine
-    pair.order_type = pair.order_type.__class__('MARKET')
+    position = buy_one_now(coordinator, pair)
     md = coordinator.market[pair.key]
-    coordinator.click(pair.key, SpreadSide.BUY, md['long_spread'])
     level = md['short_spread'] + 5.0
     coordinator.close_at_limit(pair.key, level)
 
@@ -269,27 +215,51 @@ def test_CONTROL_that_same_resting_close_still_fires_when_the_market_arrives(
     coordinator.poll_once()
 
     assert coordinator.book.positions(pair.key) == []
-    assert legs['acct_a'].broker.open_positions() == []
-    assert legs['acct_b'].broker.open_positions() == []
+    assert position.is_open is False
+    assert position.exit_spread >= level - 1e-9
 
 
-def test_a_close_by_hand_works_while_the_pair_is_dark(engine, pair, legs):
+def test_a_close_by_hand_is_recorded_while_the_pair_is_dark(engine, pair,
+                                                            legs):
     """Spec §8, and the rule this whole file could most easily have
-    broken: a guard may withhold an ORDER, never a CLOSE. A trader who
-    wants out of a position while the screen shows dashes gets out."""
+    broken: a guard may withhold an ENTRY, never an EXIT. A trader who
+    wants out while the screen shows dashes gets the close recorded — on
+    the last prices seen, and told plainly that they are not live."""
     coordinator = engine
-    pair.order_type = pair.order_type.__class__('MARKET')
-    md = coordinator.market[pair.key]
-    coordinator.click(pair.key, SpreadSide.BUY, md['long_spread'])
-    position = coordinator.book.positions(pair.key)[0]
+    position = buy_one_now(coordinator, pair)
+    coordinator.poll_once()
+    last = dict(coordinator.market[pair.key])
 
     go_dark(legs, 'acct_a')
     coordinator.poll_once()
-    closed = coordinator.executor.close_position(pair, position, None)
+    assert coordinator.market[pair.key] is None
+    closed = coordinator.close(pair, position, None, 'manual')
 
     assert closed.get('ok'), closed
-    assert legs['acct_a'].broker.open_positions() == []
-    assert legs['acct_b'].broker.open_positions() == []
+    assert position.is_open is False
+    assert coordinator.book.positions(pair.key) == []
+    # A long is closed by SELLING: B at its last bid, A at its last ask.
+    assert position.leg_b.exit_price == pytest.approx(last['leg_b_bid'])
+    assert position.leg_a.exit_price == pytest.approx(last['leg_a_ask'])
+    assert closed['live'] is False
+    assert 'prices not live' in closed['tt']
+    [alert] = [a for a in coordinator.alerts if a['kind'] == 'EXIT']
+    assert alert['position_id'] == position.position_id
+    assert 'prices not live' in alert['text']
+
+
+def test_CONTROL_the_same_close_on_a_lit_pair_is_live(engine, pair, legs):
+    coordinator = engine
+    position = buy_one_now(coordinator, pair)
+    coordinator.poll_once()
+
+    closed = coordinator.close(pair, position, coordinator.market[pair.key],
+                               'manual')
+
+    assert closed.get('ok') and closed['live'] is True
+    assert 'prices not live' not in closed['tt']
+    [alert] = [a for a in coordinator.alerts if a['kind'] == 'EXIT']
+    assert 'prices not live' not in alert['text']
 
 
 # -- saying so -------------------------------------------------------------
@@ -307,6 +277,8 @@ def test_the_ladder_is_told_WHICH_leg_is_dark_and_why(engine, pair, legs):
     reason = row['dark_reason']
     assert reason and 'XAUUSD_' in reason
     assert 'GC1226' not in reason, 'blamed the leg that was answering'
+    assert 'nothing is signalled' in reason
+    assert 'exits stand on the last prices' in reason
 
 
 def test_CONTROL_a_priced_pair_carries_no_dark_reason(engine, pair):
@@ -323,50 +295,54 @@ def test_the_reason_clears_the_moment_the_feed_comes_back(engine, pair, legs):
     coordinator.poll_once()
     assert coordinator.snapshot()['pairs'][pair.key]['dark_reason']
 
-    del legs['acct_a'].tick
+    come_back(legs, 'acct_a')
     coordinator.poll_once()
 
     assert coordinator.snapshot()['pairs'][pair.key]['dark_reason'] is None
 
 
-def test_going_dark_is_logged_at_CRITICAL_and_re_subscribes_itself(
-        engine, pair, legs, caplog):
+def test_going_dark_is_logged_and_re_subscribes_itself(engine, pair, legs,
+                                                       caplog):
     """A dropped subscription is the commonest cause and re-subscribing
     is what fixes it. The stale path already did this; withholding it
-    from the WORSE case made no sense."""
+    from the WORSE case made no sense.
+
+    Logged at WARNING here, not W3's CRITICAL: W3 shouted because a
+    resting order could fill naked into a dark leg. Nothing rests on
+    this desk; a dark leg is a stale spread, and it is said as one."""
     coordinator = engine
     tried = []
     original = coordinator.refresh_feed
     coordinator.refresh_feed = lambda key: tried.append(key) or original(key)
 
     go_dark(legs, 'acct_a')
-    with caplog.at_level(logging.CRITICAL):
+    with caplog.at_level(logging.WARNING):
         coordinator.poll_once()
 
     assert tried == [pair.key]
-    assert any('XAUUSD_' in line for line in shouted(caplog))
+    assert any('XAUUSD_' in line for line in said(caplog))
 
 
-def test_CONTROL_a_lit_pair_neither_shouts_nor_re_subscribes(engine, pair,
-                                                             legs, caplog):
+def test_CONTROL_a_lit_pair_neither_warns_nor_re_subscribes(engine, pair,
+                                                            legs, caplog):
     coordinator = engine
     tried = []
     original = coordinator.refresh_feed
     coordinator.refresh_feed = lambda key: tried.append(key) or original(key)
 
-    with caplog.at_level(logging.CRITICAL):
+    with caplog.at_level(logging.WARNING):
         coordinator.poll_once()
 
     assert tried == []
-    assert shouted(caplog) == []
+    assert not [line for line in said(caplog) if 'no spread' in line]
 
 
-# -- nothing new goes on while the pair is blind ---------------------------
+# -- nothing new is recorded while the pair is blind -----------------------
 
-def test_no_order_is_PLACED_while_a_leg_has_no_price(engine, pair, legs):
-    """The other half of the rule. Watching what is already at the
-    broker is compulsory; adding to it is the opposite. Both modes
-    refuse, and the refusal says why in words a trader can act on."""
+def test_nothing_is_RECORDED_while_a_leg_has_no_price(engine, pair, legs):
+    """The other half of the rule. Watching is compulsory; adding to the
+    book is the opposite. Both modes refuse, and the refusal says why in
+    words a trader can act on."""
     coordinator = engine
     md = coordinator.market[pair.key]
     level = round(md['short_spread'] - 0.05, 10)
@@ -380,10 +356,10 @@ def test_no_order_is_PLACED_while_a_leg_has_no_price(engine, pair, legs):
     for answer in (limit, market):
         assert answer['ok'] is False and answer['refused']
         assert 'no price' in answer['reason']
-    assert legs['acct_b'].pending_orders() == []
-    assert legs['acct_a'].broker.open_positions() == []
-    assert legs['acct_b'].broker.open_positions() == []
+        assert not answer.get('recorded')
+    assert coordinator.book.positions(pair.key) == []
     assert coordinator.book.orders(pair.key) == []
+    assert entries(coordinator, pair) == []
 
 
 def test_CONTROL_the_same_two_clicks_are_taken_when_both_legs_are_priced(
@@ -394,43 +370,9 @@ def test_CONTROL_the_same_two_clicks_are_taken_when_both_legs_are_priced(
 
     assert coordinator.click(pair.key, SpreadSide.BUY, level)['ok']
     pair.order_type = pair.order_type.__class__('MARKET')
-    assert coordinator.click(pair.key, SpreadSide.BUY,
-                             md['long_spread'])['ok']
+    market = coordinator.click(pair.key, SpreadSide.BUY, md['long_spread'])
+    assert market['ok'] and market.get('recorded')
 
     coordinator.poll_once()
-    assert len(legs['acct_b'].pending_orders()) == 1
-    assert len(coordinator.book.positions(pair.key)) == 1
-
-
-# -- it does not matter WHICH leg went dark -------------------------------
-
-def test_the_QUOTING_leg_going_dark_is_watched_the_same_way(engine, pair,
-                                                            legs):
-    """The pending rests on leg B. When it is B that goes blind, the
-    order we cannot price is the order we are holding — the case where
-    doing nothing is most tempting and least safe."""
-    coordinator = engine
-    _level, ticket = rest_one(coordinator, pair, legs)
-
-    go_dark(legs, 'acct_b')
-    legs['acct_b'].broker.fill_pending(ticket)
-    coordinator.poll_once()
-
-    assert len(legs['acct_a'].broker.open_positions()) == 1
-    assert len(coordinator.book.positions(pair.key)) == 1
-
-
-def test_BOTH_legs_going_dark_names_both_and_still_pulls(engine, pair, legs):
-    """The whole terminal, the whole line, the whole PC. Nothing left to
-    price with and everything still resting at the broker."""
-    coordinator = engine
-    rest_one(coordinator, pair, legs)
-
-    go_dark(legs, 'acct_a')
-    go_dark(legs, 'acct_b')
-    coordinator.poll_once()
-
-    reason = coordinator.snapshot()['pairs'][pair.key]['dark_reason']
-    assert 'XAUUSD_' in reason and 'GC1226' in reason
-    assert legs['acct_b'].pending_orders() == []
-    assert len(coordinator.book.orders(pair.key)) == 1
+    assert len(coordinator.book.orders(pair.key)) == 1       # the held level
+    assert len(coordinator.book.positions(pair.key)) == 1    # the recorded one

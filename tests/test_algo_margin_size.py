@@ -69,7 +69,7 @@ def test_unpriced_or_too_small_keeps_the_last_qty_and_says_why(
     coordinator = _coordinator(config, legs, None)
     coordinator._algo_size_from_margin(pair)
     assert pair.algo_params['algo_qty'] == 5.0
-    assert 'not priced' in coordinator._algo_sizing[pair.key]['note']
+    assert 'not entered' in coordinator._algo_sizing[pair.key]['note']
     pair.algo_params['algo_margin'] = 0.01
     coordinator = _coordinator(config, legs, 6.0)
     coordinator._algo_size_from_margin(pair)

@@ -19,9 +19,16 @@ SETTINGS = {'TP_TARGET_PCT_OF_MARGIN': 2.0}
 MARGIN = 500.0                       # per ONE spread
 
 
+def entered(pair, a, b):
+    """The trader types each leg's outright margin per contract."""
+    pair.margin = {'a': {'initial': a}, 'b': {'initial': b},
+                   'basis': 'OUTRIGHT', 'source': 'Orient',
+                   'confirmed': True}
+
+
 def engine(config, legs, store=None):
-    legs['acct_a'].broker.margin_per_lot = 3000.0
-    legs['acct_b'].broker.margin_per_lot = 2000.0       # 0.1 lots: 300+200
+    pair = next(iter(config.pairs.values()))
+    entered(pair, 3000.0, 2000.0)                       # 0.1 lots: 300+200
     coordinator = Coordinator(config, legs, sleep=lambda s: None, store=store)
     coordinator.start()
     coordinator.poll_once()
@@ -69,9 +76,8 @@ def test_the_margin_is_frozen_when_the_position_is_first_priced(
     [before] = coordinator._algo_positions(pair, md)
     assert position.entry_margin == pytest.approx(MARGIN)
 
-    # The terminals' margin moves with the price...
-    legs['acct_a'].broker.margin_per_lot = 6000.0
-    coordinator._margin_cache.clear()
+    # The entered margin is raised...
+    entered(pair, 6000.0, 2000.0)
     [after] = coordinator._algo_positions(pair, md)
     # ...the open position's TP and SL do not.
     assert after['tp'] == pytest.approx(before['tp'])
@@ -95,21 +101,37 @@ def test_the_frozen_margin_survives_a_restart(config, pair, legs, tmp_path):
     assert again.position_id == position.position_id
 
 
+def test_with_no_margin_entered_there_are_no_levels(config, pair, legs):
+    """Nothing entered: no TP, no SL, and the reason in words - never
+    a margin of 0 putting both at break-even."""
+    coordinator = engine(config, legs)
+    pair.margin = None
+    pair.algo_params = {'stop_loss_on': True, 'stop_loss_pct': 5.0}
+    position = opened(coordinator, pair, 1.0)
+    detail = coordinator.margin_detail(pair)
+    assert detail['money'] is None
+    assert 'no margin entered' in detail['note']
+    [row] = coordinator._algo_positions(pair, coordinator.market[pair.key])
+    assert row['sl'] is None and row['sl_money'] is None
+    assert position.entry_margin is None
+    # CONTROL: entered -> levels.
+    entered(pair, 3000.0, 2000.0)
+    [row] = coordinator._algo_positions(pair, coordinator.market[pair.key])
+    assert row['sl'] is not None and row['sl_money'] is not None
+    assert position.entry_margin == pytest.approx(MARGIN)
+
+
 def test_a_zero_margin_is_never_frozen(config, pair, legs):
-    """A terminal answering 0 has not priced it: nothing is frozen, so
+    """A margin entered as 0 has not priced it: nothing is frozen, so
     the first real figure is the one kept — never a 0 that would put
     the TP and SL at break-even."""
     coordinator = engine(config, legs)
     position = opened(coordinator, pair, 2.0)
-    legs['acct_a'].broker.margin_per_lot = 0.0
-    legs['acct_b'].broker.margin_per_lot = 0.0
-    coordinator._margin_cache.clear()
+    entered(pair, 0.0, 0.0)
     assert coordinator.entry_margin(pair, position) is None
     assert position.entry_margin is None
-    # CONTROL: once the terminals price it, that is what is frozen.
-    legs['acct_a'].broker.margin_per_lot = 3000.0
-    legs['acct_b'].broker.margin_per_lot = 2000.0
-    coordinator._margin_cache.clear()
+    # CONTROL: once the real figures are entered, that is what is frozen.
+    entered(pair, 3000.0, 2000.0)
     assert coordinator.entry_margin(pair, position) == pytest.approx(MARGIN)
 
 
@@ -122,7 +144,7 @@ def test_each_level_says_what_closing_there_is_worth_net(config, pair, legs,
     """The $ beside the TP and SL is the net P&L of the whole position
     closing at that price - checked against the mark the desk itself
     uses, not against the formula that made it."""
-    from ibtrader.executor import mark_position
+    from ibtrader.recorder import mark_position
     coordinator = engine(config, legs)
     pair.algo_params = {'stop_loss_on': True, 'stop_loss_pct': 5.0}
     position = opened(coordinator, pair, 2.0, side=side)

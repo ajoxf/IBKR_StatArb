@@ -1,9 +1,9 @@
-"""The fair spread, and the pair of legs that turned out to be one
-account.
+"""The fair spread, and pairs whose legs share one connection.
 
-Neither of these is a signal. The first is a number beside the market;
-the second is a refusal — and the difference matters, because a guard
-may withhold an ORDER and must never prevent a close.
+The fair spread is a number beside the market, not a signal. W3's
+"two accounts secretly one terminal" check is gone: this desk sends no
+order to any account, so legs sharing one IBKR connection is ordinary
+and both arrangements must record a click.
 """
 
 from datetime import date, datetime
@@ -90,41 +90,11 @@ def test_the_days_are_counted_on_the_brokers_calendar(config, pair, legs):
     assert row['fair']['days_to_expiry'] == 0
 
 
-# -- two legs, one account -------------------------------------------------
-
-
-def test_two_accounts_that_are_secretly_one_terminal_refuse_an_entry(
-        config, pair, legs):
-    """Two runners can attach to the SAME running terminal — a blank
-    terminal path on both is enough. The config then says "two accounts"
-    while every order lands on one login, the margin is one pool nobody
-    is watching, and nothing on the screen looks wrong."""
-    from ibtrader.coordinator import Coordinator
-    from ibtrader.models import SpreadSide
-    coordinator = Coordinator(config, legs)
-    # Refusing is OFF by default — one account carrying both legs is an
-    # ordinary spread, and only the desk knows which of the two this
-    # is. A desk that wants it refused turns this on.
-    coordinator.config.settings['REFUSE_SHARED_ACCOUNT'] = True
-    for leg in legs.values():
-        leg.broker.login = 100006             # one terminal, both legs
-    coordinator.poll_once()
-
-    answer = coordinator.click(pair.key, SpreadSide.BUY,
-                               coordinator.market[pair.key]['long_spread'])
-
-    assert answer['ok'] is False and answer['refused']
-    assert '#100006' in answer['reason']
-    assert 'REFUSE_SHARED_ACCOUNT' in answer['reason']
-    # Nothing was sent to either broker.
-    for leg in legs.values():
-        assert not [entry for entry in leg.broker.sent
-                    if entry['action'] == 'market']
+# -- two legs, one connection -------------------------------------------------
 
 
 def test_two_separate_accounts_trade_normally(config, pair, legs):
-    """The control. Without it this test would pass on a system that
-    refuses every click."""
+    """Two legs on two connections record a click like any other."""
     from ibtrader.coordinator import Coordinator
     coordinator = Coordinator(config, legs)
     from ibtrader.models import SpreadSide
@@ -139,24 +109,12 @@ def test_two_separate_accounts_trade_normally(config, pair, legs):
     assert coordinator.book.orders(pair.key) or coordinator.book.positions()
 
 
-def test_the_same_account_is_named_on_the_screen(config, pair, legs):
-    from ibtrader.coordinator import Coordinator
-    coordinator = Coordinator(config, legs)
-    for leg in legs.values():
-        leg.broker.login = 100006
-
-    health = coordinator.account_health()
-
-    assert list(health['same_login']) == ['100006']
-    assert sorted(health['same_login']['100006']) == sorted(legs)
-
-
 def test_one_account_trading_both_legs_is_ordinary_and_allowed(config, pair,
                                                                 legs):
     """Spot silver and the silver future at ONE broker is a spread, and
     a hedging account holds both sides at once. Configured deliberately
     — both legs pointed at the same account — it trades like any other
-    pair, and the two-accounts-one-terminal check must not touch it."""
+    pair."""
     from ibtrader.coordinator import Coordinator
     from ibtrader.models import SpreadSide
     from tests.conftest import FakeSymbol       # noqa: F401  (path shim)
@@ -170,31 +128,8 @@ def test_one_account_trading_both_legs_is_ordinary_and_allowed(config, pair,
     coordinator = Coordinator(config, {'acct_a': legs['acct_a']})
     coordinator.poll_once()
 
-    assert coordinator.legs_share_an_account(pair) is None
     answer = coordinator.click(pair.key, SpreadSide.BUY,
                                coordinator.market[pair.key]['long_spread'])
 
     assert answer.get('ok'), answer
     assert coordinator.book.orders(pair.key) or coordinator.book.positions()
-
-
-def test_by_default_it_is_said_and_not_refused(config, pair, legs):
-    """The banner names the login and both readings; the trade still
-    goes. Which of the two situations this is, is the desk's to say —
-    and a screen that refuses on its own guess would have stopped a
-    legitimate spread from trading at all."""
-    from ibtrader.coordinator import Coordinator
-    from ibtrader.models import SpreadSide
-    coordinator = Coordinator(config, legs)
-    for leg in legs.values():
-        leg.broker.login = 100006
-    coordinator.poll_once()
-
-    answer = coordinator.click(pair.key, SpreadSide.BUY,
-                               coordinator.market[pair.key]['long_spread'])
-
-    assert answer.get('ok'), answer
-    # ...and it is still on the screen, named.
-    assert coordinator.account_health()['same_login'] == {
-        '100006': sorted(legs)} or list(
-            coordinator.account_health()['same_login']) == ['100006']

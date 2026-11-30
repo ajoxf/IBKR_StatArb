@@ -152,10 +152,11 @@ def test_every_process_writes_one():
 
 def test_control_the_console_keeps_everything_it_had():
     """This ADDS a destination. A desk watching the black window must
-    see exactly what it saw before."""
+    see exactly what it saw before - on STDOUT, which is where this desk
+    logs to the console (Windows, UTF-8 end to end)."""
     for name in ('run_coordinator.py',):
         text = (ROOT / name).read_text(encoding='utf-8')
-        assert 'logging.StreamHandler()' in text, name
+        assert 'logging.StreamHandler(sys.stdout)' in text, name
     # And the unbounded files that used to sit loose in the repo root
     # are gone - they were both a disk risk and hard to find.
     for name in ('run_coordinator.py',):

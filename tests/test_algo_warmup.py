@@ -7,6 +7,11 @@ no price does not count toward it.
 
 Every test that shows the warm-up withholding an entry has a CONTROL
 beside it, the warm-up done (or off), showing the same stretch entered.
+
+This desk never trades: the Algo is OFF or SIGNALS. "Entered" here is
+W3's word for what SIGNALS does with an entry - an ENTRY alert put in
+front of the trader, which their "Record it" (`record_signal`) records
+as a position. "Withheld" is no ENTRY alert and nothing recorded.
 """
 
 from ibtrader.coordinator import Coordinator
@@ -18,7 +23,7 @@ from test_algo_desk import QUIET, Clock, give_history
 STRETCH = (4352.20, 4352.30)
 
 
-def engine(config, legs, params, mode='LIVE'):
+def engine(config, legs, params, mode='SIGNALS'):
     pair = next(iter(config.pairs.values()))
     pair.algo_params = dict(QUIET, **params)
     clock = Clock()
@@ -49,6 +54,30 @@ def stretch(coordinator, legs, pair):
     return coordinator.snapshot()['pairs'][pair.key]['algo_block']
 
 
+def entry_signal(coordinator, pair):
+    """The ENTRY alert in front of the trader now, or None."""
+    alert = (coordinator.snapshot()['pairs'][pair.key]['algo_block']
+             or {}).get('signal_alert')
+    return alert if alert and alert['kind'] == 'ENTRY' else None
+
+
+def record_entry(coordinator, pair):
+    """The trader's "Record it" on the ENTRY alert: there must be one,
+    and it must record. Returns the positions now on the ladder."""
+    alert = entry_signal(coordinator, pair)
+    assert alert is not None, 'no ENTRY signal to record'
+    assert alert['recorded'] is None
+    answer = coordinator.record_signal(pair.key, alert['id'])
+    assert answer['ok'], answer
+    return coordinator.book.positions(pair.key)
+
+
+def withheld(coordinator, pair):
+    """No ENTRY signal, and nothing recorded."""
+    return entry_signal(coordinator, pair) is None and \
+        coordinator.book.positions(pair.key) == []
+
+
 def test_the_default_is_a_90_minute_warm_up():
     from ibtrader import algo
     assert algo.DEFAULT_PARAMS['warmup_min'] == 90
@@ -64,7 +93,7 @@ def test_a_band_from_history_is_not_ready_until_the_warm_up(config, pair,
     assert body['filters']['ready'] is False
     assert body['warmup']['done'] is False
     assert body['warmup']['need_sec'] == 90 * 60
-    assert coordinator.book.positions(pair.key) == []
+    assert withheld(coordinator, pair)
     assert 'warming up' in body['blocked']
 
 
@@ -74,7 +103,8 @@ def test_the_CONTROL_with_the_warm_up_off_it_enters_at_once(config, pair,
     coordinator, pair, clock = engine(config, legs, {'warmup_min': 0})
     body = stretch(coordinator, legs, pair)
     assert body['filters']['ready'] is True
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert entry_signal(coordinator, pair)['side'] == 'SELL'
+    assert len(record_entry(coordinator, pair)) == 1
 
 
 def test_once_warmed_up_the_same_stretch_is_entered(config, pair, legs):
@@ -83,11 +113,11 @@ def test_once_warmed_up_the_same_stretch_is_entered(config, pair, legs):
     tick(coordinator, legs, clock, 30)
     body = stretch(coordinator, legs, pair)
     assert body['warmup']['done'] is False
-    assert coordinator.book.positions(pair.key) == []
-    # The control: the rest of the minute watched, and it enters.
+    assert withheld(coordinator, pair)
+    # The control: the rest of the minute watched, and it signals.
     tick(coordinator, legs, clock, 40)
     stretch(coordinator, legs, pair)
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert len(record_entry(coordinator, pair)) == 1
 
 
 def test_time_with_no_price_does_not_count(config, pair, legs):
@@ -99,43 +129,59 @@ def test_time_with_no_price_does_not_count(config, pair, legs):
     coordinator.poll_once()
     body = stretch(coordinator, legs, pair)
     assert body['warmup']['sec'] < 60
-    assert coordinator.book.positions(pair.key) == []
+    assert withheld(coordinator, pair)
+    # The control: a minute of live prices, and the same stretch signals.
+    tick(coordinator, legs, clock, 70)
+    stretch(coordinator, legs, pair)
+    assert len(record_entry(coordinator, pair)) == 1
 
 
-def test_a_dry_run_warm_up_carries_into_LIVE(config, pair, legs):
-    """Warm up in a dry run, then go LIVE without waiting again."""
+def test_a_refused_LIVE_leaves_the_warm_up_running(config, pair, legs):
+    """W3 warmed up in a dry run and went LIVE without waiting again.
+    Here LIVE is refused, in words - and the refusal neither switches
+    the Algo off nor throws away the warm-up it has watched; switching
+    it on again (SIGNALS, or W3's DRY_RUN) keeps it too."""
     give_history(legs)
     coordinator, pair, clock = engine(config, legs, {'warmup_min': 1},
                                       mode='DRY_RUN')
     tick(coordinator, legs, clock, 70)
     answer = coordinator.set_algo(pair.key, 'ALGO', mode='LIVE',
                                   confirmed=True)
-    assert answer['ok'], answer
-    stretch(coordinator, legs, pair)
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert answer['ok'] is False and 'never trades' in answer['reason']
+    assert coordinator.algos.is_on(pair.key)
+    assert coordinator.set_algo(pair.key, 'ALGO', mode='SIGNALS')['ok']
+    body = stretch(coordinator, legs, pair)
+    assert body['warmup']['done'] is True
+    assert len(record_entry(coordinator, pair)) == 1
 
 
 def test_turning_it_off_starts_the_warm_up_again(config, pair, legs):
     give_history(legs)
     coordinator, pair, clock = engine(config, legs, {'warmup_min': 1})
     tick(coordinator, legs, clock, 70)
+    # The control: warmed up, it would signal now.
+    assert coordinator.snapshot()['pairs'][pair.key]['algo_block'][
+        'warmup']['done'] is True
     coordinator.set_algo(pair.key, 'NONE')
-    coordinator.set_algo(pair.key, 'ALGO', mode='LIVE', confirmed=True)
+    assert coordinator.set_algo(pair.key, 'ALGO')['ok']
     body = stretch(coordinator, legs, pair)
     assert body['warmup']['done'] is False
-    assert coordinator.book.positions(pair.key) == []
+    assert withheld(coordinator, pair)
 
 
-def test_a_new_timeframe_keeps_the_ladder_LIVE(config, pair, legs):
-    """A new candle series is the same Algo. Rebuilding it used to drop a
-    LIVE ladder to a dry run, which then entered nothing."""
+def test_a_new_timeframe_keeps_the_algo_on_and_signalling(config, pair,
+                                                         legs):
+    """A new candle series is the same Algo. Rebuilding it used to drop
+    the ladder's mode (W3: LIVE fell to a dry run, which then entered
+    nothing). It stays on, in SIGNALS, and still signals."""
     give_history(legs)
     coordinator, pair, clock = engine(config, legs, {'warmup_min': 0})
     pair.algo_params = dict(pair.algo_params, length=30)
     coordinator.poll_once()
-    assert coordinator.snapshot()['pairs'][pair.key]['algo_mode'] == 'LIVE'
+    row = coordinator.snapshot()['pairs'][pair.key]
+    assert row['algo_on'] is True and row['algo_mode'] == 'SIGNALS'
     stretch(coordinator, legs, pair)
-    assert len(coordinator.book.positions(pair.key)) == 1
+    assert len(record_entry(coordinator, pair)) == 1
 
 
 def test_the_live_price_builds_candles(config, pair, legs):
@@ -169,8 +215,7 @@ def restart_engine(config, legs, store, clock):
                               clock=clock, store=store)
     coordinator.start()
     coordinator.poll_once()
-    answer = coordinator.set_algo(pair_of(config).key, 'ALGO', mode='LIVE',
-                                  confirmed=True)
+    answer = coordinator.set_algo(pair_of(config).key, 'ALGO')
     assert answer['ok'], answer
     coordinator.poll_once()
     return coordinator
@@ -241,8 +286,7 @@ def _armed_restart(config, legs, store, clock):
                               clock=clock, store=store)
     coordinator.start()
     coordinator.poll_once()
-    assert coordinator.set_algo(pair_of(config).key, 'ALGO', mode='LIVE',
-                                confirmed=True)['ok']
+    assert coordinator.set_algo(pair_of(config).key, 'ALGO')['ok']
     return coordinator.algos._runs[pair_of(config).key].signal._armed
 
 

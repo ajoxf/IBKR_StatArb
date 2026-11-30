@@ -332,22 +332,6 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         if typed:
             return typed, 'set'
         return 0.0, None
-        snapshot = status() or {}
-        accounts = snapshot.get('accounts') or {}
-        names = set()
-        for pair in (snapshot.get('pairs') or {}).values():
-            for leg in ('leg_a_account', 'leg_b_account'):
-                if (pair or {}).get(leg):
-                    names.add(pair[leg])
-        names = names or set(accounts)
-        total = 0.0
-        for name in names:
-            try:
-                total += float((accounts.get(name) or {}).get('equity')
-                               or 0.0)
-            except (TypeError, ValueError):
-                continue
-        return (round(total, 2), 'balance') if total > 0 else (0.0, None)
 
     def status():
         snapshot = read_status_file()

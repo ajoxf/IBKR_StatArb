@@ -3,8 +3,9 @@
 Live on spot gold against the gold future, three working orders in a row
 cost 0.21, 0.20 and 0.19 - one pair, one direction, near-constant. The
 report could only say the SPREAD went on worse than the level; it could
-not say which leg did it, so it could not say why. Each leg now keeps
-the touch MT5 was quoting when the order was SENT, beside its fill, at
+not say which leg did it, so it could not say why. Each leg keeps the
+touch the desk RECORDED it at (the executable side when the trade was
+recorded), beside the trader's actual TT fill once it is entered, at
 both ends.
 """
 
@@ -24,14 +25,29 @@ def engine(config, legs):
     return coordinator
 
 
+def worse(side, touch, by):
+    """A fill `by` points worse than the touch for a leg on `side`."""
+    return touch + by if side == 'BUY' else touch - by
+
+
 def round_trip(engine, pair, legs, worse_b=0.0, worse_a=0.0):
-    legs['acct_b'].broker.fill_worse[pair.symbol_b] = worse_b
-    legs['acct_a'].broker.fill_worse[pair.symbol_a] = worse_a
+    """Record a SELL spread and its close, then enter the TT fills: each
+    leg `worse_*` points off the touch it was recorded at, both ends."""
     md = engine.market[pair.key]
     position = engine.executor.market_entry(pair, SpreadSide.SELL, md,
                                             1.0).position
     engine.book.add_position(position)
+    for leg, by in (('a', worse_a), ('b', worse_b)):
+        fill = getattr(position, 'leg_' + leg)
+        assert engine.executor.amend_fill(
+            pair, position, leg, 'entry',
+            worse(fill.side.value, fill.sent_price, by))['ok']
     engine.executor.close_position(pair, position, md, reason='manual')
+    for leg, by in (('a', worse_a), ('b', worse_b)):
+        fill = getattr(position, 'leg_' + leg)
+        assert engine.executor.amend_fill(
+            pair, position, leg, 'exit',
+            worse(fill.side.opposite.value, fill.exit_sent_price, by))['ok']
     return position
 
 
@@ -48,7 +64,7 @@ def test_the_future_filling_two_ticks_off_its_quote_shows_on_leg_b(
     assert row['entry_leg_b_money'] == pytest.approx(2.0)
 
 
-def test_the_CONTROL_a_broker_filling_at_its_quote_shows_nothing(
+def test_the_CONTROL_a_TT_fill_at_the_recorded_touch_shows_nothing(
         engine, pair, legs):
     position = round_trip(engine, pair, legs)
     [row] = slippage.report([position.to_dict()])['rows']
@@ -70,6 +86,30 @@ def test_each_ladder_says_which_leg_it_comes_from(engine, pair, legs):
     assert legs_['entry_leg_b']['points_mean'] == pytest.approx(0.20)
     assert legs_['entry_leg_b']['measured'] == 3
     assert legs_['entry_leg_a']['points_mean'] == pytest.approx(0.0)
+
+
+def test_slippage_is_unmeasured_until_the_TT_fills_are_entered(engine,
+                                                                pair):
+    """Recorded at the touch is not a fill: until the trader enters
+    what TT actually filled, the spread's slippage is None, never 0."""
+    md = engine.market[pair.key]
+    position = engine.executor.market_entry(pair, SpreadSide.SELL, md,
+                                            1.0).position
+    assert position.entry_slippage is None
+    engine.executor.amend_fill(pair, position, 'b', 'entry',
+                               position.leg_b.sent_price - 0.20)
+    assert position.entry_slippage is None             # half is not one
+    engine.executor.close_position(pair, position, md, reason='manual')
+    assert position.exit_slippage is None
+    # CONTROL: both legs entered -> measured, at both ends.
+    engine.executor.amend_fill(pair, position, 'a', 'entry',
+                               position.leg_a.sent_price)
+    assert position.entry_slippage == pytest.approx(0.20)
+    engine.executor.amend_fill(pair, position, 'a', 'exit',
+                               position.leg_a.exit_sent_price)
+    engine.executor.amend_fill(pair, position, 'b', 'exit',
+                               position.leg_b.exit_sent_price)
+    assert position.exit_slippage == pytest.approx(0.0)
 
 
 def test_the_send_prices_survive_a_restart(engine, pair, legs, tmp_path):

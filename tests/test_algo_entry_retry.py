@@ -5,6 +5,11 @@ filled, nothing went on - and the Algo never tried again. Its arming had
 been spent by the ENTER, and a maker entry that ends unfilled was never
 reported to it: to enter again the spread had to stretch past the band
 all over, and the attempt was counted as one of the day's trades.
+
+This desk sends no order, so there is no maker entry to go on as nothing
+and no `_maker_done` to report it: `AlgoDesk.entry_unfilled` and
+`AlgoSignal.entry_unfilled` are kept (as W3 has them) and tested here
+directly, but nothing in the engine calls them today.
 """
 
 import types
@@ -13,7 +18,6 @@ import pytest
 
 from ibtrader import algo
 from ibtrader.algodesk import AlgoDesk
-from ibtrader.coordinator import Coordinator
 
 from test_algo_signal import feed
 
@@ -75,40 +79,3 @@ def test_the_desk_does_not_count_it_as_a_trade():
     assert run.day['trades'] == 0 and run.pending_z is None
     assert run.signal._armed['SELL'] is True
     assert not desk.entry_unfilled('nobody', 'SELL', 30.0)   # Algo off
-
-
-def _coordinator():
-    coord = Coordinator.__new__(Coordinator)
-    coord.lock = __import__('threading').RLock()
-    coord.store = None
-    coord.config = types.SimpleNamespace(get=lambda k, d=None: {
-        'ALGO_RETRY_SEC': 30.0}.get(k, d))
-    calls = []
-    coord.algos = types.SimpleNamespace(
-        entry_unfilled=lambda *a: calls.append(a))
-    return coord, calls
-
-
-def _job(source):
-    return types.SimpleNamespace(source=source, pair_key='P',
-                                 side=types.SimpleNamespace(value='SELL'),
-                                 level=None, rearm=False)
-
-
-def test_the_maker_fill_ending_with_nothing_on_tells_the_algo():
-    coord, calls = _coordinator()
-    result = types.SimpleNamespace(ok=False, position=None, reason='x',
-                                   naked=None)
-    coord._maker_done(_job('algo'), result)
-    assert calls == [('P', 'SELL', 30.0)]
-
-
-def test_CONTROL_a_click_or_a_leg_left_on_does_not():
-    coord, calls = _coordinator()
-    plain = types.SimpleNamespace(ok=False, position=None, reason='x',
-                                  naked=None)
-    coord._maker_done(_job('manual'), plain)
-    naked = types.SimpleNamespace(ok=False, position=None, reason='x',
-                                  naked={'a': 1.0})
-    coord._maker_done(_job('algo'), naked)
-    assert calls == []

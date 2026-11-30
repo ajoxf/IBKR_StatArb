@@ -168,19 +168,3 @@ def test_the_LIVE_Algo_entry_never_meets_the_limit(engine, pair):
     # Control: a CLICK does consult it.
     with pytest.raises(AssertionError):
         at_market(engine, pair, 'SELL')
-
-
-# -- OKX: a W3 maker fill still resting counts as an opening order --------------
-
-def test_a_maker_fill_in_flight_counts_as_an_opener(engine, pair):
-    import types
-    assert at_market(engine, pair, 'BUY').get('ok')
-    engine.maker.jobs[pair.key] = types.SimpleNamespace(legs={})
-    try:
-        assert limited(engine.click(pair.key, 'BUY',
-                                    away(engine, pair, 'BUY'), 1))
-    finally:
-        engine.maker.jobs.pop(pair.key, None)
-    # CONTROL: the same click with nothing in flight rests.
-    answer = engine.click(pair.key, 'BUY', away(engine, pair, 'BUY'), 1)
-    assert not limited(answer) and answer.get('ok')

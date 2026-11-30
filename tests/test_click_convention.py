@@ -119,7 +119,7 @@ def test_the_side_is_decided_in_exactly_one_place():
     import re
     server = (ROOT / 'ibtrader' / 'coordinator.py').read_text(
         encoding='utf-8') + (ROOT / 'ibtrader' / 'commands.py').read_text(
-        encoding='utf-8') + (ROOT / 'ibtrader' / 'executor.py').read_text(
+        encoding='utf-8') + (ROOT / 'ibtrader' / 'recorder.py').read_text(
         encoding='utf-8')
     # The server may PUBLISH it and COERCE it. It must never branch on
     # it to choose a side.

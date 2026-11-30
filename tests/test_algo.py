@@ -224,17 +224,21 @@ def test_a_ladder_running_NONE_computes_nothing_at_all(config, pair, legs):
     assert block['algo'] == 'FAIR_SPREAD' and 'fair' in block
 
 
-def test_the_live_sink_reaches_orders_ONLY_through_the_coordinator():
-    """The one Algo module that may trade does it through the two
-    coordinator methods a manual click's executor sits behind — never a
-    broker, a leg or the executor directly."""
-    names, imports = _code_names('ibtrader/algoexec.py')
-    assert imports == set(), imports
-    assert names & {'broker', 'legs', 'executor', 'order_send',
-                    'send_market_order', 'close_ticket', 'place_limit'} \
-        == set()
-    calls = {n for n in names if n.startswith('algo_')}
-    assert calls == {'algo_enter', 'algo_exit'}, calls
+def test_there_is_no_live_sink_and_a_recorded_algo_trade_goes_through_the_coordinator():
+    """W3's LIVE sink (`algoexec`) is gone: this desk never trades. The
+    Algo's runtime reaches the book only through the callbacks it is
+    handed - `exits` (the coordinator's `signal_exit`) - and never calls
+    `algo_enter` itself: an entry is recorded only by the trader's
+    "Record it" (`record_signal`)."""
+    import pathlib
+    assert not pathlib.Path('ibtrader/algoexec.py').exists()
+    names, _ = _code_names('ibtrader/algodesk.py')
+    assert {n for n in names if n.startswith('algo_')} == {'algo_module'}
+    assert 'exits' in names
+    # The control: the coordinator's record path does reach the two
+    # recording methods, so the check above can see them.
+    coordinator_names, _ = _code_names('ibtrader/coordinator.py')
+    assert {'algo_enter', 'algo_exit', 'signal_exit'} <= coordinator_names
 
 
 def test_the_signal_journals_shadow_algo_cannot_reach_an_order():

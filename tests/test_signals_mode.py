@@ -2,8 +2,9 @@
 
 What the trader is told - an entry the Algo would take, or THEIR
 position reaching its exit - carries an id so the desk and Telegram
-each say it once. Nothing is sent. In LIVE the Algo trades it itself,
-so there is nothing to tell.
+each say it once. Nothing is sent - SIGNALS is the only mode. An
+entry is recorded only when the trader says so ("Record it"); an exit
+RECORDS the close of their position and says it for TT.
 """
 
 from ibtrader import algodesk
@@ -65,17 +66,39 @@ def test_signals_mode_tells_the_trader_and_sends_nothing(config, pair, legs,
     assert coordinator.book.positions(pair.key) == []
 
 
-def test_the_CONTROL_in_LIVE_the_algo_trades_and_tells_nobody(config, pair,
-                                                              legs, tmp_path):
+def test_the_CONTROL_record_it_records_the_signal_once(config, pair, legs,
+                                                       tmp_path):
+    """The trader's "Record it" on the entry alert: the trade it spelled
+    out - its side and armed quantity - recorded at the touch, owned by
+    the Algo. Only the alert in front of them, and only once."""
     give_history(legs)
     pair.algo_params = dict(QUIET)
     coordinator = engine(config, legs, store=Store(str(tmp_path / 't.db')))
-    assert coordinator.algos.turn_on(pair, mode='LIVE', confirmed=True)['ok']
+    coordinator.set_algo(pair.key, 'ALGO')
     coordinator.poll_once()
+    # Nothing to record at the mean.
+    assert coordinator.record_signal(pair.key)['ok'] is False
     legs['acct_b'].broker.quote('GC1226', 4352.00, 4352.10)
     coordinator.poll_once()
-    assert block(coordinator, pair)['signal_alert'] is None
-    assert not nothing_sent(legs)                 # it traded it itself
+    alert = block(coordinator, pair)['signal_alert']
+    assert alert['kind'] == 'ENTRY' and alert['recorded'] is None
+    assert alert['tt'] and alert['quantity'] == QUIET.get('algo_qty', 1.0)
+    stale = coordinator.record_signal(pair.key, 'not-' + alert['id'])
+    assert stale['ok'] is False and 'replaced' in stale['reason']
+    assert coordinator.book.positions(pair.key) == []
+    answer = coordinator.record_signal(pair.key, alert['id'])
+    assert answer['ok'], answer
+    [position] = coordinator.book.positions(pair.key)
+    assert position.position_id == answer['position_id']
+    assert position.side == SpreadSide.SELL
+    assert position.quantity == alert['quantity']
+    assert position.position_id in coordinator.algos.owned(pair.key)
+    assert block(coordinator, pair)['signal_alert']['recorded'] == \
+        position.position_id
+    again = coordinator.record_signal(pair.key, alert['id'])
+    assert again['ok'] is False and 'already recorded' in again['reason']
+    assert len(coordinator.book.positions(pair.key)) == 1
+    assert nothing_sent(legs)
 
 
 def test_your_position_reaching_its_target_is_told(config, pair, legs,
@@ -97,4 +120,8 @@ def test_your_position_reaching_its_target_is_told(config, pair, legs,
     assert alert['kind'] == 'EXIT'
     assert alert['position_id'] == held.position_id
     assert 'close your BUY' in alert['text']
-    assert held.is_open                            # told, not done
+    # Told AND recorded: the close is on the book, by its ticket, and
+    # the alert carries what to enter in TT. Nothing was sent.
+    assert not held.is_open
+    assert alert['tt']
+    assert nothing_sent(legs)

@@ -147,10 +147,18 @@ def test_a_stranger_gets_no_answer_at_all(bot, caplog):
 
 def test_the_CONTROL_an_allowed_user_gets_the_menu(bot):
     say(bot, '/start')
-    assert 'NEXUS SPREAD DESK' in bot.api.texts()[-1]
+    assert 'NEXUS IB' in bot.api.texts()[-1]
     assert {'Status', 'Positions', 'Trades', 'P&L', 'Balance', 'Settings',
-            'Alerts: ON', 'KILL ALL'} <= \
-        set(bot.api.buttons())
+            'Alerts: ON'} <= set(bot.api.buttons())
+
+
+def test_the_menu_has_no_kill_and_no_close_all(bot):
+    """The desk never sends an order: nothing on the phone closes,
+    flattens or kills - the trader does that in TT."""
+    say(bot, '/start')
+    labels = ' '.join(bot.api.buttons()).upper()
+    assert 'KILL' not in labels and 'CLOSE ALL' not in labels
+    assert 'FLATTEN' not in labels
 
 
 def test_rows_are_a_bold_label_and_a_value_in_code_type():
@@ -183,9 +191,14 @@ def test_nothing_the_bot_says_carries_an_emoji(bot):
 
 
 def test_a_stranger_cannot_press_an_allowed_users_button(bot):
-    say(bot, '/start')
-    press(bot, 'KILL ALL', user=STRANGER)
+    open_algo(bot)
+    press(bot, 'OFF')
+    press(bot, 'Confirm', user=STRANGER)
     assert bot.desk.commands == []
+    # The control: the allowed user's own press of the same button goes.
+    press(bot, 'Confirm')
+    assert bot.desk.commands == [('set_algo', {
+        'pair': KEY, 'algo': 'NONE', 'mode': 'SIGNALS'})]
 
 
 def test_allowed_users_are_read_from_the_env_list():
@@ -201,102 +214,73 @@ def test_no_token_means_no_bot_and_it_says_so(caplog):
     assert 'TELEGRAM_BOT_TOKEN is not set' in caplog.text
 
 
-# -- LIVE asks twice ------------------------------------------------------------
+# -- the Algo switch: OFF / SIGNALS, never LIVE ------------------------------------
 
 
-def open_algo(bot, mode='Signals'):
+def open_algo(bot, mode='SIGNALS'):
     say(bot, '/start')
     press(bot, 'Settings')
     press(bot, 'Oil')
     press(bot, 'Algo mode: ' + mode)
 
 
-def test_LIVE_needs_two_confirms_and_only_then_is_sent(bot):
+def test_the_algo_switch_offers_off_and_signals_and_no_live(bot):
     open_algo(bot)
-    press(bot, 'LIVE')
+    labels = set(bot.api.buttons())
+    assert {'OFF', 'SIGNALS (current)'} <= labels
+    assert not [b for b in labels if 'LIVE' in b.upper()]
+    assert 'LIVE' not in bot.api.texts()[-1]
+
+
+def test_a_live_choice_is_refused_and_sends_nothing(bot):
+    """Even a hand-made LIVE choice (a stale button, a crafted token) is
+    refused at both steps; nothing reaches the engine."""
+    bot.on_algo_ask(ME, None, KEY, 'LIVE')
+    assert 'Refused' in bot.api.texts()[-1]
+    bot.on_algo_do(ME, None, KEY, 'LIVE', None)
+    assert 'Refused' in bot.api.texts()[-1]
     assert bot.desk.commands == []
-    assert 'REAL' in bot.api.texts()[-1]
-    press(bot, 'Continue')
-    assert bot.desk.commands == []          # still not sent
-    press(bot, 'Confirm LIVE')
+    # The control: SIGNALS by the same path is sent.
+    bot.on_algo_do(ME, None, KEY, 'ALGO', None)
     assert bot.desk.commands == [('set_algo', {
-        'pair': KEY, 'algo': 'ALGO', 'mode': 'LIVE', 'confirmed': True})]
+        'pair': KEY, 'algo': 'ALGO', 'mode': 'SIGNALS'})]
 
 
-def test_the_CONTROL_dry_run_takes_one_confirm(bot):
+def test_the_CONTROL_signals_takes_one_confirm(bot):
     bot.desk.snapshot['pairs'][KEY]['algo_on'] = False
-    open_algo(bot, 'Off')
-    press(bot, 'Signals')
+    open_algo(bot, 'OFF')
+    press(bot, 'SIGNALS')
+    assert bot.desk.commands == []
     press(bot, 'Confirm')
     assert bot.desk.commands == [('set_algo', {
-        'pair': KEY, 'algo': 'ALGO', 'mode': 'DRY_RUN'})]
+        'pair': KEY, 'algo': 'ALGO', 'mode': 'SIGNALS'})]
 
 
 def test_cancel_sends_nothing(bot):
-    open_algo(bot)
-    press(bot, 'LIVE')
+    bot.desk.snapshot['pairs'][KEY]['algo_on'] = False
+    open_algo(bot, 'OFF')
+    press(bot, 'SIGNALS')
     press(bot, 'Cancel')
     assert bot.desk.commands == []
 
 
 def test_an_expired_button_does_nothing(bot):
     open_algo(bot)
-    press(bot, 'Off')
+    press(bot, 'OFF')
     bot.clock_.now += tg.TOKEN_TTL_SEC + 1
     press(bot, 'Confirm')
     assert bot.desk.commands == []
     assert 'expired' in bot.api.texts()[-1]
 
 
-def test_leaving_LIVE_with_a_position_asks_what_to_do(bot):
-    bot.desk.snapshot['pairs'][KEY]['algo_mode'] = 'LIVE'
-    open_algo(bot, 'LIVE')
-    press(bot, 'Off')
-    bot.desk.answer = {'ok': False, 'data': {'ok': False, 'choose':
-                                             ['close', 'manual'],
-                                             'positions': ['P1']}}
-    press(bot, 'Confirm')
-    assert 'Close now' in bot.api.buttons()
-    press(bot, 'Hand to manual')
-    assert bot.desk.commands[-1] == ('set_algo', {
-        'pair': KEY, 'algo': 'NONE', 'mode': 'DRY_RUN',
-        'off_action': 'manual'})
-
-
 def test_a_refusal_comes_back_in_the_engines_words(bot):
-    open_algo(bot)
-    press(bot, 'LIVE')
-    press(bot, 'Continue')
+    bot.desk.snapshot['pairs'][KEY]['algo_on'] = False
+    open_algo(bot, 'OFF')
+    press(bot, 'SIGNALS')
     bot.desk.answer = {'ok': False, 'reason': 'the ladder holds a manual '
                                               'position'}
-    press(bot, 'Confirm LIVE')
+    press(bot, 'Confirm')
     assert any('holds a manual position' in t for t in bot.api.texts())
-
-
-# -- closing ---------------------------------------------------------------------
-
-
-def test_close_all_on_a_ladder_is_confirmed_first(bot):
-    bot.desk.snapshot['pairs'][KEY].update(
-        net_position=1.0, open_pnl=3.2,
-        positions=[{'side': 'SELL', 'quantity': 1, 'entry_spread': 12.3,
-                    'closing_spread': 12.2, 'net_pnl': 3.2,
-                    'source': 'ALGO'}])
-    say(bot, '/dashboard')
-    assert '(algo)' in bot.api.texts()[-1]
-    press(bot, 'Close all: Oil')
-    assert bot.desk.commands == []
-    bot.desk.answer = {'ok': True, 'data': {'closed': 1, 'failed': []}}
-    press(bot, 'Close all')
-    assert bot.desk.commands == [('flatten_pair', {'pair': KEY})]
-
-
-def test_kill_all_is_confirmed_first(bot):
-    say(bot, '/start')
-    press(bot, 'KILL ALL')
-    assert bot.desk.commands == []
-    press(bot, 'Confirm KILL ALL')
-    assert bot.desk.commands == [('kill', {'flatten': True})]
 
 
 # -- settings ---------------------------------------------------------------------
@@ -379,11 +363,11 @@ def test_a_pair_setting_is_saved_on_the_pair(bot):
 
 
 def test_the_bot_can_never_place_an_order():
-    """No click, no level, no quantity: it switches, saves and CLOSES."""
-    assert tg.ALLOWED_COMMANDS == {'set_algo', 'set_pair', 'flatten_pair',
-                                   'kill'}
+    """No click, no level, no quantity, no close: it switches and saves."""
+    assert tg.ALLOWED_COMMANDS == {'set_algo', 'set_pair'}
     source = open(tg.__file__, encoding='utf-8').read()
-    for kind in ('click', 'close_at_limit', 'cancel_order', 'cancel_where'):
+    for kind in ('click', 'close_at_limit', 'cancel_order', 'cancel_where',
+                 'flatten_pair'):
         assert f"'{kind}'" not in source
 
 
@@ -392,8 +376,12 @@ def test_the_web_desk_refuses_any_other_command():
         def test_client(self):
             return None
     desk = tg.WebDesk(App(), 'secret')
-    with pytest.raises(ValueError):
-        desk.command('click', {'pair': KEY, 'side': 'BUY', 'level': 1})
+    for kind, payload in (('click', {'pair': KEY, 'side': 'BUY',
+                                     'level': 1}),
+                          ('flatten_pair', {'pair': KEY}),
+                          ('kill', {'flatten': True})):
+        with pytest.raises(ValueError):
+            desk.command(kind, payload)
 
 
 # -- the token stays secret ----------------------------------------------------------
@@ -417,46 +405,50 @@ def watch(bot):
     return bot.alert_once()
 
 
-def failed_order(id_):
-    return {'id': id_, 'kind': 'algo_order', 'pair_key': KEY,
-            'detail': {'action': 'ENTER', 'side': 'BUY', 'ok': False,
-                       'reason': '10027 AutoTrading disabled by client'}}
+def failed_exit(id_):
+    return {'id': id_, 'kind': 'algo_exit_recorded', 'pair_key': KEY,
+            'detail': {'action': 'EXIT', 'side': 'BUY', 'ok': False,
+                       'reason': 'no price for leg B'}}
 
 
 def test_history_already_in_the_journal_is_not_replayed(bot):
-    bot.desk.event_rows = [failed_order(5)]
+    bot.desk.event_rows = [failed_exit(5)]
     assert watch(bot) == []
     # The control: one that arrives after the first look IS told.
-    bot.desk.event_rows.insert(0, failed_order(6))
+    bot.desk.event_rows.insert(0, failed_exit(6))
     told = watch(bot)
-    assert len(told) == 1 and 'ORDER FAILED' in told[0]
+    assert len(told) == 1 and 'EXIT NOT RECORDED' in told[0]
 
 
-def test_a_signal_is_not_an_alert_the_trade_is(bot):
-    """A signal, LIVE or dry run, is the desk's business: in LIVE the
-    TRADE ENTRY / EXIT says it, in a dry run nothing happened."""
+def test_a_signal_event_is_not_an_alert_the_signal_alert_is(bot):
+    """A signal in the journal, or an Algo exit that WAS recorded, is
+    the desk's business: the SIGNAL alert says it."""
     watch(bot)
-    for i, (action, mode) in enumerate((('ENTER', 'LIVE'), ('EXIT', 'LIVE'),
-                                        ('ENTER', 'DRY_RUN'))):
+    for i, action in enumerate(('ENTER', 'EXIT')):
         bot.desk.event_rows.insert(0, {
             'id': 10 + i, 'kind': 'algo_signal', 'pair_key': KEY,
             'detail': {'action': action, 'side': 'SELL', 'z': 2.1,
-                       'spread': 12.3, 'mode': mode}})
+                       'spread': 12.3, 'mode': 'SIGNALS'}})
+    bot.desk.event_rows.insert(0, {
+        'id': 12, 'kind': 'algo_exit_recorded', 'pair_key': KEY,
+        'detail': {'action': 'EXIT', 'side': 'SELL', 'ok': True,
+                   'tt': 'BUY 1 UKOILZ26.p, SELL 1 USOILZ6.c'}})
     assert watch(bot) == []
-    # The control: a failure among them still is.
-    bot.desk.event_rows.insert(0, failed_order(20))
-    assert 'ORDER FAILED' in watch(bot)[0]
+    # The control: an exit that was NOT recorded among them still is.
+    bot.desk.event_rows.insert(0, failed_exit(20))
+    assert 'EXIT NOT RECORDED' in watch(bot)[0]
 
 
-def test_an_algo_order_that_failed_says_why(bot):
+def test_what_was_not_recorded_says_why(bot):
     watch(bot)
-    bot.desk.event_rows = [{'id': 9, 'kind': 'algo_order', 'pair_key': KEY,
-                            'detail': {'action': 'ENTER', 'side': 'BUY',
-                                       'ok': False,
-                                       'reason': '10027 AutoTrading '
-                                                 'disabled by client'}}]
-    told = watch(bot)
-    assert 'FAILED' in told[0] and '10027' in told[0]
+    bot.desk.event_rows = [failed_exit(9)]
+    [told] = watch(bot)
+    assert 'EXIT NOT RECORDED' in told and 'no price for leg B' in told
+    bot.desk.event_rows.insert(0, {
+        'id': 10, 'kind': 'refused', 'pair_key': KEY,
+        'detail': {'reason': 'leg A multiplier unknown', 'side': 'BUY'}})
+    [told] = watch(bot)
+    assert 'NOT RECORDED' in told and 'leg A multiplier unknown' in told
 
 
 def test_alerts_go_to_allowed_users_unless_they_turned_them_off(bot):
@@ -502,18 +494,6 @@ def test_a_blocked_signal_is_never_an_alert(bot):
     assert 'DAILY LIMIT' in watch(bot)[0]
 
 
-def test_going_into_or_out_of_live_is_told(bot):
-    row = bot.desk.snapshot['pairs'][KEY]
-    row.update(algo_on=True, algo_mode='DRY_RUN')
-    watch(bot)
-    row['algo_mode'] = 'LIVE'
-    told = watch(bot)
-    assert len(told) == 1 and 'ALGO MODE' in told[0] and 'LIVE' in told[0]
-    assert watch(bot) == []                      # once
-    row['algo_on'] = False                       # e.g. a restart
-    assert 'LIVE is off' in watch(bot)[0]
-
-
 def test_the_CONTROL_dry_run_and_off_are_not_news(bot):
     row = bot.desk.snapshot['pairs'][KEY]
     row.update(algo_on=False)
@@ -529,12 +509,16 @@ def signal(alert_id, kind='ENTRY'):
             'reason': None if kind == 'ENTRY' else 'PROFIT_TARGET',
             'text': ('H to L — SELL 1 @ 13.8050 (z +1.52)' if kind == 'ENTRY'
                      else 'Profit target — close your SELL 1 at 12.7270'),
+            'quantity': 1,
+            'tt': ('Recorded — place it in TT: BUY 1 USOILZ6.c, '
+                   'SELL 1 UKOILZ26.p' if kind == 'EXIT' else
+                   'SELL 1 UKOILZ26.p, BUY 1 USOILZ6.c'),
             'at': 1.0, 'position_id': None, 'spread': 13.805, 'z': 1.523}
 
 
 def test_a_signal_in_signals_mode_is_told_once(bot):
     row = bot.desk.snapshot['pairs'][KEY]
-    row.update(algo_on=True, algo_mode='DRY_RUN')
+    row.update(algo_on=True, algo_mode='SIGNALS')
     block = row['algo_block']
     block['signal_alert'] = signal('S0')
     assert watch(bot) == []                    # on first look: not replayed
@@ -544,15 +528,18 @@ def test_a_signal_in_signals_mode_is_told_once(bot):
     assert 'SIGNAL  ·  ENTRY' in told
     assert 'H to L — SELL 1 @ 13.8050' in told
     assert 'Z-score</b>  <code>+1.52' in told
+    # What to put into TT, in the words the desk gave.
+    assert 'TT</b>  <code>SELL 1 UKOILZ26.p, BUY 1 USOILZ6.c' in told
     assert watch(bot) == []                    # once, by its id
     block['signal_alert'] = signal('S2', 'EXIT')
     [told] = watch(bot)
-    assert 'EXIT YOUR POSITION' in told and 'close your SELL' in told
+    assert 'SIGNAL  ·  EXIT — RECORDED' in told and 'close your SELL' in told
+    assert 'place it in TT: BUY 1 USOILZ6.c' in told
 
 
-def test_the_CONTROL_in_LIVE_a_signal_is_not_a_signal_alert(bot):
+def test_the_CONTROL_with_the_algo_off_a_signal_is_not_a_signal_alert(bot):
     row = bot.desk.snapshot['pairs'][KEY]
-    row.update(algo_on=True, algo_mode='LIVE')
+    row.update(algo_on=False)
     block = row['algo_block']
     watch(bot)
     block['signal_alert'] = signal('S1')
@@ -563,7 +550,46 @@ def test_set_mode_signals_is_understood(bot):
     say(bot, f'/set {KEY} mode signals')
     press(bot, 'Confirm')
     assert bot.desk.commands[-1] == ('set_algo', {
-        'pair': KEY, 'algo': 'ALGO', 'mode': 'DRY_RUN'})
+        'pair': KEY, 'algo': 'ALGO', 'mode': 'SIGNALS'})
+
+
+def exit_alert(alert_id, kind='EXIT'):
+    return {'id': alert_id, 'kind': kind, 'pair': KEY, 'position_id': 'REC-3',
+            'reason': 'take profit reached',
+            'text': 'Recorded — place it in TT: BUY 1 USOILZ6.c, '
+                    'SELL 1 UKOILZ26.p'}
+
+
+def test_an_exit_alert_is_pushed_once_as_recorded(bot):
+    bot.desk.snapshot['alerts'] = [exit_alert('A0')]
+    assert watch(bot) == []                    # on first look: not replayed
+    bot.desk.snapshot['alerts'].append(exit_alert('A1'))
+    [told] = watch(bot)
+    assert 'EXIT — RECORDED' in told
+    in_order(told, ['Ladder</b>  <code>Oil', 'Position</b>  <code>REC-3',
+                    'Why</b>  <code>take profit reached',
+                    'TT</b>  <code>Recorded — place it in TT: BUY 1 USOILZ6.c'])
+    assert watch(bot) == []                    # once, by its id
+
+
+def test_the_CONTROL_an_alert_that_is_not_an_exit_is_not_pushed(bot):
+    """An ENTRY is told by its SIGNAL alert, not again here. (Its
+    control - an EXIT IS pushed - is the test above.)"""
+    watch(bot)
+    bot.desk.snapshot['alerts'] = [exit_alert('B1', kind='ENTRY')]
+    assert watch(bot) == []
+
+
+def test_the_dashboard_says_whether_ibkr_is_connected(bot):
+    bot.desk.snapshot['feed'] = {'main': {'connected': True,
+                                          'word': 'CONNECTED'},
+                                 'backup': {'connected': False}}
+    say(bot, '/status')
+    text = bot.api.texts()[-1]
+    assert 'IBKR (main)</b>  <code>CONNECTED' in text
+    assert 'IBKR (backup)</b>  <code>DISCONNECTED' in text
+    for gone in ('OKX', 'BTC.D', 'funding'):
+        assert gone not in text
 
 
 def test_the_daily_summary_is_sent_once_at_the_cutoff(bot):
@@ -629,7 +655,7 @@ def test_a_command_with_the_engine_down_is_refused_not_queued(web):
     app.config['BOT_SECRET'] = 's'
     desk = tg.WebDesk(app, 's', sleep=lambda s: None)
     answer = desk.command('set_algo', {'pair': KEY, 'algo': 'NONE'})
-    assert answer['ok'] is False and 'not running' in answer['reason']
+    assert answer['ok'] is False and 'engine is waiting' in answer['reason']
 
 
 # -- the trade messages and the W3 screens -------------------------------------------
@@ -700,11 +726,13 @@ def test_a_position_that_closes_is_a_trade_exit_with_its_analysis(bot):
                     'Entry Spread</b>  <code>+13.1960  (Z: +1.4900)',
                     'Exit Spread</b>  <code>+13.1190  (Z: -0.4000)',
                     'Spread Chg</b>  <code>+0.0770  (with)',
-                    'Orders at', 'Filled at', 'Latency',
+                    'Recorded at', 'Closed at</b>  <code>08:05:59.000 UTC',
                     'Gross PnL</b>  <code>$+3.8500',
-                    'Est. Fees</b>  <code>-$0.0000',
+                    'Fees</b>  <code>-$0.0000  (commission + exchange fees '
+                    'entered',
                     'Net PnL</b>  <code>$+3.8500  (+0.0402% of notional '
                     '\u00b7 +4.02% of margin)',
+                    'Slippage</b>  <code>in +0.0020 / out +0.0010',
                     'ANALYSIS', 'TARGET HIT', 'Peak/Trough',
                     'Capture</b>  <code>$+3.85 of $+4.10 best (+94%)',
                     'Z path</b>  <code>+1.4900 -&gt; -0.4000'])
@@ -742,7 +770,8 @@ def test_open_positions_shows_the_whole_position_now(bot):
                     'Net PnL</b>  <code>$-8.45',
                     'Take Profit</b>  <code>13.1190  ($+3.85 gross)',
                     'Stop Loss</b>  <code>13.3880  ($-9.60 gross)'])
-    assert 'Close all: Oil' in bot.api.buttons()
+    # Nothing on the phone closes it: the trader closes in TT.
+    assert not [b for b in bot.api.buttons() if 'Close' in b]
 
 
 def test_the_settings_list_carries_every_key_set_takes(bot):
@@ -771,13 +800,16 @@ def test_set_a_switch_and_a_choice_by_their_words(bot):
         {'entry_z': 2.0, 'direction': 'H_TO_L'}]
 
 
-def test_set_mode_live_still_asks_twice(bot):
+def test_set_mode_live_is_refused(bot):
     say(bot, '/set mode live')
-    assert bot.desk.commands == [] and 'Continue' in bot.api.buttons()
-    press(bot, 'Continue')
-    assert bot.desk.commands == []
-    press(bot, 'Confirm LIVE')
-    assert bot.desk.commands[-1][1]['mode'] == 'LIVE'
+    assert 'Not changed' in bot.api.texts()[-1]
+    assert 'Confirm' not in bot.api.buttons()
+    assert bot.desk.commands == [] and bot.desk.saves == []
+    # The control: the same command for signals is put to Confirm.
+    say(bot, '/set mode signals')
+    press(bot, 'Confirm')
+    assert bot.desk.commands == [('set_algo', {
+        'pair': KEY, 'algo': 'ALGO', 'mode': 'SIGNALS'})]
 
 
 def test_set_with_a_bad_key_or_value_changes_nothing(bot):
@@ -788,19 +820,34 @@ def test_set_with_a_bad_key_or_value_changes_nothing(bot):
     assert bot.desk.saves == [] and bot.desk.commands == []
 
 
-def test_balance_and_ping(bot):
-    bot.desk.snapshot['accounts'] = {'AC-10006': {
-        'balance': 16000.0, 'equity': 16031.2, 'margin': 45.0,
-        'margin_free': 15986.2, 'margin_level': 35625, 'profit': 31.2,
-        'currency': 'USD'}}
+def test_the_CONTROL_no_margin_entered_is_a_dash_not_zero(bot):
+    bot.desk.snapshot['account_health'] = {'pairs': {}, 'margin': None,
+                                           'day_pnl': None}
     say(bot, '/balance')
     text = bot.api.texts()[-1]
-    assert 'ACCOUNT BALANCE' in text
-    in_order(text, ['Account', 'Equity</b>  <code>16,031.20 USD',
-                    'Available</b>  <code>15,986.20 USD',
-                    'Used</b>  <code>45.00 USD',
-                    'Margin</b>  <code>35,625.0%  [OK]',
-                    'Unrealized</b>  <code>$+31.20'])
+    assert 'Margin, all recorded</b>  <code>—' in text
+    assert '$0.00' not in text
+
+
+def test_balance_lists_each_recorded_pairs_margin(bot):
+    bot.desk.snapshot['account_health'] = {
+        'pairs': {KEY: {'quantity': 2, 'margin': 4250.0}},
+        'margin': 4250.0, 'day_pnl': None}
+    say(bot, '/balance')
+    assert 'Oil</b>  <code>2.00 Qty · margin $4,250.00' in \
+        bot.api.texts()[-1]
+
+
+def test_balance_is_the_recorded_book_and_ping(bot):
+    bot.desk.snapshot['account_health'] = {
+        'pairs': {}, 'margin': 4250.0, 'outright': 4250.0, 'unknown': [],
+        'day_pnl': 31.2}
+    say(bot, '/balance')
+    text = bot.api.texts()[-1]
+    assert 'RECORDED BOOK' in text and 'ACCOUNT BALANCE' not in text
+    in_order(text, ['Margin, all recorded</b>  <code>$4,250.00',
+                    'Recorded P&amp;L today</b>  <code>$+31.20',
+                    'no broker account'])
     say(bot, '/ping')
     assert bot.api.texts()[-1].startswith('pong  ·  ')
 
@@ -851,7 +898,6 @@ def test_pnl_sums_the_record(bot):
     loss = dict(TRIP, position_id='P2', pnl=-1.85, gross_pnl=-1.45,
                 fees=0.40, cum_pnl=2.0)
     bot.desk.report['journal'] = [loss, dict(TRIP)]
-    bot.desk.snapshot['pnl_check'] = {'ours': -8.45}
     say(bot, '/pnl')
     text = bot.api.texts()[-1]
     assert 'P&amp;L SUMMARY' in text
@@ -862,8 +908,7 @@ def test_pnl_sums_the_record(bot):
                     'Today Gross', 'Today Fees', 'Today Net',
                     'All-time Gross</b>  <code>$+2.40',
                     'All-time Fees</b>  <code>-$0.40',
-                    'All-time Net</b>  <code>$+2.00',
-                    'Unrealized</b>  <code>$-8.45'])
+                    'All-time Net</b>  <code>$+2.00'])
 
 
 # -- each ladder's hours --------------------------------------------------------------
@@ -976,7 +1021,7 @@ def test_status_opens_each_ladder_with_w3s_rows(bot):
     say(bot, '/status')
     text = bot.api.texts()[-1]
     assert '<b>SYSTEM STATUS  ·  ' in text
-    in_order(text, ['Algo</b>  <code>Enabled', 'Mode</b>  <code>Signals',
+    in_order(text, ['Algo</b>  <code>Enabled', 'Mode</b>  <code>SIGNALS',
                     'Position</b>  <code>H to L 0.50',
                     'Z-score</b>  <code>+1.2345',
                     'Regime</b>  <code>mean reverting',
@@ -1082,95 +1127,9 @@ def test_the_settings_list_has_the_exits_per_side(bot):
     assert 'same as ladder' in listing
 
 
-# -- OKX ----------------------------------------------------------------------
-
-PERP = {'account': 'okx', 'inst': 'BTC-USDT-SWAP', 'pos_side': 'short',
-        'pos': 1.0, 'avg': 65000.0, 'mark': 65100.0, 'liq': 90000.0,
-        'liq_dist_pct': 38.2, 'lever': 3.0, 'upl': -1.0}
-
-
-def test_next_funding_is_the_next_of_okxs_three_daily_settlements():
-    # 1_800_000_000 is 08:00:00 UTC exactly: the 08:00 one has passed.
-    assert tg.next_funding(1_800_000_000.0) == ('16:00', 480.0)
-    assert tg.next_funding(1_800_000_000.0 - 300) == ('08:00', 5.0)
-    assert tg.next_funding(1_800_000_000.0 + 16 * 3600 - 60)[0] == '00:00'
-
-
-def test_funding_is_announced_once_when_perps_are_held(bot):
-    bot.clock_.now = 1_800_000_000.0 - 3600
-    bot.desk.snapshot['okx_positions'] = [PERP]
-    watch(bot)                                   # bearings
-    bot.clock_.now = 1_800_000_000.0 - 300       # 5 min to 08:00 UTC
-    told = watch(bot)
-    assert any('OKX FUNDING' in t and '08:00 UTC' in t and
-               'BTC-USDT-SWAP' in t for t in told)
-    bot.clock_.now += 60
-    assert not any('OKX FUNDING' in t for t in watch(bot))
-
-
-def test_the_CONTROL_no_perps_held_no_funding_alert(bot):
-    bot.clock_.now = 1_800_000_000.0 - 3600
-    bot.desk.snapshot['okx_positions'] = [dict(PERP, inst='BTC-USD_UM-261225')]
-    watch(bot)
-    bot.clock_.now = 1_800_000_000.0 - 300
-    assert not any('OKX FUNDING' in t for t in watch(bot))
-
-
-def test_a_position_near_liquidation_is_pushed_and_repeated_hourly(bot):
-    watch(bot)
-    bot.desk.snapshot['okx_positions'] = [dict(PERP, liq=68000.0,
-                                               liq_dist_pct=4.5)]
-    told = watch(bot)
-    assert any('LIQUIDATION RISK' in t and '4.5%' in t for t in told)
-    assert not any('LIQUIDATION' in t for t in watch(bot))
-    bot.clock_.now += tg.LIQUIDATION_REPEAT_SEC + 1
-    assert any('LIQUIDATION RISK' in t for t in watch(bot))
-
-
-def test_the_dashboard_says_24_7_funding_and_the_maker_fill(bot):
-    bot.desk.snapshot['broker_clock'] = {'broker_time': '08:00:00',
-                                         'cutoff': '24/7'}
-    row = bot.desk.snapshot['pairs'][KEY]
-    row['session'] = {'close': '24/7', 'state': 'OPEN'}
-    row['fill_style'] = 'maker'
-    row['maker_fills'] = [{'phase': 'resting', 'age_sec': 4, 'legs': [
-        {'leg': 'A', 'filled': 0, 'planned': 1},
-        {'leg': 'B', 'filled': 1, 'planned': 2}]}]
-    say(bot, '/status')
-    text = bot.api.texts()[-1]
-    assert 'around the clock (24/7)' in text
-    assert 'Next funding' in text and '16:00 UTC' in text
-    assert 'open 24/7 (OKX, UTC)' in text
-    assert 'maker both legs' in text
-    assert 'both legs resting as maker: A 0.00/1.00 · B 1.00/2.00' in text
-
-
-def test_balance_lists_okx_positions_with_their_liquidation(bot):
-    bot.desk.snapshot['accounts'] = {'okx': {
-        'login': '448', 'server': 'OKX demo', 'currency': 'USD',
-        'equity': 1000.0, 'margin_free': 900.0, 'margin': 100.0,
-        'margin_level': 250.0, 'margin_so_call': 300.0, 'margin_so_so': 100.0,
-        'profit': 0.0, 'balance': 1000.0}}
-    bot.desk.snapshot['okx_positions'] = [PERP]
-    say(bot, '/balance')
-    text = bot.api.texts()[-1]
-    assert 'OKX WARNING' in text
-    assert 'BTC-USDT-SWAP short' in text and '38.2% away' in text
-
-
-def test_status_names_all_three_fills():
-    """Every Fill but 'maker' used to read 'taker (both legs at
-    market)' - a Maker + taker ladder included."""
-    from ibtrader import telegram as tg
-    import inspect
-    source = inspect.getsource(tg)
-    for words in ('maker both legs', 'maker + taker', 'taker both legs'):
-        assert words in source
-
-
-def test_a_trade_exit_says_when_its_close_was_sent_and_how_long_it_took():
-    """'Orders at - / Latency -' on every exit: the close's send time
-    was not kept. It is now (exit_sent_at)."""
+def test_a_trade_exit_says_when_its_close_was_recorded():
+    """The close's own clock: when it was recorded (exit_sent_at) and
+    when it closed - nothing is sent, so there is no latency."""
     from ibtrader import telegram as tg
     record = {'position': {'side': 'BUY', 'opened_at': 1000.0,
                            'closed_at': 1062.25, 'exit_sent_at': 1060.0,
@@ -1179,9 +1138,12 @@ def test_a_trade_exit_says_when_its_close_was_sent_and_how_long_it_took():
                            'realized_pnl': 0.1, 'close_reason': 'x'},
               'entry_z': -1.5, 'exit_z': -0.05}
     text = tg.trade_exit_text(record, 'ETH vs BTC')
-    assert 'Latency  2250 ms' in text.replace('</b>', '').replace('<b>', '') \
-        or '2250 ms' in text
-    assert '-1.5000 -&gt; -0.0500' in text or '-1.5000 -> -0.0500' in text
+    in_order(text, ['Recorded at</b>  <code>' + tg.stamp_ms(1060.0),
+                    'Closed at</b>  <code>' + tg.stamp_ms(1062.25)])
+    assert 'Latency' not in text and 'OKX' not in text
+    # No TT fill entered: slippage is unmeasured, not zero.
+    assert 'Slippage</b>  <code>in — / out —' in text
+    assert '-1.5000 -&gt; -0.0500' in text
 
 
 def test_a_maker_entry_keeps_the_z_its_signal_was_taken_at():
@@ -1396,86 +1358,3 @@ def test_a_release_is_announced_ahead_and_again_when_it_lands():
     assert 'CPI m/m</b>  <code>0.4%  (previous 0.3%, forecast 0.3%)' in out
     assert 'Surprise</b>  <code>0.1 pt above forecast' in out
     assert 'Oil</b>  <code>-31.124' in out
-
-
-def _okx_fills(complete=True):
-    legs = {'leg_a': {'open_price': 89.05, 'close_price': 89.31,
-                      'gross': 5.2, 'fees': 0.9, 'maker': 2, 'taker': 0},
-            'leg_b': {'open_price': 101.9, 'close_price': 102.41,
-                      'gross': -1.1, 'fees': 0.7, 'maker': 1, 'taker': 1}}
-    return {'legs': legs, 'gross': 4.1, 'fees': 1.6, 'net': 2.5,
-            'complete': complete, 'maker': 3, 'taker': 1}
-
-
-def test_a_trade_exit_reports_okxs_own_fills_and_fees(bot):
-    holding(bot)
-    watch(bot)
-    closed = dict(POSITION, closed_at=POSITION['opened_at'] + 600,
-                  exit_spread=13.119, realized_pnl=3.85,
-                  close_reason='Algo: profit target (after costs)')
-    bot.desk.records['P7'] = {'ok': True, 'position': closed,
-                              'exit_prices': {'leg_a': 89.2, 'leg_b': 102.3},
-                              'okx': _okx_fills()}
-    bot.desk.snapshot['pairs'][KEY]['positions'] = []
-    [told] = watch(bot)
-    in_order(told, ['Leg A Entry</b>  <code>$89.0500',
-                    'Leg A Exit</b>  <code>$89.3100',
-                    'Leg B Entry</b>  <code>$101.9000',
-                    'Leg B Exit</b>  <code>$102.4100',
-                    'Gross PnL</b>  <code>$+4.1000  (this trade\u2019s own OKX '
-                    'fills, both legs)',
-                    'Fees</b>  <code>-$1.6000  (OKX, both legs · '
-                    '3 maker / 1 taker fills)',
-                    'Net PnL</b>  <code>$+2.5000'])
-    assert 'Est. Fees' not in told
-    assert 'OKX booked' not in told              # nothing else was on
-
-
-def test_a_trade_exit_says_what_okx_booked_against_its_average(bot):
-    holding(bot)
-    watch(bot)
-    closed = dict(POSITION, closed_at=POSITION['opened_at'] + 600,
-                  exit_spread=13.119, realized_pnl=3.85,
-                  close_reason='Algo: profit target (after costs)')
-    bot.desk.records['P7'] = {'ok': True, 'position': closed,
-                              'exit_prices': {}, 'okx': dict(
-                                  _okx_fills(), okx_booked=-2.4)}
-    bot.desk.snapshot['pairs'][KEY]['positions'] = []
-    [told] = watch(bot)
-    assert 'PROFIT' in told
-    assert 'OKX booked</b>  <code>$-2.4000  (against its average entry' \
-        in told
-
-
-def test_a_trade_exit_waits_for_okxs_fills_then_goes_without_them(bot):
-    holding(bot)
-    watch(bot)
-    closed = dict(POSITION, closed_at=POSITION['opened_at'] + 600,
-                  exit_spread=13.119, realized_pnl=3.85,
-                  close_reason='Algo: profit target (after costs)')
-    bot.desk.records['P7'] = {'ok': True, 'position': closed,
-                              'exit_prices': {'leg_a': 89.2, 'leg_b': 102.3},
-                              'okx': _okx_fills(complete=False)}
-    bot.desk.snapshot['pairs'][KEY]['positions'] = []
-    assert watch(bot) == []                     # the fills are not in yet
-    bot.desk.records['P7']['okx'] = _okx_fills()
-    [told] = watch(bot)
-    assert 'Net PnL</b>  <code>$+2.5000' in told
-
-
-def test_a_trade_exit_without_okxs_fills_goes_after_the_wait(bot):
-    holding(bot)
-    watch(bot)
-    closed = dict(POSITION, closed_at=POSITION['opened_at'] + 600,
-                  exit_spread=13.119, realized_pnl=3.85,
-                  close_reason='Algo: profit target (after costs)')
-    bot.desk.records['P7'] = {'ok': True, 'position': closed,
-                              'exit_prices': {'leg_a': 89.2, 'leg_b': 102.3},
-                              'okx': _okx_fills(complete=False)}
-    bot.desk.snapshot['pairs'][KEY]['positions'] = []
-    assert watch(bot) == []
-    bot.clock_.now += tg.EXIT_WAIT_SEC + 1
-    [told] = watch(bot)
-    assert 'Est. Fees' in told and 'not on record yet' in told
-    assert 'Net PnL</b>  <code>$+3.8500' in told
-    assert watch(bot) == []                     # told once

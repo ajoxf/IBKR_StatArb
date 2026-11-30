@@ -164,17 +164,19 @@ def test_the_cutoff_is_the_ladders_own_close(engine, pair):
 
 def test_the_overnight_rule_reads_the_brokers_clock_not_this_machines(
         engine, pair, legs):
-    """The cutoff fired on the broker's clock, then the overnight rule
-    asked THIS machine's - on a box three hours behind, it was never
+    """The cutoff fired on the exchange's clock (15:55 CT by default),
+    then the overnight rule asked THIS machine's - on a box three hours
+    behind, it was never
     past the cutoff, and EXIT_ALWAYS closed nothing, every day."""
     pair.overnight = OvernightMode.EXIT_ALWAYS
     result = engine.executor.market_entry(pair, SpreadSide.SELL,
                                           engine.market[pair.key], 1.0)
     engine.book.add_position(result.position)
-    broker_at(engine, at(13, 56), ahead_sec=3 * 3600)   # broker 16:56
+    broker_at(engine, at(12, 56), ahead_sec=3 * 3600)   # exchange 15:56
     events = engine.run_session_cutoff()
     assert events and events[0]['action'] == 'overnight_close'
-    assert legs['acct_a'].broker.open_positions() == []
+    assert not result.position.is_open
+    assert engine.book.positions(pair.key) == []
 
 
 def test_the_CONTROL_allow_keeps_it(engine, pair, legs):
@@ -182,9 +184,10 @@ def test_the_CONTROL_allow_keeps_it(engine, pair, legs):
     result = engine.executor.market_entry(pair, SpreadSide.SELL,
                                           engine.market[pair.key], 1.0)
     engine.book.add_position(result.position)
-    broker_at(engine, at(13, 56), ahead_sec=3 * 3600)
+    broker_at(engine, at(12, 56), ahead_sec=3 * 3600)
     engine.run_session_cutoff()
-    assert legs['acct_a'].broker.open_positions()
+    assert result.position.is_open
+    assert engine.book.positions(pair.key) == [result.position]
 
 
 def test_the_snapshot_carries_each_ladders_hours(engine, pair):

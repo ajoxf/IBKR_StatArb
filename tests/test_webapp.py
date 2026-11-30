@@ -66,6 +66,8 @@ def test_a_dead_coordinator_is_never_mistaken_for_a_quiet_market(client,
                                                                   paths):
     """That confusion is what gets orders clicked into a screen with
     nothing behind it."""
+    cfg.save_raw(paths['config'], {'accounts': {'ibkr': {'exchange': 'IBKR'}},
+                                   'pairs': {}})
     body = client.get('/api/status').get_json()
     assert body['engine'] == 'down'
     assert 'a click would go nowhere' in body['engine_note']
@@ -80,12 +82,34 @@ def test_a_command_is_refused_while_the_engine_is_down(client, paths):
     """Refuse rather than queue: a command written while nothing is
     running would be executed by whatever starts next, at prices from
     another hour."""
+    cfg.save_raw(paths['config'], {'accounts': {'ibkr': {'exchange': 'IBKR'}},
+                                   'pairs': {}})
     response = client.post('/api/command',
                            json={'kind': 'click',
                                  'payload': {'pair': 'A|B', 'side': 'BUY',
                                              'level': 1.0}})
     assert response.status_code == 409
     assert 'not running' in response.get_json()['error']
+    assert not Path(paths['commands']).exists()
+
+
+def test_with_no_price_source_the_engine_is_said_to_be_WAITING(client,
+                                                               paths):
+    """A config with no IBKR connection holds the engine: the screen
+    says it is waiting, and where to fix it - not merely "down". A
+    command is still refused, in those words."""
+    cfg.save_raw(paths['config'], {'accounts': {}, 'pairs': {}})
+    body = client.get('/api/status').get_json()
+    assert body['engine'] == 'down'
+    assert body['engine_held'] == [
+        'no price source — add IBKR on the Exchanges page']
+    assert 'Exchanges' in body['engine_note']
+    response = client.post('/api/command',
+                           json={'kind': 'click',
+                                 'payload': {'pair': 'A|B', 'side': 'BUY',
+                                             'level': 1.0}})
+    assert response.status_code == 409
+    assert 'no price source' in response.get_json()['error']
     assert not Path(paths['commands']).exists()
 
 
@@ -380,67 +404,68 @@ def test_the_engine_publishes_what_a_click_will_do(config, legs, tmp_path):
     assert coordinator.snapshot()['confirm_market_clicks'] is True
 
 
-def test_margin_is_reported_per_account_and_the_weakest_one_is_named(
-        config, legs, tmp_path):
-    """With two brokers there is no combined margin: each posts its own,
-    and a pair can only be carried by the WEAKER of the two."""
+def _recorded_engine(config, legs, margin):
     from ibtrader.coordinator import Coordinator
     from ibtrader.models import SpreadSide
     coordinator = Coordinator(config, legs, sleep=lambda s: None)
     coordinator.start()
     coordinator.poll_once()
     pair = list(config.pairs.values())[0]
+    pair.margin = margin
     pair.order_type = type(pair.order_type)('MARKET')
-    coordinator.click(pair.key, SpreadSide.SELL, None)
+    assert coordinator.click(pair.key, SpreadSide.SELL, None)['ok']
+    return coordinator, pair
+
+
+def test_margin_is_reported_per_pair_from_the_entered_figures(config, legs):
+    """There is no broker account behind the desk: what the RECORDED
+    book ties up is each pair's entered margin times what is held."""
+    coordinator, pair = _recorded_engine(
+        config, legs, {'a': {'initial': 3000.0}, 'b': {'initial': 2000.0},
+                       'basis': 'OUTRIGHT', 'source': 'Orient'})
 
     health = coordinator.snapshot()['account_health']
 
-    assert set(health['accounts']) == {'acct_a', 'acct_b'}
-    row = health['accounts']['acct_a']
-    assert row['equity'] == pytest.approx(100_000.0)
-    assert row['credit'] == pytest.approx(0.0)
-    # Our own exposure, in the units the operator sized in.
-    assert row['our_legs'] == 1
-    assert row['our_lots'] == pytest.approx(0.1)
-    assert row['our_units'] == pytest.approx(10.0)
-    # Nothing is levered here, so no account is tight and none is weakest
-    # by margin level — and that reads as unmeasured, not as healthy.
-    assert row['margin_level'] is None
-    assert health['weakest'] is None
+    assert set(health) >= {'pairs', 'margin', 'outright', 'unknown',
+                           'day_pnl'}
+    row = health['pairs'][pair.key]
+    # 0.1 contracts a side: 300 + 200, for the one Qty held.
+    assert row['quantity'] == pytest.approx(1.0)
+    assert row['margin'] == pytest.approx(500.0)
+    assert row['basis'] == 'OUTRIGHT' and row['source'] == 'Orient'
+    assert health['margin'] == pytest.approx(500.0)
+    assert health['unknown'] == []
 
 
-def test_a_tight_account_is_flagged_against_the_level_you_set(config, legs):
-    from types import SimpleNamespace
-    from ibtrader.coordinator import Coordinator
-    coordinator = Coordinator(config, legs, sleep=lambda s: None)
-    coordinator.start()
-    # Leg B is nearly out of margin; leg A is fine.
-    legs['acct_b'].broker.account_info = lambda: SimpleNamespace(
-        login=2, server='S', name='b', currency='USD', leverage=100,
-        balance=1000.0, credit=0.0, equity=1000.0, margin=800.0,
-        margin_free=200.0, margin_level=125.0, margin_so_call=100.0,
-        margin_so_so=50.0, profit=0.0)
-    coordinator.poll_once()
+def test_a_recognised_spread_shows_its_benefit_over_outright(config, legs):
+    """CME charges less for a recognised spread: the credit is shown as
+    a benefit against the two outrights, not hidden in one number."""
+    coordinator, pair = _recorded_engine(
+        config, legs, {'a': {'initial': 3000.0}, 'b': {'initial': 2000.0},
+                       'basis': 'CREDIT_PCT', 'credit_pct': 80})
 
-    health = coordinator.snapshot()['account_health']
+    row = coordinator.snapshot()['account_health']['pairs'][pair.key]
 
-    assert health['weakest'] == 'acct_b'
-    assert health['weakest_level'] == pytest.approx(125.0)
-    assert health['accounts']['acct_b']['tight'] is True
-    assert health['accounts']['acct_a']['tight'] is False
+    assert row['outright'] == pytest.approx(500.0)
+    assert row['margin'] == pytest.approx(100.0)
+    assert row['benefit'] == pytest.approx(400.0)
 
 
-def test_an_account_that_cannot_be_read_is_unknown_not_funded(config, legs):
-    from ibtrader.coordinator import Coordinator
-    coordinator = Coordinator(config, legs, sleep=lambda s: None)
-    coordinator.start()
-    legs['acct_a'].account_info = lambda: None
-    coordinator._account_cache.clear()
+def test_a_pair_with_no_margin_entered_is_unknown_not_free(config, legs):
+    coordinator, pair = _recorded_engine(config, legs, None)
 
     health = coordinator.snapshot()['account_health']
 
-    assert health['unknown'] == ['acct_a']
-    assert health['accounts']['acct_a']['equity'] is None
+    assert health['unknown'] == [pair.key]
+    assert health['pairs'][pair.key]['margin'] is None
+    assert health['margin'] is None                  # never a total of 0
+    assert 'no margin entered' in health['pairs'][pair.key]['note']
+
+    # CONTROL: entered -> priced, nothing unknown.
+    pair.margin = {'a': {'initial': 3000.0}, 'b': {'initial': 2000.0}}
+    health = coordinator.snapshot()['account_health']
+    assert health['unknown'] == []
+    assert health['margin'] == pytest.approx(500.0)
 
 
 def test_the_page_stamps_its_css_and_js_so_a_stale_cache_cannot_mix(client):

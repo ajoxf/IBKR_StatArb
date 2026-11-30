@@ -95,11 +95,13 @@ def test_an_overnight_close_flattens_by_ticket(engine, pair, legs):
 
     assert events[0]['action'] == 'overnight_close'
     assert events[0]['ok']
-    assert legs['acct_a'].broker.open_positions() == []
-    assert legs['acct_b'].broker.open_positions() == []
-    # Closed by ticket, never by an offsetting order.
-    assert [e['action'] for e in legs['acct_b'].broker.sent] == \
-        ['market', 'close']
+    # The close is RECORDED against the position's own REC ticket.
+    position = result.position
+    assert events[0]['position'] == position.position_id
+    assert position.position_id.startswith('REC-')
+    assert not position.is_open
+    assert position.close_reason == 'OVERNIGHT_CLOSE'
+    assert coordinator.book.positions(pair.key) == []
 
 
 def test_no_guard_withholds_an_overnight_close(engine, pair, legs):
@@ -116,27 +118,43 @@ def test_no_guard_withholds_an_overnight_close(engine, pair, legs):
     events = coordinator.run_session_cutoff()
 
     assert events[0]['ok']
-    assert legs['acct_a'].broker.open_positions() == []
+    assert not result.position.is_open
+    assert coordinator.book.positions(pair.key) == []
 
 
-def test_the_cutoff_is_the_brokers_1655_not_this_machines(config, pair,
-                                                          legs):
-    """The broker is three hours ahead: its 16:55 is 13:55 here, and
-    that is when the rule belongs."""
+def test_CONTROL_allow_keeps_the_position_through_the_cutoff(engine, pair):
+    coordinator = engine
+    pair.overnight = OvernightMode.ALLOW
+    result = coordinator.executor.market_entry(
+        pair, SpreadSide.SELL, coordinator.market[pair.key], 1.0)
+    coordinator.book.add_position(result.position)
+    coordinator.session_clock.now = lambda: AFTER
+
+    coordinator.run_session_cutoff()
+
+    assert result.position.is_open
+    assert coordinator.book.positions(pair.key) == [result.position]
+
+
+def test_the_cutoff_is_the_exchanges_1555_not_this_machines(config, pair,
+                                                            legs):
+    """The exchange is three hours ahead: its 15:55 (the default cutoff,
+    CME closing at 16:00 CT) is 12:55 here, and that is when the rule
+    belongs."""
     coordinator = Coordinator(config, legs, sleep=lambda s: None)
     coordinator.start()
     coordinator.poll_once()
     assert coordinator.broker_offset() == 3 * 3600     # measured, not typed
 
-    coordinator.session_clock.now = lambda: datetime(2026, 8, 27, 13, 54)
+    coordinator.session_clock.now = lambda: datetime(2026, 8, 27, 12, 54)
     assert coordinator.session_clock.due(pair.key) is False
 
-    coordinator.session_clock.now = lambda: datetime(2026, 8, 27, 13, 55)
+    coordinator.session_clock.now = lambda: datetime(2026, 8, 27, 12, 55)
     assert coordinator.session_clock.due(pair.key) is True
-    # ...and the local 16:55, which is 19:55 at the broker, is well past
+    # ...and the local 15:55, which is 18:55 on the exchange, is well past
     # it rather than at it — the same day, already fired.
     coordinator.session_clock.mark(pair.key)
-    coordinator.session_clock.now = lambda: datetime(2026, 8, 27, 16, 55)
+    coordinator.session_clock.now = lambda: datetime(2026, 8, 27, 15, 55)
     assert coordinator.session_clock.due(pair.key) is False
 
 
@@ -163,7 +181,7 @@ def test_the_screen_says_which_clock_the_cutoff_is_on(config, pair, legs):
     block = coordinator.snapshot()['broker_clock']
 
     assert block['offset_sec'] == 3 * 3600
-    assert block['cutoff'] == '16:55'
+    assert block['cutoff'] == '15:55'
     assert '+3.0h from this machine' in block['note']
     assert block['per_account'] == {'acct_a': 10800, 'acct_b': 10800}
     assert block['accounts_disagree'] is False

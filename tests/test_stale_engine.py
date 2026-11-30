@@ -64,7 +64,8 @@ def _write(tmp_path, raw):
 def test_an_unloadable_config_is_a_printed_problem_not_a_traceback(tmp_path):
     """check_config is what keeps the launcher alive: it reports, the
     engine stays down, the screen stays up and the loop tries again."""
-    path = _write(tmp_path, {'pairs': {'K': {'order_type': 'NOT_AN_ORDER'}}})
+    path = _write(tmp_path, {'accounts': {'ibkr': {'exchange': 'IBKR'}},
+                             'pairs': {'K': {'order_type': 'NOT_AN_ORDER'}}})
     problems = start.check_config(path)
     assert problems and 'could not be loaded' in problems[0]
     # ...and it says which pair, which field and what the choices are.
@@ -76,7 +77,8 @@ def test_a_null_where_a_default_exists_is_the_DEFAULT(tmp_path):
     and killed it at startup. A field with a default has one for
     exactly this case — a config written by an older UI, or a value
     cleared by hand."""
-    path = _write(tmp_path, {'pairs': {'K': {
+    path = _write(tmp_path, {'accounts': {'ibkr': {'exchange': 'IBKR'}},
+                             'pairs': {'K': {
         'leg_a': {}, 'leg_b': {}, 'order_type': None, 'time_in_force': None,
         'overnight': None, 'rows': None, 'pair_type': None,
         'enabled': None, 'default_quantity': None}}})
@@ -178,11 +180,11 @@ def test_both_accounts_up_are_not_reported_dark(config, legs):
     assert coordinator.snapshot()['dark_accounts'] == []
 
 
-def test_recovery_is_incomplete_while_an_account_is_dark(config, legs,
-                                                         tmp_path):
-    """UNKNOWN is not flat. With one account unreadable the book cannot
-    be called complete, and the reconciler must not auto-close anything
-    on the account it CAN read."""
+def test_recovery_reads_the_database_even_while_an_account_is_dark(
+        config, legs, tmp_path):
+    """The book is RECORDED: there is no broker book on the dark
+    account to read, so recovery from the database is complete - and
+    the dark account is still named, not hidden behind it."""
     from ibtrader.database import Store
     _with_accounts(config, 'acct_a', 'acct_b')
     coordinator = Coordinator(config, {'acct_a': legs['acct_a']},
@@ -190,14 +192,15 @@ def test_recovery_is_incomplete_while_an_account_is_dark(config, legs,
                               store=Store(str(tmp_path / 'db.sqlite')),
                               sleep=lambda s: None)
     report = coordinator.recover()
-    assert report['complete'] is False
-    assert 'acct_b' in report['error']
-    assert coordinator.reconciler.book_complete is False
+    assert report['complete'] is True
+    assert report['error'] is None
+    assert coordinator.dark_accounts() == ['acct_b']
 
 
 def test_recovery_completes_when_every_account_answers(config, legs,
                                                        tmp_path):
-    """The control: the same path with both runners up."""
+    """The control: the same path with both runners up - complete, and
+    nothing dark."""
     from ibtrader.database import Store
     _with_accounts(config, 'acct_a', 'acct_b')
     coordinator = Coordinator(config, legs,
@@ -205,6 +208,7 @@ def test_recovery_completes_when_every_account_answers(config, legs,
                               store=Store(str(tmp_path / 'db.sqlite')),
                               sleep=lambda s: None)
     assert coordinator.recover()['complete'] is True
+    assert coordinator.dark_accounts() == []
 
 
 # -- a leg runner started late joins by itself -----------------------------

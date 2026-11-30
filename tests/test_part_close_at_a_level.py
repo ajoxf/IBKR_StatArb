@@ -103,8 +103,9 @@ def test_the_piece_comes_off_BOTH_legs_so_the_rest_stays_hedged(
     the worst outcome on the board, and worse than closing too much."""
     coordinator = engine
     position = open_short(coordinator, pair, 10.0)
-    before_a = sum(p['volume'] for p in legs['acct_a'].broker.open_positions())
-    before_b = sum(p['volume'] for p in legs['acct_b'].broker.open_positions())
+    before_a, before_b = position.leg_a.volume, position.leg_b.volume
+    tickets = (position.leg_a.position_tickets,
+               position.leg_b.position_tickets)
 
     pair.order_type = OrderType.LIMIT
     coordinator.poll_once()
@@ -113,12 +114,19 @@ def test_the_piece_comes_off_BOTH_legs_so_the_rest_stays_hedged(
                              quantity=1.0)['ok']
     reach(coordinator, pair, gold_symbols, level)
 
-    after_a = sum(p['volume'] for p in legs['acct_a'].broker.open_positions())
-    after_b = sum(p['volume'] for p in legs['acct_b'].broker.open_positions())
+    after_a, after_b = position.leg_a.volume, position.leg_b.volume
     off_a, off_b = before_a - after_a, before_b - after_b
     assert off_a > 0 and off_b > 0, 'a leg was left untouched'
-    assert off_a == pytest.approx(off_b, rel=0.01), \
+    assert off_a / before_a == pytest.approx(off_b / before_b, rel=0.01), \
         f'leg A gave up {off_a} and leg B {off_b} — that is not a spread'
+    # The same tickets, at the reduced size: the rest is the same trade.
+    assert (position.leg_a.position_tickets,
+            position.leg_b.position_tickets) == tickets
+    assert position.is_open and position.quantity == 9.0
+    # ...and the trader is told to take the piece off BOTH legs in TT.
+    said = [a for a in coordinator.alerts if a['kind'] == 'EXIT']
+    assert said and 'close it in TT' in said[-1]['text']
+    assert 'GC1226' in said[-1]['text'] and 'XAUUSD_' in said[-1]['text']
 
 
 def test_scaling_out_at_two_levels_takes_two_separate_pieces(
@@ -161,8 +169,11 @@ def test_CONTROL_a_full_size_click_still_closes_the_whole_ticket(
     reach(coordinator, pair, gold_symbols, level)
 
     assert still_open(coordinator, pair, position) == 0.0
-    assert legs['acct_a'].broker.open_positions() == []
-    assert legs['acct_b'].broker.open_positions() == []
+    assert position.is_open is False
+    assert coordinator.book.positions(pair.key) == []
+    # The whole ticket, at its full size on both legs.
+    assert position.leg_a.exit_price is not None
+    assert position.leg_b.exit_price is not None
 
 
 def test_CONTROL_autoroutings_own_target_still_closes_it_all(
@@ -204,7 +215,8 @@ def test_a_piece_under_the_brokers_step_is_refused_ON_THE_CLICK(
     A share of a ticket is not automatically a tradable volume. Armed
     anyway, the exit can never fire and the trader watches a price that
     will never get them out — quieter than closing too much, and just
-    as bad. So it is refused at the click, in the broker's own words.
+    as bad. So it is refused at the click: futures close in whole
+    contracts.
     """
     coordinator = engine
     open_short(coordinator, pair, 10.0)
@@ -216,7 +228,7 @@ def test_a_piece_under_the_brokers_step_is_refused_ON_THE_CLICK(
 
     assert answer.get('ok') is False and answer.get('refused')
     reason = answer.get('reason') or ''
-    assert 'lots' in reason, reason
+    assert 'contracts' in reason, reason
     assert 'Close more of it, or all of it' in reason, reason
     # ...and NOTHING was armed against a level that could never fire.
     assert not coordinator.book.orders(pair.key)
@@ -299,21 +311,28 @@ def test_ten_slices_off_one_ticket_end_genuinely_flat(engine, pair, legs):
 
     So: ten slices off a ten, every intermediate size exact, and flat
     at the end by every reading that matters — our book, the open-book
-    list, the net, and both brokers.
+    list, the net, and both legs' recorded contracts.
     """
     coordinator = engine
     position = open_short(coordinator, pair, 10.0)
 
+    booked_a, booked_b = position.leg_a.volume, position.leg_b.volume
     seen = []
+    off = {'a': 0.0, 'b': 0.0}
     for _ in range(10):
-        coordinator.executor.close_position(
+        answer = coordinator.executor.close_position(
             pair, position, coordinator.market.get(pair.key),
             reason='slice', quantity=1.0, disarm=False)
+        assert answer['ok'], answer
+        for leg in ('a', 'b'):
+            off[leg] += sum(c['volume'] for c in answer['legs'][leg]['closed'])
         seen.append(position.quantity)
 
     assert seen[:9] == [9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0], seen
     assert position.is_open is False
     assert coordinator.book.positions(pair.key) == []
     assert coordinator.book.net_position(pair.key)[0] in (None, 0.0)
-    assert legs['acct_a'].broker.open_positions() == []
-    assert legs['acct_b'].broker.open_positions() == []
+    # Every contract that was booked was closed — no residue on either
+    # leg that no click can reach.
+    assert off['a'] == pytest.approx(booked_a, abs=1e-9)
+    assert off['b'] == pytest.approx(booked_b, abs=1e-9)

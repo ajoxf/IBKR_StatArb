@@ -353,11 +353,13 @@ def test_the_client_drawdown_is_one_the_table_shows():
     assert 'Within a day' in tile
 
 
-def test_the_client_report_counts_trades_by_close_from_the_start_capital(
+def test_the_client_report_counts_trades_by_close_on_the_capital_set(
         tmp_path):
     """A trade opened before the period and closed in it is the period's
-    result; the capital is the balance less what was made since the
-    start and less the open P&L now."""
+    result. The capital is the CAPITAL_MANAGED setting: there is no
+    broker balance behind this desk, so an equity lying in the status
+    file is never read as one - and without the setting the result is
+    shown in money with no % on a capital nobody set."""
     import time as _time
     from ibtrader.database import Store
     from ibtrader.models import SpreadPosition
@@ -366,13 +368,12 @@ def test_the_client_report_counts_trades_by_close_from_the_start_capital(
     status = tmp_path / 'status.json'
     status.write_text(json.dumps({
         'at': now, 'engine': 'up',
-        'accounts': {'okx': {'equity': 3744.0}},
-        'pairs': {'A|B': {'leg_a_account': 'okx', 'leg_b_account': 'okx',
+        'accounts': {'ibkr': {'equity': 3744.0}},
+        'pairs': {'A|B': {'leg_a_account': 'ibkr', 'leg_b_account': 'ibkr',
                           'open_pnl': -44.0}}}))
-    (tmp_path / 'config.json').write_text('{"accounts": {}, "pairs": {}}')
     store = Store(str(tmp_path / 'x.db'))
     leg = {'side': 'BUY', 'volume': 1.0, 'price': 1.0, 'contract_size': 1.0,
-           'symbol': 'X', 'account': 'okx'}
+           'symbol': 'X', 'account': 'ibkr'}
     for pid, opened, closed, pnl in (
             ('old', now - 10 * 86400, now - 9 * 86400, 1000.0),  # before
             ('across', now - 9 * 86400, now - 2 * 86400, 200.0),
@@ -382,16 +383,30 @@ def test_the_client_report_counts_trades_by_close_from_the_start_capital(
             'quantity': 1.0, 'spread_units': 1.0, 'entry_spread': 1.0,
             'opened_at': opened, 'closed_at': closed, 'realized_pnl': pnl,
             'leg_a': dict(leg, side='SELL'), 'leg_b': leg}))
-    app = create_app(str(status), str(tmp_path / 'c.jsonl'),
-                     str(tmp_path / 'r.json'), str(tmp_path / 'config.json'),
-                     db_path=str(tmp_path / 'x.db'))
-    page = app.test_client().get('/report?view=client&days=7') \
-        .get_data(as_text=True)
-    # 3,744 - (200 + 88) made in the week - (-44) open = 3,500.
-    assert '$3,500.00 (balance at the period start)' in page
-    # +288 on 3,500: the trade opened before the week is counted.
-    assert '+$288.00' in page and '+8.23%' in page
 
+    def page(settings):
+        (tmp_path / 'config.json').write_text(json.dumps(
+            {'accounts': {}, 'pairs': {}, 'settings': settings}))
+        app = create_app(str(status), str(tmp_path / 'c.jsonl'),
+                         str(tmp_path / 'r.json'),
+                         str(tmp_path / 'config.json'),
+                         db_path=str(tmp_path / 'x.db'))
+        return app.test_client().get('/report?view=client&days=7') \
+            .get_data(as_text=True)
+
+    shown = page({'CAPITAL_MANAGED': 3500})
+    assert '$3,500.00' in shown
+    assert 'balance at the period start' not in shown
+    assert '3,744' not in shown
+    # +288 on 3,500: the trade opened before the week is counted, the
+    # one closed before it is not.
+    assert '+$288.00' in shown and '+8.23%' in shown
+    assert '1,288' not in shown
+
+    # CONTROL: no capital set - the same money, no % on a capital.
+    bare = page({})
+    assert '+$288.00' in bare
+    assert '+8.23%' not in bare and '$3,500.00' not in bare
 
 
 def test_the_report_carries_the_okx_accounts_balance_after_each_trade():

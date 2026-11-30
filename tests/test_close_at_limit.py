@@ -1,9 +1,10 @@
 """Closing at a PRICE, not at the market.
 
 CLOSE ALL crosses now. This is the other half: name a spread level and
-rest one working order per open position, each carrying that position's
-ticket — on a hedging account an opposite order without the ticket
-OPENS a second position instead of closing the first.
+hold one closing level per open position, each carrying that position's
+ticket. Nothing rests at a broker: when the market reaches the level,
+the close of that position is RECORDED by ticket and the trader is told
+to close it in TT.
 
 It shares AutoRouting's machinery, and that is exactly where it can go
 wrong: turning AutoRouting off pulls what AutoRouting armed, and an
@@ -68,13 +69,12 @@ def test_it_rests_one_order_per_position_at_the_price_asked(engine, pair):
     assert resting[0].side is SpreadSide.SELL
 
 
-def test_it_closes_BY_TICKET_and_rests_nothing_at_either_broker(
-        engine, pair, legs, gold_symbols):
-    """The level is held HERE. MT5 ignores `position` on a pending, so
-    an opposite limit rested at the broker OPENS a second position on a
-    hedging account instead of closing the first — that is exactly what
-    happened live. When the market reaches the level both legs are
-    closed by ticket."""
+def test_it_closes_BY_TICKET_when_the_market_reaches_the_level(
+        engine, pair, gold_symbols):
+    """The level is held HERE: nothing is recorded until the market can
+    be sold at it. When it is, the close of THAT position is recorded by
+    its ticket, both legs at the touch, and an exit alert tells the
+    trader to close it in TT."""
     coordinator = engine
     position = market_entry(coordinator, pair)
     level = away(coordinator, pair)
@@ -82,17 +82,23 @@ def test_it_closes_BY_TICKET_and_rests_nothing_at_either_broker(
     coordinator.poll_once()
 
     assert coordinator.book.orders_for_position(position.position_id)
-    assert not legs['acct_a'].broker.pendings
-    assert not legs['acct_b'].broker.pendings
+    assert position.is_open                      # not reached: held
+    assert not [a for a in coordinator.alerts if a['kind'] == 'EXIT']
 
     reach(coordinator, pair, gold_symbols, level)
 
     assert position.is_open is False
-    assert legs['acct_a'].broker.open_positions() == []
-    assert legs['acct_b'].broker.open_positions() == []
-    closes = [e for e in legs['acct_a'].broker.sent if e['action'] == 'close']
-    assert closes and closes[-1]['ticket'] == \
-        position.leg_a.position_tickets[0]
+    md = coordinator.market[pair.key]
+    # A long closes by SELLING the spread: B sold at its bid, A bought
+    # back at its ask.
+    assert position.leg_b.exit_price == pytest.approx(md['leg_b_bid'])
+    assert position.leg_a.exit_price == pytest.approx(md['leg_a_ask'])
+    assert position.exit_spread >= level - 1e-9
+    assert coordinator.book.orders_for_position(position.position_id) == []
+    exits = [a for a in coordinator.alerts if a['kind'] == 'EXIT']
+    assert len(exits) == 1
+    assert exits[0]['position_id'] == position.position_id
+    assert 'close it in TT' in exits[0]['text']
 
 
 def test_it_is_marked_as_the_TRADER_s_order(engine, pair):
@@ -106,15 +112,16 @@ def test_it_is_marked_as_the_TRADER_s_order(engine, pair):
     assert coordinator.book.auto_armed_for(position.position_id) == []
 
 
-def test_nothing_crosses_now(engine, pair, legs):
-    """A target, and no stop — and above all, no market order. The
-    control against this quietly becoming CLOSE ALL."""
+def test_nothing_crosses_now(engine, pair):
+    """A target, and no stop — and above all, no close at the market.
+    The control against this quietly becoming CLOSE ALL."""
     coordinator = engine
-    market_entry(coordinator, pair)
-    before = len(legs['acct_b'].broker.open_positions())
+    position = market_entry(coordinator, pair)
     coordinator.close_at_limit(pair.key, away(coordinator, pair))
     coordinator.poll_once()
-    assert len(legs['acct_b'].broker.open_positions()) == before
+    assert position.is_open
+    assert coordinator.book.positions(pair.key) == [position]
+    assert not [a for a in coordinator.alerts if a['kind'] == 'EXIT']
 
 
 # -- what it refuses -------------------------------------------------------

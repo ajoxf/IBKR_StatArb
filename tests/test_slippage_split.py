@@ -59,8 +59,9 @@ def test_a_leg_with_no_send_price_leaves_the_split_unmeasured():
 
 
 def test_the_split_on_the_real_engine(engine, pair, legs):
-    """Not a hand-made dict: a broker filling 0.20 off its quote is all
-    broker, and the control - a clean fill - is none of it."""
+    """Not a hand-made dict: a TT fill entered 0.20 off the touch the
+    leg was recorded at is all broker, and the control - a TT fill at
+    the touch - is none of it."""
     dirty = round_trip(engine, pair, legs, worse_b=0.20).to_dict()
     [row] = slippage.report([dirty])['rows']
     assert row['entry_broker_money'] == pytest.approx(2.0)
@@ -108,3 +109,28 @@ def test_a_share_of_a_loss_is_not_a_share():
     # Control: an open trade is not counted at all.
     out = slippage.report([position(closed=False)])
     assert out['pnl']['trades'] == 0 and out['pnl']['share'] is None
+
+
+def test_a_recorded_legs_slip_is_unmeasured_until_its_TT_fill():
+    """A recorded leg's price IS the touch it was recorded at, so its
+    slip against that touch is not a measurement: None, never 0.00."""
+    from ibtrader import slippage as slip_module
+    position = {'leg_a': {'side': 'SELL', 'volume': 1, 'contract_size': 100,
+                          'sent_price': 10.0, 'price': 10.0, 'tt': False},
+                'leg_b': {'side': 'BUY', 'volume': 1, 'contract_size': 100,
+                          'sent_price': 20.0, 'price': 20.0, 'tt': False}}
+    out = slip_module._leg_slips(position)
+    assert out['entry_leg_a'] is None and out['entry_leg_b'] is None
+    rows = slip_module.fills([dict(position, position_id='REC-1')])['rows']
+    assert all(r['slip'] is None for r in rows)
+
+
+def test_CONTROL_with_the_TT_fill_entered_the_slip_is_measured():
+    from ibtrader import slippage as slip_module
+    position = {'leg_a': {'side': 'SELL', 'volume': 1, 'contract_size': 100,
+                          'sent_price': 10.0, 'price': 9.9, 'tt': True},
+                'leg_b': {'side': 'BUY', 'volume': 1, 'contract_size': 100,
+                          'sent_price': 20.0, 'price': 20.0, 'tt': True}}
+    out = slip_module._leg_slips(position)
+    assert out['entry_leg_a'] == pytest.approx(0.1)
+    assert out['entry_leg_b'] == 0.0

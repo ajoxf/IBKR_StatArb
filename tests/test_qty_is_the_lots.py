@@ -88,14 +88,15 @@ def test_a_fractional_leg_is_taken_as_typed_too(engine, pair):
     assert position.leg_b.volume == pytest.approx(0.10)
 
 
-# -- a LIMIT fill crosses the other leg on the same ratio ------------------
+# -- a held level records both legs on the same ratio ---------------------
 
 @pytest.mark.quote
-def test_a_fill_crosses_the_other_leg_on_the_TYPED_ratio(engine, pair, legs):
-    """A click and a fill must cross the same pair of sizes, or the
-    pair is hedged on one route and not on the other. The quoting leg
-    rests 2 lots for a Qty of 1 at 1:2; when it fills, leg A is crossed
-    for 1."""
+def test_a_level_reached_records_both_legs_on_the_TYPED_ratio(engine, pair,
+                                                              legs):
+    """A click and a held level must record the same pair of sizes, or
+    the pair is hedged on one route and not on the other. A LIMIT level
+    held for a Qty of 1 at 1:2 is recorded, when the market reaches it,
+    as 2 contracts of B against 1 of A."""
     pair.clip_lots_a, pair.clip_lots_b = 1.0, 2.0
     md = engine.market[pair.key]
 
@@ -103,14 +104,7 @@ def test_a_fill_crosses_the_other_leg_on_the_TYPED_ratio(engine, pair, legs):
     assert answer['ok']
     engine.poll_once()
 
-    quote = engine.quoter.snapshot(pair.key)[0]
-    assert quote['leg'] == 'B'
-    assert quote['volume'] == pytest.approx(2.0)
-
-    legs['acct_b'].broker.fill_pending(quote['ticket'])
-    engine.poll_once()
-
-    position = engine.book.positions(pair.key)[0]
+    [position] = engine.book.positions(pair.key)
     assert position.leg_b.volume == pytest.approx(2.0)
     assert position.leg_a.volume == pytest.approx(1.0)
 
@@ -251,24 +245,26 @@ def test_an_order_that_cannot_be_sized_is_logged_not_only_shown(engine, pair):
     scrolls sideways, and 9px of ellipsised text on the rail. Nothing
     reached `coordinator.log`, so there was no way to answer "why is
     there nothing in MT5?" without a screenshot of the right pixels.
+    Here the level is reached and NOT RECORDED, and the log says why.
     """
     coordinator = engine
     # A size no broker will take: the fixture caps a leg at 100 lots.
     pair.clip_lots_a, pair.clip_lots_b = 1.0, 1.0
 
     with Heard() as heard:
-        assert coordinator.click(pair.key, SpreadSide.SELL, 40.0, 500.0)['ok']
+        answer = coordinator.click(pair.key, SpreadSide.SELL, 40.0, 500.0)
+        assert answer['ok']
         coordinator.poll_once()
 
     said = '\n'.join(heard.lines)
-    assert 'NOT at the broker' in said, said
+    assert 'not recorded' in said, said
     assert 'maximum' in said
-    # ...and the order really is in the book with nothing at the broker,
-    # which is the state the log line exists to explain.
-    order = coordinator.book.orders(pair.key)[0]
-    assert order.is_working
-    assert not [q for q in coordinator.quoter.snapshot(pair.key)
-                if q.get('ticket')]
+    # ...and nothing was recorded: the level is refused, carrying the
+    # same reason the log line gives.
+    order = coordinator.book.order(answer['order']['order_id'])
+    assert order.state.value == 'REJECTED'
+    assert 'maximum' in order.reason
+    assert coordinator.book.positions(pair.key) == []
 
 
 def test_it_is_logged_on_the_CHANGE_not_on_every_poll(engine, pair):
@@ -282,7 +278,7 @@ def test_it_is_logged_on_the_CHANGE_not_on_every_poll(engine, pair):
         for _ in range(5):
             coordinator.poll_once()
 
-    held = [line for line in heard.lines if 'NOT at the broker' in line]
+    held = [line for line in heard.lines if 'not recorded' in line]
     assert len(held) <= 1, f'{len(held)} lines for one unchanged reason'
 
 
