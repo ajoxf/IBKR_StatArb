@@ -1519,6 +1519,13 @@ class Coordinator:
             if result.naked:
                 logging.critical('%s: maker fill left a leg ON: %s',
                                  job.pair_key, result.naked)
+            elif job.source == 'algo':
+                # Nothing went on: the Algo's entry was not a trade. It
+                # gets its signal back rather than waiting for the spread
+                # to stretch all over again.
+                self.algos.entry_unfilled(
+                    job.pair_key, job.side.value,
+                    self.config.get('ALGO_RETRY_SEC', 30.0))
             if getattr(job, 'rearm', False) and not result.naked:
                 # A click at a level that was not filled in time: it goes
                 # back to WORKING at that level, as if just clicked. The

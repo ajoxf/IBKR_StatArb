@@ -142,6 +142,18 @@ DEFAULT_SETTINGS = {
     #: its signal is good now. Nothing filled by then: cancelled, and the
     #: Algo enters again if its signal still holds.
     'ALGO_MAKER_TIMEOUT_SEC': 5.0,
+    #: An Algo ENTRY rests ONE leg as maker and takes the other at market
+    #: as it fills (each fill matched at once), rather than waiting for
+    #: both legs to fill as maker in ALGO_MAKER_TIMEOUT_SEC. False: both
+    #: legs rest, as a click does.
+    'ALGO_MAKER_ONE_LEG': True,
+    #: Which leg rests: 'a', 'b', or 'auto' - the leg whose own bid-ask
+    #: is wider in bps (more saved, a shorter queue).
+    'ALGO_MAKER_LEG': 'auto',
+    #: An Algo entry that went on as nothing (not filled in time) gives
+    #: its signal back: the side stays armed and may enter again after
+    #: this many seconds - not the cooldown, which is for a trade.
+    'ALGO_RETRY_SEC': 30.0,
     #: One leg filled and the other not: the other gets this long to fill
     #: as maker, then what it is missing crosses at market (taker).
     'MAKER_LEG_GAP_SEC': 5.0,

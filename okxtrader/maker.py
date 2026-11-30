@@ -223,6 +223,14 @@ class MakerJob:
         #: slice being worked. One slice is the whole order.
         self.goals = {}
         self.slice = 0
+        #: How long the legs rest as maker before it gives up - what the
+        #: log says it waited (an Algo entry's window, a click's, or a
+        #: slice's).
+        self.window_sec = None
+        #: ONE-LEG entry (an Algo entry with ALGO_MAKER_ONE_LEG): the leg
+        #: that rests as maker ('a' / 'b'); the other is taken at market
+        #: as it fills. None: both legs rest.
+        self.one_leg = None
 
     def to_dict(self, now):
         return {'id': self.id, 'pair': self.pair_key,
@@ -231,6 +239,7 @@ class MakerJob:
                 'source': self.source,
                 'age_sec': round(now - self.started, 1),
                 'legs': [l.to_dict() for l in self.legs.values()],
+                'one_leg': self.one_leg.upper() if self.one_leg else None,
                 'held_at_level': self.held,
                 'slice': self.slice + 1,
                 'slices': len(next(iter(self.goals.values()), [None])),
@@ -324,9 +333,10 @@ class MakerFills:
         # An ALGO entry acts on a signal that is good NOW: its legs rest
         # as maker for ALGO_MAKER_TIMEOUT_SEC (5 s), not the 30 a click
         # at a level gets. 31 s from signal to fill was live, and bad.
-        job.deadline = now + (self._cfg('ALGO_MAKER_TIMEOUT_SEC', 5.0)
-                              if source == 'algo'
-                              else self._cfg('MAKER_TIMEOUT_SEC', 30.0))
+        job.window_sec = (self._cfg('ALGO_MAKER_TIMEOUT_SEC', 5.0)
+                          if source == 'algo'
+                          else self._cfg('MAKER_TIMEOUT_SEC', 30.0))
+        job.deadline = now + job.window_sec
         sides = dict(zip(('a', 'b'), side.leg_sides()))
         for leg in ('a', 'b'):
             job.legs[leg] = MakerLeg(
@@ -334,6 +344,8 @@ class MakerFills:
                 pair.symbol_a if leg == 'a' else pair.symbol_b,
                 sides[leg].value, plan[f'leg_{leg}_lots'],
                 plan[f'leg_{leg}_contract'])
+        if source == 'algo' and self._one_leg_on():
+            return self._start_one_leg(pair, job, md)
         job.goals = self._slice_goals(pair, job)
         for leg in ('a', 'b'):
             job.legs[leg].goal = job.goals[leg][0]
@@ -369,9 +381,152 @@ class MakerFills:
                      job.legs['b'].side, job.legs['b'].price)
         result = ExecutionResult(True, reason=(
             f'both legs resting at the touch as maker — up to '
-            f'{self._cfg("MAKER_TIMEOUT_SEC", 30.0):g}s'))
+            f'{job.window_sec:g}s'))
         result.working = job.id
         return result
+
+    # -- ONE leg as maker, the other taken as it fills -------------------------
+
+    def _one_leg_on(self):
+        value = self.config.get('ALGO_MAKER_ONE_LEG', True)
+        if isinstance(value, str):
+            return value.strip().lower() not in ('0', 'false', 'off', 'no')
+        return bool(value)
+
+    def _maker_leg(self, md):
+        """Which leg an Algo entry rests as maker: ALGO_MAKER_LEG 'a' or
+        'b', or 'auto' - the leg whose own bid-ask is WIDER in bps: more
+        of the spread is saved resting there, and its queue is the
+        shorter one to reach the front of."""
+        choice = str(self._raw('ALGO_MAKER_LEG', 'auto')).strip().lower()
+        if choice in ('a', 'b'):
+            return choice
+        width = {}
+        for k in ('a', 'b'):
+            bid = (md or {}).get(f'leg_{k}_bid')
+            ask = (md or {}).get(f'leg_{k}_ask')
+            width[k] = ((ask - bid) / ((ask + bid) / 2.0)
+                        if bid and ask else -1.0)
+        return 'a' if width['a'] > width['b'] else 'b'
+
+    def _start_one_leg(self, pair, job, md):
+        """Rest the maker leg only. The other leg is not placed: what the
+        maker leg fills is matched on it at market at once, so it is
+        never on alone for more than a poll. No slices: each fill is
+        hedged as it comes, which is what the slices were for."""
+        from .executor import ExecutionResult
+        key = self._maker_leg(md)
+        other = 'b' if key == 'a' else 'a'
+        job.one_leg = key
+        job.goals = {k: [job.legs[k].planned] for k in ('a', 'b')}
+        ml = job.legs[key]
+        target = self._held_targets(pair, job, md, (key,)).get(key)
+        if target is None or not self._rest(pair, job, ml, md, True,
+                                            ml.planned, 0.0, target):
+            return ExecutionResult(False, refused=True, reason=(
+                f'leg {key.upper()} refused: '
+                f'{ml.error or "no price to rest at"}'))
+        self.jobs[pair.key] = job
+        logging.info('%s: maker fill %s %s %g - leg %s resting as maker '
+                     '(%s @ %s), leg %s taken at market as it fills - up to '
+                     '%gs', pair.key, job.id, job.side.value, job.spreads,
+                     key.upper(), ml.side, ml.price, other.upper(),
+                     job.window_sec)
+        result = ExecutionResult(True, reason=(
+            f'leg {key.upper()} resting at the touch as maker, leg '
+            f'{other.upper()} taken at market as it fills — up to '
+            f'{job.window_sec:g}s'))
+        result.working = job.id
+        return result
+
+    def _hedge(self, pair, job, md, now, final=False):
+        """Take at market what the other leg is missing against what the
+        maker leg has filled. False when a market order could not go -
+        the caller falls back to the maker recovery, so nothing is left
+        on alone."""
+        from . import sizing
+        mk = job.legs[job.one_leg]
+        hd = job.legs['b' if job.one_leg == 'a' else 'a']
+        meta = (pair.meta_a if hd.leg == 'a' else pair.meta_b) or {}
+        frac = mk.filled / mk.planned if mk.planned else 0.0
+        missing = hd.planned * frac - hd.filled
+        volume = sizing.round_step(missing, meta.get('volume_step'),
+                                   meta.get('volume_min'), down=not final)
+        if volume <= 0:
+            return True
+        if job.first_fill_at is None:
+            job.first_fill_at = now
+        runner = self._runner(hd)
+        result = None
+        try:
+            result = runner.order(hd.symbol, hd.side, volume,
+                                  comment=f'{TAG}:{hd.leg.upper()}T')
+        except Exception as e:
+            hd.error = f'the market order raised: {e}'
+        got = float((result or {}).get('filled_volume') or 0.0)
+        if got > 0 and (result or {}).get('ticket'):
+            hd.absorb(result['ticket'], {
+                'filled_volume': got, 'price': result.get('price'),
+                'position_tickets': result.get('position_tickets') or [],
+                'still_open': False})
+        logging.info('%s: maker fill %s - leg %s filled %g as maker; took '
+                     '%g lots of leg %s at market (%s)', pair.key, job.id,
+                     mk.leg.upper(), mk.filled, volume, hd.leg.upper(),
+                     'ok' if got > 0 else
+                     (result or {}).get('error') or hd.error or 'refused')
+        return got >= volume - max(1e-12, volume * 1e-6)
+
+    def _step_one_leg(self, pair, job, md, now):
+        mk = job.legs[job.one_leg]
+        resting = self._read(mk)
+        if not self._hedge(pair, job, md, now):
+            self._cancel(pair, mk)
+            job.reason = (f'leg {mk.leg.upper()} filled as maker and the '
+                          f'other leg could not be taken at market')
+            self._begin_recovery(pair, job, md or {}, now)
+            return
+        if self._done_filling(mk):
+            self._hedge(pair, job, md, now, final=True)
+            self._finish(pair, job)
+            return
+        if resting and now < job.deadline:
+            if md and not md.get('guard_reason'):
+                target = self._held_targets(pair, job, md,
+                                            (mk.leg,)).get(mk.leg)
+                if target is not None and self._moved(target, mk.target):
+                    self._amend(mk, target)
+            return
+        if not resting and now < job.deadline and md and \
+                not md.get('guard_reason'):
+            # OKX cancelled the post-only order (it would have crossed):
+            # placed again at the touch, as the two-leg fill does.
+            target = self._held_targets(pair, job, md,
+                                        (mk.leg,)).get(mk.leg)
+            left = mk.planned - mk.filled
+            if target is not None and self._rest(pair, job, mk, md, True,
+                                                 left, 0.0, target):
+                mk.replaced += 1
+                return
+        # Out of time (or the maker leg cannot rest again): stop it, take
+        # whatever its last fills left the other leg missing, and book
+        # what is on - or end cleanly with nothing on.
+        self._cancel(pair, mk)
+        self._read(mk)
+        why = (f'timed out after {job.window_sec:g}s' if now >= job.deadline
+               else f'leg {mk.leg.upper()} could not rest again: '
+                    f'{mk.error or mk.cancel_reason or "refused"}')
+        if mk.filled <= 0:
+            job.reason = f'not filled: {why} — nothing went on'
+            self._fail(pair, job, refused=True)
+            return
+        if not self._hedge(pair, job, md, now, final=True):
+            job.reason = f'{why}; the other leg could not be taken at market'
+            self._begin_recovery(pair, job, md or {}, now)
+            return
+        job.reason = (f'part filled as maker ({mk.filled:g} of '
+                      f'{mk.planned:g} lots of leg {mk.leg.upper()}): {why} '
+                      f'— booked what is on, both legs matched')
+        self._finish(pair, job)
 
     def _slice_goals(self, pair, job):
         """{leg: [cumulative lots after slice 1, 2, ...]}: the order cut
@@ -410,7 +565,8 @@ class MakerFills:
             job.slice += 1
         a.goal, b.goal = goals['a'][job.slice], goals['b'][job.slice]
         job.first_fill_at = None
-        job.deadline = now + self._cfg('MAKER_SLICE_SEC', 10.0)
+        job.window_sec = self._cfg('MAKER_SLICE_SEC', 10.0)
+        job.deadline = now + job.window_sec
         job.phase = 'resting'
         if not md or md.get('guard_reason'):
             # No clean price to rest the next slice on: book what is on.
@@ -612,7 +768,9 @@ class MakerFills:
             return None
         now = self.clock()
         try:
-            if job.phase == 'resting':
+            if job.phase == 'resting' and job.one_leg:
+                self._step_one_leg(pair, job, md, now)
+            elif job.phase == 'resting':
                 self._step_resting(pair, job, md, now)
             if job.phase == 'recovering':
                 self._step_recovering(pair, job, md, now)
@@ -680,8 +838,7 @@ class MakerFills:
         gone_a = not rest_a and not done_a
         gone_b = not rest_b and not done_b
         if gone_a or gone_b or now >= job.deadline:
-            why = ('timed out after '
-                   f'{self._cfg("MAKER_TIMEOUT_SEC", 30.0):g}s'
+            why = (f'timed out after {job.window_sec:g}s'
                    if now >= job.deadline else
                    f'leg {"A" if gone_a else "B"} order was cancelled at OKX')
             self._cancel(pair, a)

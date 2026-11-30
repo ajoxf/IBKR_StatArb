@@ -933,6 +933,20 @@ class AlgoSignal:
         self._entry_live = None
         self._start_cooldown(now)
 
+    def entry_unfilled(self, side, now, pause_sec):
+        """An entry that was ACCEPTED and then went on as nothing - its
+        maker legs were not filled in time. The signal was not spent: the
+        side is armed again, and may enter again after `pause_sec`
+        (shorter than the cooldown, which is for a trade that happened).
+        Whether it still should is judged afresh: if the spread has come
+        back past the window, the next quote disarms it as usual."""
+        self._entry_live = None
+        if side in self._armed:
+            self._armed[side] = True
+            self._streak[side] = 0
+        if pause_sec:
+            self._cooldown_until = now + float(pause_sec)
+
     def exit_failed(self, position_id):
         """An exit that was sent and did not close: report it again, so
         it is retried. The desk paces the retries."""

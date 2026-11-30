@@ -318,6 +318,23 @@ class AlgoDesk:
                 run.entry_z[position_id] = z
             run.pending_z = None
 
+    def entry_unfilled(self, key, side, pause_sec):
+        """This ladder's Algo entry was accepted as maker and ended with
+        NOTHING on: it was not a trade. Not counted against today's
+        limit, the entry's z is dropped, and the signal is handed back
+        (`AlgoSignal.entry_unfilled`)."""
+        run = self._runs.get(key)
+        if run is None:
+            return False
+        run.day['trades'] = max(0, run.day['trades'] - 1)
+        run.pending_z = None
+        run.signal.entry_unfilled(side, self.clock(), pause_sec)
+        logging.info('[ALGO %s] the %s entry went on as nothing - armed '
+                     'again, may enter again in %gs', key,
+                     'H to L' if side == 'SELL' else 'L to H',
+                     float(pause_sec or 0))
+        return True
+
     def exit_retry(self, key, position_id):
         """An exit that was sent and did not close (a take-profit held
         to its level): the Algo may send it again."""

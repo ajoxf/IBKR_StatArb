@@ -762,3 +762,118 @@ def test_a_take_profit_slice_not_filled_books_a_partial_close(desk, closes):
     assert position.closed_at is None
     assert position.leg_a.volume == pytest.approx(2.0)
     assert not any(f['execType'] == 'T' for f in desk.sim.fills)
+
+
+# -- an Algo entry: ONE leg as maker, the other taken as it fills ------------
+
+
+def _algo_start(desk, spreads=1, side=SpreadSide.BUY):
+    started = desk.maker.start(desk.pair, side, desk.md(), spreads,
+                               source='algo')
+    return started, desk.maker.jobs.get(desk.pair.key)
+
+
+def test_an_algo_entry_rests_only_the_wider_leg(desk):
+    md = desk.md()
+    width = {k: (md[f'leg_{k}_ask'] - md[f'leg_{k}_bid'])
+             / ((md[f'leg_{k}_ask'] + md[f'leg_{k}_bid']) / 2)
+             for k in ('a', 'b')}
+    started, job = _algo_start(desk)
+    assert started.ok and job.one_leg == max(width, key=width.get)
+    live = _live(desk.sim)
+    assert len(live) == 1 and live[0]['ordType'] == 'post_only'
+    assert live[0]['instId'] == job.legs[job.one_leg].symbol
+    other = 'b' if job.one_leg == 'a' else 'a'
+    assert job.legs[other].live is None and job.legs[other].filled == 0
+    assert 'taken at market as it fills' in started.reason
+    assert 'up to 5s' in started.reason
+
+
+def test_the_maker_leg_filling_takes_the_other_at_once_and_books(desk):
+    _started, job = _algo_start(desk)
+    key = job.one_leg
+    desk.fill(key)
+    desk.tick()
+    assert desk.done and desk.done[0].ok
+    position = desk.done[0].position
+    assert position.leg_a.volume == pytest.approx(1.0)
+    assert position.leg_b.volume == pytest.approx(2.0)
+    kinds = {f['instId']: f['execType'] for f in desk.sim.fills}
+    assert kinds[job.legs[key].symbol] == 'M'          # the maker leg
+    other = 'b' if key == 'a' else 'a'
+    assert kinds[job.legs[other].symbol] == 'T'        # taken
+    assert _live(desk.sim) == []
+
+
+def test_a_part_fill_is_matched_at_once_and_the_rest_keeps_resting(desk):
+    _started, job = _algo_start(desk, spreads=2)
+    key = job.one_leg
+    other = 'b' if key == 'a' else 'a'
+    desk.fill(key, part=0.5)
+    desk.tick()
+    assert not desk.done                       # still working the rest
+    mk, hd = job.legs[key], job.legs[other]
+    assert hd.filled / hd.planned == pytest.approx(mk.filled / mk.planned)
+    assert mk.live is not None                 # the rest still rests
+    for _ in range(5):
+        desk.tick()                            # out of its 5 s
+    [result] = desk.done
+    assert result.ok and 'part filled as maker' in result.reason
+    position = result.position
+    assert position.leg_a.volume == pytest.approx(1.0)
+    assert position.leg_b.volume == pytest.approx(2.0)
+    assert _live(desk.sim) == []
+
+
+def test_an_algo_entry_not_filled_says_its_own_five_seconds(desk, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    _algo_start(desk)
+    for _ in range(6):
+        desk.tick()
+    [result] = desk.done
+    assert not result.ok and result.refused
+    assert 'timed out after 5s' in result.reason
+    assert not any('30s' in r.getMessage() for r in caplog.records)
+    assert _live(desk.sim) == [] and desk.sim.positions == {}
+
+
+def test_the_maker_leg_can_be_chosen(desk):
+    desk.maker.config.settings['ALGO_MAKER_LEG'] = 'a'
+    _started, job = _algo_start(desk)
+    assert job.one_leg == 'a'
+    desk.maker.config.settings['ALGO_MAKER_LEG'] = 'auto'
+
+
+def test_CONTROL_one_leg_off_rests_both_legs_and_says_five_seconds(
+        desk, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    desk.maker.config.settings['ALGO_MAKER_ONE_LEG'] = False
+    try:
+        started, job = _algo_start(desk)
+        assert job.one_leg is None and len(_live(desk.sim)) == 2
+        assert 'up to 5s' in started.reason
+        for _ in range(6):
+            desk.tick()
+        assert 'timed out after 5s' in desk.done[0].reason
+    finally:
+        desk.maker.config.settings['ALGO_MAKER_ONE_LEG'] = True
+
+
+def test_CONTROL_a_click_still_rests_both_legs(desk):
+    desk.maker.start(desk.pair, SpreadSide.BUY, desk.md(), 1)
+    assert desk.maker.jobs[desk.pair.key].one_leg is None
+    assert len(_live(desk.sim)) == 2
+
+
+def test_if_the_taken_leg_cannot_go_recovery_covers_it(desk):
+    _started, job = _algo_start(desk)
+    key = job.one_leg
+    desk.leg.order = lambda *a, **k: {'ok': False, 'filled_volume': 0.0,
+                                      'error': 'refused'}
+    desk.fill(key)
+    desk.tick()
+    job = desk.maker.jobs[desk.pair.key]
+    assert job.phase == 'recovering'
+    assert job.recovery['leg'] == ('b' if key == 'a' else 'a')
