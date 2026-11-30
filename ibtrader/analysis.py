@@ -760,7 +760,7 @@ def _liquidity(kinds):
 
 
 def trade_fees(positions, fills):
-    """THE FEES OKX ACTUALLY CHARGED, per trade: {position id: {'fills'
+    """THE FEES IBKR ACTUALLY CHARGED, per trade: {position id: {'fills'
     (maker / taker per leg and end), 'maker', 'taker' (their cost, a
     rebate negative), 'n_maker', 'n_taker', 'priced', 'complete' (fills
     seen at both ends of both legs)}}.
@@ -877,10 +877,10 @@ def _bills_by_order(bills):
 
 
 def ledger_cost(detail, by_order):
-    """A trade's fees as OKX's LEDGER charged them: every bill of every
+    """A trade's fees as IBKR's LEDGER charged them: every bill of every
     order its fills came from. (cost, bills, complete, short) -
     COMPLETE only when, order by order, the ledger accounts for the
-    fees the fills of that order carry (within 5 cents or 5 %: OKX's
+    fees the fills of that order carry (within 5 cents or 5 %: IBKR's
     own rounding moves cents, a ledger read with holes in it moves
     dollars and is never taken over the fills). `short`: the orders it falls short on, with both figures."""
     by_fill_order = {}
@@ -906,15 +906,15 @@ def ledger_cost(detail, by_order):
     return round(cost, 6), list(found.values()), not short, short
 
 
-def with_okx_fees(positions, fills, bills=None):
+def with_ibkr_fees(positions, fills, bills=None):
     """The positions with each closed trade's NET P&L worked out from the
-    fees OKX ACTUALLY CHARGED - the gross move, from the fill prices,
+    fees IBKR ACTUALLY CHARGED - the gross move, from the fill prices,
     less those fees - wherever its fills are on record at both ends of
     both legs. Otherwise the desk's own (the fee estimated at the
     account's rates) stands. Copies; the record is not touched.
 
     Every figure built after this - the journal, the summary, the
-    drawdown, both reports - is then on OKX's fees."""
+    drawdown, both reports - is then on IBKR's fees."""
     fees = trade_fees(positions, fills)
     by_order = _bills_by_order(bills)
     out = []
@@ -925,25 +925,25 @@ def with_okx_fees(positions, fills, bills=None):
         if row.get('closed_at') is None or gross is None:
             out.append(row)
             continue
-        # OKX's LEDGER first - the record the account's balance is built
-        # from - then OKX's fills; else the desk's estimate stands.
+        # IBKR's LEDGER first - the record the account's balance is built
+        # from - then the recorded fills; else the desk's estimate stands.
         cost, _bills, complete, _short = ledger_cost(got.get('detail'),
                                                      by_order)
         if got.get('complete') and complete:
             row['desk_pnl'] = row.get('realized_pnl')
             row['realized_pnl'] = gross - cost
-            row['fees_from'] = 'OKX ledger'
+            row['fees_from'] = 'broker ledger'
         elif got.get('complete'):
             row['desk_pnl'] = row.get('realized_pnl')
             row['realized_pnl'] = gross - (got['maker'] + got['taker'])
-            row['fees_from'] = 'OKX'
+            row['fees_from'] = 'IBKR'
         out.append(row)
     return out
 
 
 def attach_fills(journal, positions, fills, bills=None):
-    """MAKER OR TAKER, and THE FEES, per trade - from OKX's own fills
-    (`trade_fees`): per leg and end, whether OKX filled it as maker
+    """MAKER OR TAKER, and THE FEES, per trade - from the recorded fills
+    (`trade_fees`): per leg and end, whether recorded filled it as maker
     ('M'), taker ('T') or both ('M+T'), and the fees it charged, split
     maker / taker. A trade whose fills are not in the journal keeps the
     desk's own estimate (`fees`), said as one (`fees_source`). Then the
@@ -969,19 +969,19 @@ def attach_fills(journal, positions, fills, bills=None):
         notional = row.get('notional')
         row['maker_fills'], row['taker_fills'] = n_maker, n_taker
         if priced:
-            row['okx_fees'] = round(maker + taker, 4)
+            row['ibkr_fees'] = round(maker + taker, 4)
             row['maker_fees'] = round(maker, 4)
             row['taker_fees'] = round(taker, 4)
-            row['fee'] = row['okx_fees']
-            row['fees_source'] = 'OKX'
+            row['fee'] = row['ibkr_fees']
+            row['fees_source'] = 'IBKR'
         else:
-            row['okx_fees'] = row['maker_fees'] = row['taker_fees'] = None
+            row['ibkr_fees'] = row['maker_fees'] = row['taker_fees'] = None
             row['fee'] = row.get('fees')
             row['fees_source'] = None if row['fee'] is None else 'estimate'
         # THE CHECK: fees in basis points of both legs' notional. Both
         # ends at maker on each leg is 2 x the maker rate; at taker,
-        # 2 x the taker rate (4 and 10 bp at OKX's 2 / 5 bp).
-        # OKX'S LEDGER, where it has every order of the trade: ITS fee is
+        # 2 x the taker rate (4 and 10 bp at IBKR's 2 / 5 bp).
+        # IBKR'S LEDGER, where it has every order of the trade: ITS fee is
         # the trade's fee - what the account was actually charged.
         if bills is not None and got.get('complete'):
             cost, matched, complete, short = ledger_cost(got.get('detail'),
@@ -990,7 +990,7 @@ def attach_fills(journal, positions, fills, bills=None):
             if complete:
                 row['fills_fees'] = row['fee']
                 row['fee'] = round(cost, 4)
-                row['fees_source'] = 'OKX ledger'
+                row['fees_source'] = 'broker ledger'
                 ledger_used.update(b.get('bill_id') for b in matched)
         row['fees_bp_notional'] = (round(row['fee'] / notional * 1e4, 2)
                                    if row.get('fee') is not None and notional
@@ -1017,10 +1017,10 @@ def attach_fills(journal, positions, fills, bills=None):
         if row.get('fee') is not None:
             running += row['fee']
             tally['trades'] += 1
-            if row['fees_source'] in ('OKX', 'OKX ledger'):
+            if row['fees_source'] in ('IBKR', 'broker ledger'):
                 tally['measured'] += 1
                 tally['ledger'] = tally.get('ledger', 0) + (
-                    row['fees_source'] == 'OKX ledger')
+                    row['fees_source'] == 'broker ledger')
                 tally['maker_fees'] += row['maker_fees']
                 tally['taker_fees'] += row['taker_fees']
             else:
@@ -1037,10 +1037,10 @@ def attach_fills(journal, positions, fills, bills=None):
     tally['maker_fees'] = round(tally['maker_fees'], 2)
     tally['taker_fees'] = round(tally['taker_fees'], 2)
     if bills is not None:
-        # THE PERIOD AGAINST THE LEDGER: every trading fee OKX charged
+        # THE PERIOD AGAINST THE LEDGER: every trading fee IBKR charged
         # the account over the period, and how much of it the journal's
         # trades account for. The rest is orders that belong to no desk
-        # trade - a click in the OKX app, a trade still open.
+        # trade - a click in the IBKR app, a trade still open.
         trade_bills = [b for b in bills if str(b.get('type')) == '2'
                        and b.get('fee') is not None]
         period = sum(-float(b['fee']) for b in trade_bills)
@@ -1053,16 +1053,16 @@ def attach_fills(journal, positions, fills, bills=None):
 
 
 def attach_bills(journal, bills):
-    """OKX'S OWN LEDGER beside each trade: the fees its bills charged
+    """IBKR'S OWN LEDGER beside each trade: the fees its bills charged
     (the check on the fills' figure) and the ACCOUNT BALANCE after its
-    last fill - OKX's own `bal`, so the last one is what the account
+    last fill - IBKR's own `bal`, so the last one is what the account
     shows.
 
-    Matched by ORDER: OKX writes a bill per order fill-event, and one
+    Matched by ORDER: IBKR writes a bill per order fill-event, and one
     bill can carry several fills of the same order (a taker sweeping
     many makers, a resting order filled in pieces). So a trade's bills
     are every bill of every order its fills came from - matching fill by
-    fill found only some of them. A fill's own bill, where OKX wrote one
+    fill found only some of them. A fill's own bill, where IBKR wrote one
     for it alone, is shown beside it. Returns {'opening', 'latest',
     'latest_at', 'bills'}."""
     by_trade, by_order = {}, {}
@@ -1146,8 +1146,8 @@ def attach_bills(journal, bills):
 
 
 def reconcile_balance(account, live, ledger=None):
-    """THE CHECK: the journal's last account balance - OKX's own ledger
-    - against the balance OKX reports for the account NOW. `live`:
+    """THE CHECK: the journal's last account balance - IBKR's own ledger
+    - against the balance IBKR reports for the account NOW. `live`:
     {account: {'balance' (cash), 'equity', 'profit' (open P&L)}}.
     The two are the same cash figure; a gap is a bill not yet read (the
     ledger is read once a minute) or money that moved outside the
@@ -1164,11 +1164,11 @@ def reconcile_balance(account, live, ledger=None):
     gap = round(cash - account['latest'], 2)
     # EQUITY is the whole account in USD - every currency held, and the
     # open P&L - so it is not the USDT cash: the rest is said.
-    return {'ledger': account['latest'], 'okx_balance': cash,
-            'okx_equity': equity, 'okx_open_pnl': open_pnl,
+    return {'ledger': account['latest'], 'ibkr_balance': cash,
+            'ibkr_equity': equity, 'ibkr_open_pnl': open_pnl,
             'other_assets': round(equity - cash - open_pnl, 2),
             'after_last_trade': account.get('after_last_trade') or {},
-            # When OKX's last entry was, and how the desk's last read of
+            # When IBKR's last entry was, and how the desk's last read of
             # the ledger went: a stale entry or a refusal is the gap.
             'last_entry_at': account.get('latest_at'),
             'read_at': (ledger or {}).get('read_at'),
@@ -1466,11 +1466,11 @@ def notional_traded(fills, sizes, now, date=None, date_ms=None):
             'total': total}
 
 
-def okx_exit(position, fills_by_leg):
-    """A CLOSED position as OKX filled it, leg by leg, from its own fills:
+def ibkr_exit(position, fills_by_leg):
+    """A CLOSED position as recorded filled it, leg by leg, from its own fills:
     the average open and close price, THIS trade's P&L on them (before
-    fees; `okx_booked` is OKX's own figure, against its average entry
-    when more than one trade is on), the fees OKX charged (open and close, maker and
+    fees; `ibkr_booked` is IBKR's own figure, against its average entry
+    when more than one trade is on), the fees entered for Orient (open and close, maker and
     taker), and whether every contract opened has been closed on record
     - `complete`. `fills_by_leg`: {'leg_a': [fill rows], 'leg_b': ...}."""
     legs, complete = {}, True
@@ -1485,7 +1485,7 @@ def okx_exit(position, fills_by_leg):
                                        float(r.get('price') or 0)
                                        for r in mine) / vol) if vol else None
         # THIS TRADE'S OWN P&L: its own closing fills against its own
-        # opening fills. Not OKX's fillPnl - OKX holds one position per
+        # opening fills. Not IBKR's fillPnl - IBKR holds one position per
         # instrument and side, so with two trades on it books a close
         # against the AVERAGE entry of both: a take-profit on the second
         # trade reads there as a loss when the first entered worse.
@@ -1500,8 +1500,8 @@ def okx_exit(position, fills_by_leg):
                                  out['close_volume'] * size * sign, 6)
         else:
             out['gross'] = None
-        # What OKX booked on the closing fills (against its average).
-        out['okx_booked'] = round(sum(float(r.get('profit') or 0)
+        # What IBKR booked on the closing fills (against its average).
+        out['ibkr_booked'] = round(sum(float(r.get('profit') or 0)
                                       for r in rows
                                       if r.get('entry') == 'close'), 6)
         out['fees'] = round(-sum(float(r.get('fee') or 0) for r in rows), 6)
@@ -1519,7 +1519,7 @@ def okx_exit(position, fills_by_leg):
     fees = round(sum(l['fees'] for l in legs.values()), 6)
     return {'legs': legs, 'gross': gross, 'fees': fees,
             'net': round(gross - fees, 6), 'complete': complete,
-            'okx_booked': round(sum(l['okx_booked'] for l in legs.values()),
+            'ibkr_booked': round(sum(l['ibkr_booked'] for l in legs.values()),
                                 6),
             'maker': sum(l['maker'] for l in legs.values()),
             'taker': sum(l['taker'] for l in legs.values())}

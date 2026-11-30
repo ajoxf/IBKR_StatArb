@@ -1,7 +1,7 @@
 """The Interactive Brokers PRICE module - the one module that imports the
 IB library (`ib_async`), and it reads prices and contracts only.
 
-It stands where W3's OKX broker and stream stood, for PRICES ONLY. It
+It stands where W3's exchange broker and stream stood, for PRICES ONLY. It
 connects to IB Gateway (the default) or TWS on this machine, READ-ONLY
 (`readonly=True`, and no orders or positions fetched at start), and
 `tests/test_no_order_path.py` fails the build if any order call appears

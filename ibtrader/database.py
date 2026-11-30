@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS fills (
 
 CREATE INDEX IF NOT EXISTS fills_time ON fills (broker_time_ms);
 
--- OKX'S OWN ACCOUNT LEDGER: every change to the trading account's
+-- IBKR'S OWN ACCOUNT LEDGER: every change to the trading account's
 -- balance - each fill's P&L and fee, funding, transfers - with the
 -- balance AFTER it. The one record that tallies with the account to the
 -- cent: a trade's fees are its bills' fees, and the account's running
@@ -666,7 +666,7 @@ class Store:
 
     def ticket_fills(self, account, tickets):
         """Every fill - opening and closing - of these position tickets,
-        oldest first: what OKX itself filled the position at."""
+        oldest first: what IBKR itself filled the position at."""
         tickets = [str(t) for t in tickets or ()]
         if not account or not tickets:
             return []
@@ -835,7 +835,7 @@ class Store:
         return out
 
     def record_bills(self, account, rows):
-        """OKX's account bills, as `OKXBroker.account_bills` reads them.
+        """IBKR's account bills, as `IBKRBroker.account_bills` reads them.
         Idempotent by bill id."""
         written = 0
         with self._connect() as connection:

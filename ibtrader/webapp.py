@@ -240,7 +240,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             logging.error('the fills could not be read: %s', e)
             return []
 
-    def okx_net(db, positions, now):
+    def ibkr_net(db, positions, now):
         """(positions, their recorded fills, no ledger). A recorded trade
         is net of the commission and fees ENTERED for its pair; there is
         no broker ledger to re-price it from."""
@@ -713,8 +713,8 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         now = time.time()
         start = None if days <= 0 else now - days * 86400.0
         positions = db.positions_between(start, None, pair_key=pair_key)
-        # Net P&L on the fees OKX actually charged.
-        positions, fills, bills = okx_net(db, positions, now)
+        # Net P&L on the fees entered for Orient.
+        positions, fills, bills = ibkr_net(db, positions, now)
         events = db.events_between(('algo_signal', 'algo_order'), start)
         if pair_key:
             events = [e for e in events if e.get('pair_key') == pair_key]
@@ -773,7 +773,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                 pair_key=pair_key)
                 if p.get('closed_at') is not None
                 and (start is None or p['closed_at'] >= start)]
-            closed, _fills, _bills = okx_net(db, closed, now)
+            closed, _fills, _bills = ibkr_net(db, closed, now)
             # The CLIENT sees the track record only: the testing period
             # is not theirs to be shown.
             since = track_record_since(raw)
@@ -864,8 +864,8 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         now = time.time()
         start = None if days <= 0 else now - days * 86400.0
         positions = db.positions_between(start, None, pair_key=pair_key)
-        # Net P&L on the fees OKX actually charged.
-        positions, fills, bills = okx_net(db, positions, now)
+        # Net P&L on the fees entered for Orient.
+        positions, fills, bills = ibkr_net(db, positions, now)
         events = db.events_between(('algo_signal', 'algo_order'), start)
         if pair_key:
             events = [e for e in events if e.get('pair_key') == pair_key]
@@ -1017,17 +1017,17 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             except Exception as e:                # a journal mid-write
                 logging.error('closing price of %s: %s', position_id, e)
                 exits[leg] = None
-        # WHAT OKX FILLED: each leg's own fills, open and close - the
+        # WHAT IBKR FILLED: each leg's own fills, open and close - the
         # prices, P&L and fees the exit message reports.
-        okx = None
+        ibkr = None
         try:
-            okx = analysis.okx_exit(row, {
+            ibkr = analysis.ibkr_exit(row, {
                 leg: db.ticket_fills((row.get(leg) or {}).get('account'),
                                      (row.get(leg) or {})
                                      .get('position_tickets'))
                 for leg in ('leg_a', 'leg_b')})
         except Exception as e:                    # a journal mid-write
-            logging.error('OKX fills of %s: %s', position_id, e)
+            logging.error('recorded fills of %s: %s', position_id, e)
         opened = row.get('opened_at') or 0
         events = [e for e in db.events_between(
             ('algo_signal', 'algo_order'), opened - 120.0,
@@ -1035,7 +1035,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             if e.get('pair_key') == row.get('pair_key')]
         entry_z, exit_z = analysis.algo_z(events)
         return jsonify({'ok': True, 'position': row, 'exit_prices': exits,
-                        'okx': okx,
+                        'ibkr': ibkr,
                         'entry_z': entry_z.get(position_id),
                         'exit_z': exit_z.get(position_id)})
 

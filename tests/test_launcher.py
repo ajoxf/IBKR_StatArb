@@ -64,7 +64,7 @@ def test_only_what_the_engine_reads_at_startup_triggers_a_restart(workdir):
     reason; not restarting for a symbol change would leave the engine
     trading the wrong instrument."""
     config = {
-        'accounts': {'a': {'exchange': 'okx', 'demo': True}},
+        'accounts': {'a': {'exchange': 'ibkr', 'demo': True}},
         'pairs': {'X|Y': {'leg_a': {'account': 'a', 'symbol': 'X'},
                           'hedge_ratio': 1.0, 'enabled': True,
                           'increment': 0.01}},
@@ -91,7 +91,7 @@ def test_a_new_account_is_a_restart_because_the_engine_cannot_see_it(workdir):
     empty = start.engine_fingerprint('config.json')
 
     (workdir / 'config.json').write_text(
-        json.dumps({'accounts': {'a': {'exchange': 'okx', 'demo': True}},
+        json.dumps({'accounts': {'a': {'exchange': 'ibkr', 'demo': True}},
                     'pairs': {}}), encoding='utf-8')
 
     assert start.engine_fingerprint('config.json') != empty
@@ -168,12 +168,12 @@ def test_no_account_starts_nothing_and_is_not_a_crash(workdir, monkeypatch):
     assert FakeChild.started == []
 
 
-def test_an_okx_account_starts_the_engine_and_nothing_else(workdir,
+def test_an_ibkr_account_starts_the_engine_and_nothing_else(workdir,
                                                              monkeypatch):
-    """OKX is a REST API the coordinator talks to directly: there is no
+    """IBKR is a REST API the coordinator talks to directly: there is no
     terminal to host, so no leg runner — just the coordinator."""
     (workdir / 'config.json').write_text(
-        json.dumps({'accounts': {'okx': {'exchange': 'okx'}}, 'pairs': {}}),
+        json.dumps({'accounts': {'ibkr': {'exchange': 'ibkr'}}, 'pairs': {}}),
         encoding='utf-8')
     FakeChild.started = []
     monkeypatch.setattr(start, 'Child', FakeChild)

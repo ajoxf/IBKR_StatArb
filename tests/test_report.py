@@ -156,7 +156,7 @@ def test_without_capital_the_client_report_says_so():
 
 
 def _full(units=34.107, n=12):
-    """A realistic period: maker / taker fills and fees from OKX, the
+    """A realistic period: maker / taker fills and fees from IBKR, the
     extremes of every trade, the account balance as the capital."""
     rows, fills, deal = [], [], 0
     for i in range(n):
@@ -166,7 +166,7 @@ def _full(units=34.107, n=12):
             for end in ('open', 'close'):
                 deal += 1
                 kind = 'taker' if deal % 4 == 0 else 'maker'
-                fills.append({'deal_id': str(deal), 'account': 'okx',
+                fills.append({'deal_id': str(deal), 'account': 'ibkr',
                               'position_ticket': str(tk), 'entry': end,
                               'order_type': kind,
                               'fee': -3.4 if kind == 'maker' else -8.5})
@@ -188,11 +188,11 @@ def _full(units=34.107, n=12):
     body['summary']['capital_source'] = 'balance'
     body['fee_tally'] = analysis.attach_fills(body['journal'], rows, fills)
     analysis.number_trades(body, {f'p{i}': 40 + i for i in range(n)})
-    # OKX's ledger: each fill's bill, with the balance after it.
+    # the broker ledger: each fill's bill, with the balance after it.
     bal, bills = 3655.44 * (units / 34.107), []
     for f in fills:
         bal += -f['fee']
-        bills.append({'account': 'okx', 'bill_id': f['deal_id'],
+        bills.append({'account': 'ibkr', 'bill_id': f['deal_id'],
                       'ts_ms': int(f['deal_id']), 'inst_id': None,
                       'trade_id': f['deal_id'], 'fee': f['fee'],
                       'bal': round(bal, 2), 'bal_chg': -f['fee']})
@@ -409,12 +409,12 @@ def test_the_client_report_counts_trades_by_close_on_the_capital_set(
     assert '+8.23%' not in bare and '$3,500.00' not in bare
 
 
-def test_the_report_carries_the_okx_accounts_balance_after_each_trade():
+def test_the_report_carries_the_ibkr_accounts_balance_after_each_trade():
     body = _full()
     page = report.render(body, {'ethbtc': 'ETH vs BTC'}, 7, None,
                          1_700_100_000)
     assert '<th>Account</th>' in page and '<td class="acct">$' in page
-    assert 'OKX account: opening' in page
+    assert 'IBKR account: opening' in page
     hidden = report.render(body, {'ethbtc': 'ETH vs BTC'}, 7, None,
                            1_700_100_000, pnl='hide')
     assert '<th>Account</th>' not in hidden
@@ -423,13 +423,13 @@ def test_the_report_carries_the_okx_accounts_balance_after_each_trade():
 def test_the_report_carries_the_volume_opening_and_closing_apart():
     body = _full()
     now = 1_800_000_000.0
-    deals = [{'account': 'okx', 'symbol': 'BTC-USDT-SWAP', 'entry': end,
+    deals = [{'account': 'ibkr', 'symbol': 'BTC-USDT-SWAP', 'entry': end,
               'volume': 69.46, 'price': price, 'pair_key': 'ethbtc',
               'leg': 'A', 'broker_time_ms': int((now - 600) * 1000),
               'server_offset_s': 0}
              for end, price in (('open', 60554.0), ('close', 60524.8))]
     body['volume'] = analysis.notional_traded(
-        deals, {('okx', 'BTC-USDT-SWAP'): 0.01}, now, date='period',
+        deals, {('ibkr', 'BTC-USDT-SWAP'): 0.01}, now, date='period',
         date_ms=(int((now - 3600) * 1000), int(now * 1000)))['total']['date']
     body['volume']['window'] = (now - 7 * 86400, now)
     page = report.render(body, {'ethbtc': 'ETH vs BTC'}, 7, None, now)

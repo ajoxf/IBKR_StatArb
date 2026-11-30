@@ -534,8 +534,8 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
         fee = t.get('fee', t.get('fees'))
         if fee is None:
             return DASH
-        # ~ : the desk's estimate, where OKX's fills are not recorded.
-        return ('' if str(t.get('fees_source', 'OKX')).startswith('OKX')
+        # ~ : the desk's estimate, where the recorded fills are not recorded.
+        return ('' if str(t.get('fees_source', 'IBKR')).startswith('IBKR')
                 or pnl != 'show' else '~') + cash(fee, sign=False)
 
     def jcash(x, sign=True):
@@ -620,14 +620,14 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
     acct = body.get('account') or {}
     account_line = ''
     if acct.get('opening') is not None and not hide:
-        account_line = (f' · OKX account: opening '
+        account_line = (f' · IBKR account: opening '
                         f'{cash(acct["opening"], sign=False)} → now '
                         f'{cash(acct.get("latest"), sign=False)} '
-                        f'(OKX’s ledger)')
+                        f'(the broker ledger)')
         rec = acct.get('reconcile') or {}
         if rec:
-            account_line += (f' · balance check: OKX now '
-                             f'{cash(rec.get("okx_balance"), sign=False)} '
+            account_line += (f' · balance check: IBKR now '
+                             f'{cash(rec.get("ibkr_balance"), sign=False)} '
                              + ('✓' if rec.get('ok') else
                                 f'({cash(rec.get("gap"))} apart)'))
     tally = body.get('fee_tally') or {}
@@ -665,7 +665,7 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
                          '% of fills maker')
         if tally.get('estimated') and not hide:
             parts.append(f'{tally["estimated"]} trade(s) estimated (~): '
-                         'their OKX fills are not on record')
+                         'their recorded fills are not on record')
         fee_line = '<p class="tally">' + ' · '.join(parts) + '</p>'
 
     def share(value, base):
@@ -764,7 +764,7 @@ for the colours.</span></div>
 <main>
 <header class="head">
   <div class="brand">{logo}<div><div class="desk">{_e(desk_name)}</div>
-  <h1>Trading Report</h1><div class="sub">ETH vs BTC spread desk · OKX</div></div></div>
+  <h1>Trading Report</h1><div class="sub">ETH vs BTC spread desk · IBKR</div></div></div>
   <div class="meta">{meta_html}</div>
 </header>
 {testing}<section class="tiles">{tiles}</section>
@@ -782,9 +782,9 @@ trade(s), newest first{account_line}</small></h2>{journal}{fee_line}</section>
 {volume}
 {excursion}
 <footer class="notes"><b>Net P&amp;L</b> is after every fee. <b>Fills</b>:
-how OKX filled leg A / leg B at the entry and the exit (M maker, T taker).
-<b>Fees</b>: what OKX charged on the trade’s fills. <b>Account</b>: the
-OKX account’s balance after the trade’s last fill, from OKX’s own ledger
+how recorded filled leg A / leg B at the entry and the exit (M maker, T taker).
+<b>Fees</b>: what IBKR charged on the trade’s fills. <b>Account</b>: the
+IBKR account’s balance after the trade’s last fill, from IBKR’s own ledger
 (funding and transfers included). <b>Fees % of gross</b>:
 the fees as a share of what the spread move made (a dash where the move
 lost). <b>On margin</b>:

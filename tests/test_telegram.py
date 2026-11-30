@@ -588,7 +588,8 @@ def test_the_dashboard_says_whether_ibkr_is_connected(bot):
     text = bot.api.texts()[-1]
     assert 'IBKR (main)</b>  <code>CONNECTED' in text
     assert 'IBKR (backup)</b>  <code>DISCONNECTED' in text
-    for gone in ('OKX', 'BTC.D', 'funding'):
+    # No crypto exchange, no BTC dominance, no perp funding.
+    for gone in ('BTC.D', 'funding', 'perp'):
         assert gone not in text
 
 
@@ -1140,7 +1141,7 @@ def test_a_trade_exit_says_when_its_close_was_recorded():
     text = tg.trade_exit_text(record, 'ETH vs BTC')
     in_order(text, ['Recorded at</b>  <code>' + tg.stamp_ms(1060.0),
                     'Closed at</b>  <code>' + tg.stamp_ms(1062.25)])
-    assert 'Latency' not in text and 'OKX' not in text
+    assert 'Latency' not in text and 'IBKR' not in text
     # No TT fill entered: slippage is unmeasured, not zero.
     assert 'Slippage</b>  <code>in — / out —' in text
     assert '-1.5000 -&gt; -0.0500' in text

@@ -127,8 +127,8 @@ def test_the_same_currency_as_the_account_is_not_warned_about():
     assert currency_check(checklist)['status'] == PASS
 
 
-def test_usdt_legs_on_an_okx_account_shown_in_usd_are_not_warned_about():
-    """OKX states every account's equity in USD. A USDT ladder beside it
+def test_usdt_legs_on_an_ibkr_account_shown_in_usd_are_not_warned_about():
+    """IBKR states every account's equity in USD. A USDT ladder beside it
     is the same money to within the peg - a warning there is noise a
     trader learns to ignore."""
     checklist = diagnostics.Checklist()
@@ -159,7 +159,7 @@ def test_a_stale_beta_names_the_beta_to_take_and_the_button():
                currency='USDT'))
     spread = [c for c in checklist.checks if c['name'] == 'Spread'][0]
     assert spread['status'] == FAIL
-    assert 'Read both legs from OKX' in spread['fix'][0]
+    assert 'Read both legs from IBKR' in spread['fix'][0]
     assert '0.028' in spread['fix'][0]
 
 

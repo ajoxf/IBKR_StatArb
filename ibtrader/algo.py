@@ -216,9 +216,9 @@ DEFAULT_PARAMS = {
     #: keypad cannot resize the Algo by accident.
     'algo_qty': 1.0,
     #: How ONE Algo trade is sized: QTY (the number above) or MARGIN -
-    #: the TOTAL margin the trade may tie up at OKX, both legs together,
+    #: the TOTAL margin the trade may tie up at Orient, both legs together,
     #: split between the legs by beta. In MARGIN the desk works out the
-    #: Qty from it on every poll (live prices and OKX's leverage), and
+    #: Qty from it on every poll (live prices and the leverage), and
     #: everything that reads the Algo's Qty reads that one.
     'algo_size_by': 'QTY',
     'algo_margin': 0.0,

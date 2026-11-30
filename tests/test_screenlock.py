@@ -302,10 +302,12 @@ def test_control_the_pane_learns_only_whether_a_pin_exists():
 #     - which is what printed real money as nothing.
 
 
-def test_the_reconciler_never_rounds_a_real_volume_away_to_zero():
+def test_a_volume_is_never_rounded_away_to_zero():
+    """(W3's Reconciler tab is gone with the broker book; the rule
+    stays for every volume cell left.)"""
     assert 'fmt(row.volume, 2)' not in APP_JS, 'two decimals hides 0.001'
-    assert APP_JS.count('qty(row.volume)') == 2, (
-        'both volume cells on the Reconciler tab must go through qty()')
+    assert APP_JS.count('qty(row.volume)') >= 1, (
+        'a volume cell must go through qty()')
 
 
 def test_control_the_formatter_it_uses_really_does_keep_the_digits():

@@ -342,8 +342,8 @@ def test_the_account_ledger_is_kept_by_bill_id(tmp_path):
     rows = [{'billId': 'b1', 'ts': '1000', 'type': '2', 'instId': 'BTC',
              'balChg': '-0.2', 'bal': '3499.8', 'fee': '-0.2',
              'tradeId': 't1'}]
-    assert store.record_bills('okx', rows) == 1
-    store.record_bills('okx', rows)                   # again: no double
+    assert store.record_bills('ibkr', rows) == 1
+    store.record_bills('ibkr', rows)                   # again: no double
     [bill] = store.bills()
     assert bill['bal'] == 3499.8 and bill['trade_id'] == 't1'
     assert bill['fee'] == -0.2 and bill['ts_ms'] == 1000

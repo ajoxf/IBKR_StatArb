@@ -24,7 +24,7 @@ from . import hedgeratio, sizing
 PASS, WARN, FAIL, INFO = 'PASS', 'WARN', 'FAIL', 'INFO'
 _RANK = {PASS: 0, INFO: 0, WARN: 1, FAIL: 2}
 
-#: Dollars and the dollar stablecoins OKX quotes in: one money here.
+#: Dollars and the dollar stablecoins IBKR quotes in: one money here.
 USD_LIKE = {'USD', 'USDT', 'USDC'}
 
 
@@ -74,15 +74,15 @@ def check_symbol(checklist, scope, report, role=None):
                   report.get('description') or report['symbol'])
 
     if not report.get('visible'):
-        checklist.add(scope, f'{label} listed on OKX', WARN,
-                      'hidden — an instrument OKX is not quoting '
+        checklist.add(scope, f'{label} listed on IBKR', WARN,
+                      'hidden — an instrument IBKR is not quoting '
                       'answers with the last price it happened to have, '
                       'for as long as it stays hidden. The chart moves; '
                       'the API does not; the spread reads STALE while the '
                       'market runs. It is selected automatically on every '
                       'read now, but a feed that keeps dropping it is '
                       'worth fixing at the source',
-                      ['Check it is still listed on OKX, and keep '
+                      ['Check it is still listed on IBKR, and keep '
                        'it there'])
 
     levels = report.get('depth_levels')
@@ -97,7 +97,7 @@ def check_symbol(checklist, scope, report, role=None):
                       'no book beyond the touch. The ladder leaves its size '
                       'columns empty rather than inventing a number from '
                       'one leg',
-                      ['Check the order book on the instrument\'s OKX '
+                      ['Check the order book on the instrument\'s IBKR '
                        'trading page. What you see there is what this can '
                        'use'])
 
@@ -109,13 +109,13 @@ def check_symbol(checklist, scope, report, role=None):
                       'no bid/ask — nothing can be priced or sized on this '
                       'leg',
                       ['Check the market is open',
-                       'Check the instrument is still listed on OKX'])
+                       'Check the instrument is still listed on IBKR'])
 
     if not report.get('contract_size'):
         checklist.add(scope, f'{label} contract size', FAIL,
-                      'OKX did not report one, and the hedge arithmetic '
+                      'IBKR did not report one, and the hedge arithmetic '
                       'cannot be done without it',
-                      ['Check the instrument\'s specification on OKX'])
+                      ['Check the instrument\'s specification on IBKR'])
     else:
         checklist.add(scope, f'{label} contract size', PASS,
                       f"{report['contract_size']} per lot, minimum "
@@ -146,22 +146,22 @@ def check_symbol(checklist, scope, report, role=None):
         else:
             checklist.add(
                 scope, f'{label} money', FAIL,
-                f'OKX prices one tick of this symbol at {tick_value:g} per '
+                f'IBKR prices one tick of this symbol at {tick_value:g} per '
                 f'lot, which is {implied:,.4f} per lot of price movement — '
                 f'not the {contract:g} contract size every figure on this '
                 f'ladder is computed from. P&L, break-even and the '
                 f'take-profit would all read {ratio:,.3f}x the truth. The '
                 f'usual cause is a symbol whose profit currency '
                 f'({report.get("currency") or "unknown"}) is not the '
-                f'account currency: OKX converts, this does not',
+                f'account currency: IBKR converts, this does not',
                 ['Check the symbol specification: contract size, tick '
                  'size and tick value',
                  'If the profit currency is not the account currency, this '
                  'pair is not safe to size here until that is handled'])
     elif contract and not tick_value:
         checklist.add(scope, f'{label} money', INFO,
-                      'OKX reported no tick value, so the contract size '
-                      'cannot be cross-checked against what OKX '
+                      'IBKR reported no tick value, so the contract size '
+                      'cannot be cross-checked against what IBKR '
                       'actually computes profit from')
 
     if report.get('trade_allowed') is False:
@@ -219,7 +219,7 @@ def check_pair(checklist, pair, report_a, report_b,
                       f'{pair.symbol_a}/{pair.symbol_b}. A beta left behind '
                       f'by another instrument defines a spread that does '
                       f'not exist',
-                      [f'Open the pair, press "Read both legs from OKX" and '
+                      [f'Open the pair, press "Read both legs from IBKR" and '
                        f'take the suggested beta'
                        + (f' ({suggested:g})' if suggested else ''),
                        why])
@@ -238,7 +238,7 @@ def check_pair(checklist, pair, report_a, report_b,
                           f'{spread:,.2f} is not a difference between '
                           f'{price_a:,.4f} and {price_b:,.4f} — with this '
                           f'beta the "spread" is really one leg\'s own price',
-                          [f'Open the pair, press "Read both legs from OKX" '
+                          [f'Open the pair, press "Read both legs from IBKR" '
                            f'and Save to take the suggested beta'
                            + (f' ({suggested_now:g})' if suggested_now
                               else ''),
@@ -269,26 +269,26 @@ def check_pair(checklist, pair, report_a, report_b,
         account = (account_currency or '').upper()
         if (account and account != currency_a
                 and {account, currency_a} <= USD_LIKE):
-            # OKX states every account's equity in USD; legs in USDT or
+            # IBKR states every account's equity in USD; legs in USDT or
             # USDC are the same money to within the peg. Not a warning.
             checklist.add(scope, 'Currency', PASS,
-                          f'both legs priced in {currency_a}; OKX shows '
+                          f'both legs priced in {currency_a}; IBKR shows '
                           f'your equity in {account} (1 {currency_a} is '
                           f'about 1 {account})')
         elif account and account != currency_a:
             checklist.add(scope, 'Currency', WARN,
                           f'both legs are priced in {currency_a}, but the '
-                          f'account is in {account}. OKX converts on the '
+                          f'account is in {account}. IBKR converts on the '
                           f'way to your balance; the figures on this '
                           f'ladder are in {currency_a} and are NOT '
                           f'converted',
                           ['Read the ladder\'s money figures as '
-                           f'{currency_a}, and OKX\'s as {account}'])
+                           f'{currency_a}, and IBKR\'s as {account}'])
         else:
             checklist.add(scope, 'Currency', PASS,
                           f'both legs priced in {currency_a}')
 
-    # Leverage is set PER INSTRUMENT on OKX. Two different numbers on
+    # Leverage is set PER INSTRUMENT on IBKR. Two different numbers on
     # the two legs of one hedge make each leg tie up a different share
     # of margin - and the take-profit and stop, being a % of that
     # margin, sit somewhere neither leg's leverage alone would put them.
@@ -297,10 +297,10 @@ def check_pair(checklist, pair, report_a, report_b,
         if abs(float(lev_a) - float(lev_b)) > 1e-9:
             checklist.add(scope, 'Leverage', WARN,
                           f'{pair.symbol_a} is at {float(lev_a):g}x and '
-                          f'{pair.symbol_b} at {float(lev_b):g}x on OKX. '
+                          f'{pair.symbol_b} at {float(lev_b):g}x on IBKR. '
                           f'One hedge, two leverages: the margin, and the '
                           f'TP and stop sized from it, are a mix of both',
-                          [f'On OKX set both to the same leverage (Cross): '
+                          [f'On IBKR set both to the same leverage (Cross): '
                            f'open each instrument\'s trading page and '
                            f'click the leverage figure',
                            'The desk reads the new value within 5 minutes'])
@@ -329,10 +329,10 @@ def check_pair(checklist, pair, report_a, report_b,
             checklist.add(
                 scope, f'Leg {role} contract size', WARN,
                 f'{symbol} is set to {float(override):g} per lot by hand, '
-                f'but OKX reports {theirs:g}. Every money figure on this '
+                f'but IBKR reports {theirs:g}. Every money figure on this '
                 f'ladder — P&L, break-even, the take-profit — is computed '
                 f'from the {float(override):g}',
-                ['Clear the Contract override on the ladder to use OKX\'s',
+                ['Clear the Contract override on the ladder to use IBKR\'s',
                  'If the broker really is wrong, check the symbol spec '
                  'sheet and leave it set'])
 
@@ -370,23 +370,23 @@ def _mid(report):
     return ((bid + ask) / 2.0) if (bid and ask) else None
 
 
-# -- OKX --------------------------------------------------------------------
+# -- IBKR --------------------------------------------------------------------
 
-#: OKX's own codes for a key that is wrong, and what to do about each.
-OKX_KEY_FIXES = {
+#: IBKR's own codes for a key that is wrong, and what to do about each.
+IBKR_KEY_FIXES = {
     '50101': ['This key is for the OTHER environment: a demo-trading key '
               'only works with Demo on, a live key only with it off',
               'Flip Demo / Live on this row, or create the key in the '
-              'other environment on OKX'],
+              'other environment on IBKR'],
     '50102': ['The request timestamp was refused - this PC\'s clock is '
               'off. Turn on automatic time sync in the system settings'],
     '50103': ['The API key is missing - paste it into this row'],
     '50105': ['The passphrase is wrong - it is the one you typed when '
-              'creating THIS API key on OKX, not your login password'],
-    '50110': ['OKX refused this PC\'s IP address - add it to the key\'s IP '
-              'whitelist on OKX, or create a key without one'],
-    '50111': ['OKX does not know this API key - check it was pasted whole, '
-              'and that it was not deleted on OKX'],
+              'creating THIS API key on IBKR, not your login password'],
+    '50110': ['IBKR refused this PC\'s IP address - add it to the key\'s IP '
+              'whitelist on IBKR, or create a key without one'],
+    '50111': ['IBKR does not know this API key - check it was pasted whole, '
+              'and that it was not deleted on IBKR'],
     '50113': ['The signature did not match - the SECRET KEY is wrong. '
               'Paste it again (it is shown only once, when the key is '
               'created; if it is lost, create a new key)'],

@@ -708,7 +708,7 @@ class Coordinator:
     def _algo_size_from_margin(self, pair):
         """SIZE BY MARGIN: with the Algo sized by its TOTAL margin, set
         its Qty from that on this poll - the margin both legs of one
-        spread tie up at OKX now (live prices, OKX's own leverage), into
+        spread tie up at IBKR now (live prices, IBKR's own leverage), into
         the total, rounded down. Every reader of the Algo's Qty - the
         entry, its costs, its stop and target - reads the one set here.
         A trade already on keeps the size it was opened at."""
@@ -2545,7 +2545,7 @@ class Coordinator:
         Qty follow the live prices and beta, so every figure that reads
         them - the order sizes, k, fees, break-even, the depth - is for
         a Qty worth that many dollars. Unrounded here; each ORDER rounds
-        to OKX's lot step."""
+        to IBKR's lot step."""
         dollars = getattr(pair, 'usd_per_qty', None)
         if not dollars:
             # Off: the lots stay what they last were (the same money),
@@ -4050,7 +4050,7 @@ class Coordinator:
     def resolve_leg(self, account, symbol, ticket=None):
         """(pair key, 'A'/'B') for a fill, where it belongs to a pair.
 
-        By TICKET first. On OKX one account carries every ladder, and one
+        By TICKET first. On IBKR one account carries every ladder, and one
         instrument (BTC-USDT-SWAP) can be a leg of several: matching by
         symbol filed a fill under whichever ladder came first. So:
 

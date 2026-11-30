@@ -31,8 +31,8 @@ def test_CONTROL_missing_prices_size_nothing():
 
 def pair(**over):
     p = PairConfig('BTC-USDT-SWAP|ETH-USDT-SWAP',
-                   leg_a={'account': 'okx', 'symbol': 'BTC-USDT-SWAP'},
-                   leg_b={'account': 'okx', 'symbol': 'ETH-USDT-SWAP'},
+                   leg_a={'account': 'ibkr', 'symbol': 'BTC-USDT-SWAP'},
+                   leg_b={'account': 'ibkr', 'symbol': 'ETH-USDT-SWAP'},
                    hedge_ratio=BETA, clip_lots_a=0.1, clip_lots_b=0.35,
                    **over)
     p.meta_a, p.meta_b = {'contract_size': 0.01}, {'contract_size': 0.1}
@@ -66,7 +66,7 @@ def test_CONTROL_without_dollars_the_typed_lots_stand():
     assert (p.clip_lots_a, p.clip_lots_b) == (0.1, 0.35)
 
 
-def test_an_order_is_rounded_to_okx_lot_step():
+def test_an_order_is_rounded_to_ibkr_lot_step():
     p = pair(usd_per_qty=1000)
     coord()._size_in_dollars(p, {'leg_a_mid': BTC, 'leg_b_mid': ETH})
     meta = {'contract_size': 0.01, 'volume_step': 0.01, 'volume_min': 0.01,

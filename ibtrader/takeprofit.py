@@ -126,7 +126,7 @@ def break_even_terms(pair, md, settings, quantity=1.0, spread_units=None,
         terms['swap_money'] = 0.0
 
     # Borrow interest: selling a SPOT leg this account does not hold
-    # borrows the coin (Multi-currency margin), and OKX charges for it
+    # borrows the coin (Multi-currency margin), and the broker charges for it
     # every hour, the first hour in full. Charged whether or not a
     # holding period is set - one hour is the least it can cost.
     borrow = (carry_for or {}).get('borrow')

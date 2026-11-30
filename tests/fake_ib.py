@@ -1,5 +1,5 @@
 """A stand-in for IB Gateway / TWS, at the level `ib_async.IB` speaks -
-as W3's okx_sim stood in for OKX.
+as W3's ibkr_sim stood in for IBKR.
 
 `FakeGateway` is the "machine": the contracts it lists, the prices it
 streams, the exchanges it refuses, whether it is up. Its `factory()`

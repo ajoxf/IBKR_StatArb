@@ -170,11 +170,11 @@
   var NEW_ACCOUNT_FIELDS = ['f-name', 'f-host', 'f-port', 'f-client'];
 
   function newAccountDraft(section) {
-    // The blank row at the bottom of the OKX accounts.
+    // The blank row at the bottom of the IBKR accounts.
     if (!section) { return null; }
     var drafts = {};
     var any = false;
-    ['tr.okx-new'].forEach(function (selector) {
+    ['tr.ibkr-new'].forEach(function (selector) {
       var draft = oneDraft(section, selector);
       if (draft) { drafts[selector] = draft; any = true; }
     });
@@ -501,7 +501,7 @@
 
   // -- accounts -----------------------------------------------------------
 
-  function okxAccountsHtml(rows) {
+  function ibkrAccountsHtml(rows) {
     /* IBKR: the price source. IB Gateway (the default) or TWS, running
      * and logged in on this PC. No password is kept or seen here: you
      * log into IB Gateway / TWS yourself. These settings live in .env
@@ -512,9 +512,9 @@
       '4002 paper, TWS 7496 live / 7497 paper">Port</th>' +
       '<th title="A number no other API program on that IB Gateway / TWS ' +
       'uses">Client ID</th><th>Account</th><th></th></tr></thead><tbody>';
-    rows.forEach(function (account) { html += okxAccountRow(account); });
+    rows.forEach(function (account) { html += ibkrAccountRow(account); });
     if (!rows.length) {
-      html += okxAccountRow({name: '', exchange: 'IBKR', app: 'GATEWAY',
+      html += ibkrAccountRow({name: '', exchange: 'IBKR', app: 'GATEWAY',
                              isNew: true});
     }
     html += '</tbody></table>';
@@ -530,11 +530,11 @@
     return html;
   }
 
-  function okxAccountRow(account) {
+  function ibkrAccountRow(account) {
     var test = local.tests[account.name];
     var html = '<tr data-account="' + escape(account.name) + '"' +
       ' data-exchange="' + escape(account.exchange || 'IBKR') + '"' +
-      (account.isNew ? ' class="okx-new"' : '') + '>';
+      (account.isNew ? ' class="ibkr-new"' : '') + '>';
     html += '<td>' + (account.isNew
       ? '<input class="f-name" placeholder="e.g. ibkr" value="ibkr">'
       : escape(account.name)) + '</td>';
@@ -582,7 +582,7 @@
     var html = '<h3>Exchanges <small>IBKR: prices only, from IB Gateway or ' +
       'TWS on this PC</small></h3>';
     html += connectionHtml();
-    html += okxAccountsHtml(local.accounts);
+    html += ibkrAccountsHtml(local.accounts);
     return html;
   }
 
@@ -729,7 +729,7 @@
   }
 
   function legText(leg) {
-    /* The symbol, and the ACCOUNT it trades on — by name, OKX account and
+    /* The symbol, and the ACCOUNT it trades on — by name, IBKR account and
      * server. Two accounts is the whole architecture of this thing, and
      * which login a leg is actually on is the first question anyone
      * asks of a spread that has gone wrong. Reading it off the account
@@ -863,7 +863,7 @@
       }
       var fees = derived.fees_bps || {};
       if ((fees.a || {}).maker !== null && (fees.a || {}).maker !== undefined) {
-        html += '<div>Your OKX fees: A ' + UI.fmt(fees.a.maker, 1) + '/' +
+        html += '<div>Your IBKR fees: A ' + UI.fmt(fees.a.maker, 1) + '/' +
           UI.fmt(fees.a.taker, 1) + ' bp · B ' + UI.fmt(fees.b.maker, 1) +
           '/' + UI.fmt(fees.b.taker, 1) + ' bp (maker/taker)</div>';
       }
@@ -1298,7 +1298,7 @@
       .then(function (result) {
         if (!result.ok) { UI.toast(result.body.error); return; }
         local.derived = result.body;
-        // A NEW pair takes the type its two OKX instruments are - a
+        // A NEW pair takes the type its two IBKR instruments are - a
         // basis or two different coins - and is read once more with it,
         // because the suggested beta follows the type.
         var kind = result.body.pair_type_suggestion;

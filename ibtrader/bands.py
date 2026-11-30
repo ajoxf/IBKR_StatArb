@@ -210,7 +210,7 @@ def spread_ohlc(bars_a, bars_b, beta, sub_sec, candle_sec, offset_a,
     """
     fine = spread_bars(bars_a, bars_b, beta, sub_sec, offset_a, offset_b,
                        anchor=anchor)
-    # Where both legs' bars carry an OPEN (OKX's do), the spread at the
+    # Where both legs' bars carry an OPEN (IBKR's do), the spread at the
     # START of each finer bar is a real price too - both opens are the
     # same instant. Without it a 15-minute candle built from three
     # 5-minute bars opened at the first one's CLOSE, five minutes late,
@@ -231,7 +231,7 @@ def spread_ohlc(bars_a, bars_b, beta, sub_sec, candle_sec, offset_a,
         open_b = open_by_bucket(bars_b, offset_b)
         opens = {k: open_b[k] - beta_f * open_a[k]
                  for k in set(open_a) & set(open_b)}
-    # VOLUME, where both legs' bars carry it (OKX's do, in USDT): the
+    # VOLUME, where both legs' bars carry it (IBKR's do): the
     # two legs' traded value in each finer bar, added - a spread has no
     # volume of its own, and its legs' is how busy its price was. Each
     # candle keeps its finer bars as [close, volume] in `f`, so a volume

@@ -764,9 +764,9 @@ def trade_exit_text(record, ladder):
     exchange fees entered for the pair. There is no broker ledger."""
     position = record.get('position') or {}
     exits = record.get('exit_prices') or {}
-    okx = {}
+    ibkr = {}
     actual = False
-    pnl = okx.get('net') if actual else position.get('realized_pnl')
+    pnl = ibkr.get('net') if actual else position.get('realized_pnl')
     result = '—' if pnl is None else ('PROFIT' if pnl >= 0 else 'LOSS')
     opened, closed = position.get('opened_at'), position.get('closed_at')
     held = None if not opened or not closed else closed - opened
@@ -774,7 +774,7 @@ def trade_exit_text(record, ladder):
     change = None if entry is None or exit_ is None else \
         (exit_ - entry) * _sign(position.get('side'))
     if actual:
-        gross, fees = okx.get('gross'), okx.get('fees')
+        gross, fees = ibkr.get('gross'), ibkr.get('fees')
     else:
         gross = level_money(position, exit_) if exit_ is not None else None
         fees = None if gross is None or pnl is None else gross - pnl
@@ -782,11 +782,11 @@ def trade_exit_text(record, ladder):
             ('Duration', duration(held)),
             ('Exit Time', utc(closed)), None]
     for name, fill in _legs(position):
-        leg = (okx.get('legs') or {}).get('leg_' + name.lower()) or {}
+        leg = (ibkr.get('legs') or {}).get('leg_' + name.lower()) or {}
         opened_at = (leg.get('open_price') if actual else None) \
             or fill.get('price')
         rows.append((f'Leg {name} Entry', price(opened_at)))
-        # OKX's closing fills first; failing those, the close price the
+        # IBKR's closing fills first; failing those, the close price the
         # leg itself recorded when it was filled.
         closed_at = leg.get('close_price') if actual else None
         if closed_at is None:
@@ -795,9 +795,9 @@ def trade_exit_text(record, ladder):
             closed_at = fill.get('exit_price')
         rows.append((f'Leg {name} Exit', price(closed_at)))
     if actual:
-        fee_row = ('Fees', f'{w3fee(fees, 4)}  (OKX, both legs \u00b7 '
-                           f'{okx.get("maker", 0)} maker / '
-                           f'{okx.get("taker", 0)} taker fills)')
+        fee_row = ('Fees', f'{w3fee(fees, 4)}  (IBKR, both legs \u00b7 '
+                           f'{ibkr.get("maker", 0)} maker / '
+                           f'{ibkr.get("taker", 0)} taker fills)')
     else:
         fee_row = ('Fees', f'{w3fee(fees, 4)}  (commission + exchange '
                            f'fees entered, both legs, both ways)'
@@ -814,7 +814,7 @@ def trade_exit_text(record, ladder):
               if position.get('exit_sent_at') else '—'),
              ('Closed at', stamp_ms(closed)),
              None,
-             ('Gross PnL', w3(gross, 4) + ('  (this trade\u2019s own OKX '
+             ('Gross PnL', w3(gross, 4) + ('  (this trade\u2019s own IBKR '
                                            'fills, both legs)'
                                            if actual else '')),
              fee_row,
@@ -2136,9 +2136,9 @@ class AlertWatch:
                 # The recorded legs reach the journal a moment after the
                 # close: the message waits for them (EXIT_WAIT_SEC), so
                 # it reports what was recorded.
-                okx = record.get('okx')
-                if closed_rec and okx is not None and \
-                        not okx.get('complete'):
+                ibkr = record.get('ibkr')
+                if closed_rec and ibkr is not None and \
+                        not ibkr.get('complete'):
                     since = self.exit_wait.setdefault(pid, now)
                     if now - since < EXIT_WAIT_SEC:
                         current[pid] = key        # asked again next pass

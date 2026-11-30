@@ -38,7 +38,7 @@ def session_window(now, offset_sec, close_hour=16, close_minute=55):
     """The session `now` is in, as (from, to) epoch seconds on OUR clock.
 
     The cut is taken on the BROKER's clock and converted back, so the
-    window lines up with the deal stamps in OKX's own fill history. With no
+    window lines up with the deal stamps in IBKR's own fill history. With no
     measured offset the report still runs — on this machine's clock, and
     saying so, because a report that refuses to open teaches nobody
     anything.
@@ -56,7 +56,7 @@ def session_window(now, offset_sec, close_hour=16, close_minute=55):
     if measured:
         note = (f'the session is cut on the broker clock, '
                 f'{(offset_sec or 0) / 3600.0:+.1f}h from this machine — '
-                f'the same clock OKX stamps its fills with')
+                f'the same clock IBKR stamps its fills with')
     else:
         note = ('the broker clock has not been measured, so this window is '
                 'cut on THIS machine\'s clock — it may not line up with the '
@@ -486,10 +486,10 @@ def report(positions, window=None, names=None, worst_n=WORST_N):
     }
 
 
-# -- how each fill was made, read from OKX's own fills ---------------------
+# -- how each fill was made, read from the recorded fills ---------------------
 
 def _cost(fee):
-    """OKX states a fee as a signed amount, negative when charged. Here a
+    """IBKR states a fee as a signed amount, negative when charged. Here a
     COST is positive, as everywhere on this page; a maker rebate comes
     out negative."""
     return None if fee is None else -float(fee)
@@ -497,9 +497,9 @@ def _cost(fee):
 
 def fill_quality(fills, positions, fee_bps=None):
     """Two things the price slip alone cannot say, from the journal of
-    OKX's own fills over the same window.
+    the recorded fills over the same window.
 
-    - **maker or taker**, per ladder, leg and end: OKX marks every fill
+    - **maker or taker**, per ladder, leg and end: IBKR marks every fill
       (`execType`), and a "maker" fill that went in as taker is paid at
       the taker rate. `extra` is what those taker fills cost over the
       maker rate - None where this account's rates are not known.

@@ -321,9 +321,9 @@ class SessionClock:
             return {'broker_time': broker.strftime('%H:%M:%S')
                     if broker else None, 'offset_sec': offset,
                     'cutoff': '24/7',
-                    'note': 'crypto trades around the clock: no desk-wide '
-                            'cutoff - a ladder with its own hours still '
-                            'keeps them (OKX time is UTC)'}
+                    'note': 'no desk-wide cutoff - a ladder with its own '
+                            'hours still keeps them (exchange time, US '
+                            'Central)'}
         if offset is None:
             return {'broker_time': None, 'offset_sec': None, 'cutoff': cutoff,
                     'note': ('the broker clock has not been measured yet — '

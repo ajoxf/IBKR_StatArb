@@ -52,7 +52,7 @@ Thumbs.db
 htmlcov/
 data/
 
-# OKX desk runtime files
+# IBKR desk runtime files
 config.json
 status.json
 commands.jsonl
@@ -67,7 +67,7 @@ chart_history.json
 mirror_state.json
 client_logins.json
 client_portal.secret
-data/okx_ledger_mirror_*.json
+data/ibkr_ledger_mirror_*.json
 client_payouts.json
 
 # The economic calendar: its readings and the forecasts typed in.

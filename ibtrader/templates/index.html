@@ -295,7 +295,7 @@
   </section>
 </template>
 <!-- THE POSITION CALCULATOR, one per ladder: capital at risk for a
-     size, a stop and a target, at OKX's leverage and fees. Filled from
+     size, a stop and a target, at the leverage and fees. Filled from
      the ladder's live prices, beta and lots; every input can be typed
      over. It works things out only - nothing here sends an order. -->
 <template id="calc-template">
@@ -324,10 +324,10 @@
         <label title="The spread level the target is at.">
           <span>Take profit</span>
           <input class="pc-tp" type="number" step="any" placeholder="level"></label>
-        <label title="Leverage on leg A and leg B. Blank: what OKX holds now.">
+        <label title="Leverage on leg A and leg B. Blank: what IBKR holds now.">
           <span>Leverage A / B</span>
-          <span class="pc-pair-inputs"><input class="pc-lev-a" type="number" min="1" step="1" placeholder="OKX"><input class="pc-lev-b" type="number" min="1" step="1" placeholder="OKX"></span></label>
-        <label title="The fee rate both legs pay, in and out: maker (resting, post-only) or taker (crossing) - this account&#8217;s own OKX VIP rates.">
+          <span class="pc-pair-inputs"><input class="pc-lev-a" type="number" min="1" step="1" placeholder="IBKR"><input class="pc-lev-b" type="number" min="1" step="1" placeholder="IBKR"></span></label>
+        <label title="The fee rate both legs pay, in and out: maker (resting, post-only) or taker (crossing) - this account&#8217;s own IBKR VIP rates.">
           <span>Fees</span>
           <select class="pc-fees"><option value="maker">Maker</option><option value="taker">Taker</option></select></label>
         <label title="The capital the risk is measured against. Blank: the account&#8217;s equity now.">
@@ -371,7 +371,7 @@
       <div class="aw-section aw-backtest">
         <div class="aw-head">Backtest</div>
         <div class="aw-bt-controls">
-          <select class="aw-bt-days" title="How much history, from OKX's own candles">
+          <select class="aw-bt-days" title="How much history, from IBKR's own candles">
             <option value="3">last 3 days</option>
             <option value="5" selected>last 5 days</option>
             <option value="10">last 10 days</option>
@@ -402,7 +402,7 @@
         </span>
       </span>
       <button type="button" class="chart-btn" title="Open or close this ladder&#8217;s chart: the Algo&#8217;s z with its entry and stop lines, and the spread">Chart</button>
-      <button type="button" class="calc-btn" title="Open or close this ladder&#8217;s position calculator: capital at risk for a size, a stop and a target, at OKX&#8217;s leverage and fees">Calc</button>
+      <button type="button" class="calc-btn" title="Open or close this ladder&#8217;s position calculator: capital at risk for a size, a stop and a target, at IBKR&#8217;s leverage and fees">Calc</button>
       <span class="winbtns"><button class="winbtn ladder-cog" title="This ladder's own settings — mode, exit costs, carry, Algo">&#9881;</button><button class="winbtn close" title="Close this ladder">&times;</button></span>
     </div>
     <div class="quotestrip">
@@ -426,11 +426,11 @@
         <!-- Which two accounts this ladder is routed across, with their
              MT5 logins: two accounts is the whole architecture, and
              which one a leg is on is not something to go and look up. -->
-        <div class="route-box row" title="Leg A and leg B, with the OKX account each is on">
+        <div class="route-box row" title="Leg A and leg B, with the IBKR account each is on">
           <div class="route-leg route-a">A <b>—</b></div>
           <div class="route-leg route-b">B <b>—</b></div>
         </div>
-        <!-- Both legs on ONE OKX account (the usual case): said once,
+        <!-- Both legs on ONE IBKR account (the usual case): said once,
              full width, instead of squeezed twice into half widths. -->
         <div class="route-box route-shared hidden"></div>
         <!-- Mode and time in force on ONE row. Both are read at a
@@ -463,10 +463,10 @@
         <button class="quick sell-touch" title="Sell the spread at the bid (S)">SELL</button>
         <!-- SIZE BY MARGIN, for the next click: each button sets Qty BUY
              and Qty SELL to the size that ties up that much MARGIN at
-             OKX, both legs together, at the live prices and leverage -
+             IBKR, both legs together, at the live prices and leverage -
              as the Algo's own 'Total margin $'. It sizes clicks only:
              the Algo keeps its own size. -->
-        <div class="usd-keypad" title="Set the next click's size by MARGIN: the total margin the trade ties up at OKX, both legs together, at the live prices and OKX&#8217;s leverage. At 20x, $500 of margin is about $10,000 of position. Sets Qty BUY and Qty SELL; the Algo is not affected.">
+        <div class="usd-keypad" title="Set the next click's size by MARGIN: the total margin the trade ties up at IBKR, both legs together, at the live prices and IBKR&#8217;s leverage. At 20x, $500 of margin is about $10,000 of position. Sets Qty BUY and Qty SELL; the Algo is not affected.">
           <button class="usd" data-usd="100">100</button>
           <button class="usd" data-usd="250">250</button>
           <button class="usd" data-usd="500">500</button>
@@ -476,7 +476,7 @@
         <div class="usd-row">
           <input class="usd-box" type="number" min="0" step="50"
                  placeholder="$ margin"
-                 title="Type the total margin for the trade, both legs together, and press Enter: Qty BUY and Qty SELL are set to the size that ties up that much at OKX (rounded down, never more).">
+                 title="Type the total margin for the trade, both legs together, and press Enter: Qty BUY and Qty SELL are set to the size that ties up that much at IBKR (rounded down, never more).">
           <span class="usd-qty hint"></span>
         </div>
         <!-- The exit type is chosen in this ladder's settings, not
@@ -591,7 +591,7 @@
           <label class="lsf"><span>$ per Qty</span>
             <input class="ls-usd" type="number" min="0" step="100"
                    placeholder="off - typed lots"
-                   title="Size in dollars: what ONE Qty is worth, both legs together, in USD (e.g. 1000: Qty 100 = $100,000). The leg lots are then worked out from the live prices and the hedge ratio on every pass, and each order is rounded to OKX's lot step. Blank: the Leg A / Leg B lots you type are used."></label>
+                   title="Size in dollars: what ONE Qty is worth, both legs together, in USD (e.g. 1000: Qty 100 = $100,000). The leg lots are then worked out from the live prices and the hedge ratio on every pass, and each order is rounded to IBKR's lot step. Blank: the Leg A / Leg B lots you type are used."></label>
           <label class="lsf"><span>Leg A lots</span>
             <input class="ls-clip-a" type="number" min="0" step="0.01"
                    title="How many LOTS of leg A one unit of Qty is. Qty 100 at 1 sends 100 lots. Blank reads as 1."></label>
@@ -603,12 +603,12 @@
                number is wrong — and it is loud when it is set. -->
           <label class="lsf"><span>Contract A</span>
             <input class="ls-contract-a" type="number" min="0" step="1"
-                   placeholder="from OKX"
-                   title="What ONE LOT of leg A is, in the instrument's own units — 100 oz of gold, 1,000 barrels of oil. Leave it blank: OKX reports this (ctVal) and it is right almost always. Set it only when the broker's own number is wrong, because every money figure on this ladder runs through it."></label>
+                   placeholder="from IBKR"
+                   title="What ONE LOT of leg A is, in the instrument's own units — 100 oz of gold, 1,000 barrels of oil. Leave it blank: IBKR reports this (ctVal) and it is right almost always. Set it only when the broker's own number is wrong, because every money figure on this ladder runs through it."></label>
           <label class="lsf"><span>Contract B</span>
             <input class="ls-contract-b" type="number" min="0" step="1"
-                   placeholder="from OKX"
-                   title="What ONE LOT of leg B is, in the instrument's own units. Leave it blank to use OKX's (ctVal)."></label>
+                   placeholder="from IBKR"
+                   title="What ONE LOT of leg B is, in the instrument's own units. Leave it blank to use IBKR's (ctVal)."></label>
           <div class="lsf-note ls-clip-note"></div>
           <!-- HOW A CLICK AT A LEVEL FILLS. Three ways, each with its
                cost said on the option. -->
@@ -696,17 +696,17 @@
                blank. Which leg has one follows the pair type, so the
                row says which of the two it is. -->
           <label class="lsf row-expiry-a"><span>Expiry A</span>
-            <input class="ls-expiry-a" type="text" placeholder="from OKX"></label>
+            <input class="ls-expiry-a" type="text" placeholder="from IBKR"></label>
           <label class="lsf row-expiry-b"><span>Expiry B</span>
-            <input class="ls-expiry" type="text" placeholder="from OKX"></label>
+            <input class="ls-expiry" type="text" placeholder="from IBKR"></label>
           <label class="lsf"><span>Swap A long</span>
-            <input class="ls-swap-a-long" type="number" step="0.01" placeholder="from OKX"></label>
+            <input class="ls-swap-a-long" type="number" step="0.01" placeholder="from IBKR"></label>
           <label class="lsf"><span>Swap A short</span>
-            <input class="ls-swap-a-short" type="number" step="0.01" placeholder="from OKX"></label>
+            <input class="ls-swap-a-short" type="number" step="0.01" placeholder="from IBKR"></label>
           <label class="lsf"><span>Swap B long</span>
-            <input class="ls-swap-b-long" type="number" step="0.01" placeholder="from OKX"></label>
+            <input class="ls-swap-b-long" type="number" step="0.01" placeholder="from IBKR"></label>
           <label class="lsf"><span>Swap B short</span>
-            <input class="ls-swap-b-short" type="number" step="0.01" placeholder="from OKX"></label>
+            <input class="ls-swap-b-short" type="number" step="0.01" placeholder="from IBKR"></label>
           <label class="lsf"><span>Carry rate % a year</span>
             <input class="ls-carry-rate" type="number" step="0.1" placeholder="no cross-check"></label>
         </div>
@@ -738,7 +738,7 @@
               <option value="H_TO_L">H to L only</option>
               <option value="L_TO_H">L to H only</option>
             </select></label>
-          <label class="lsf" title="The candle the band is built from. OKX&#8217;s own candles are loaded for it when the Algo is turned on.">
+          <label class="lsf" title="The candle the band is built from. IBKR&#8217;s own candles are loaded for it when the Algo is turned on.">
             <span>Candle</span>
             <select class="ls-az-tf">
               <option value="1">1 min</option>
@@ -787,7 +787,7 @@
           <label class="lsf" title="The most adds to one trade. 1: never more than two positions on the ladder.">
             <span>Most adds</span>
             <input class="ls-az-max-adds" type="number" min="0" step="1"></label>
-          <label class="lsf" title="How big an ADD is. Same as trade: whatever sizes the Algo trade (its Qty or its total margin). Qty: the Add qty below. Total margin: the margin one add may tie up at OKX, both legs together - the Qty is worked out from it on every poll, rounded down.">
+          <label class="lsf" title="How big an ADD is. Same as trade: whatever sizes the Algo trade (its Qty or its total margin). Qty: the Add qty below. Total margin: the margin one add may tie up at IBKR, both legs together - the Qty is worked out from it on every poll, rounded down.">
             <span>Add size by</span>
             <select class="ls-az-add-size-by">
               <option value="SAME">Same as trade</option>
@@ -797,19 +797,19 @@
           <label class="lsf" title="With Add size by = Qty: one add, in spreads.">
             <span>Add qty</span>
             <input class="ls-az-add-qty" type="number" min="0" step="0.01"></label>
-          <label class="lsf" title="With Add size by = Total margin: the margin ONE add may tie up at OKX, both legs together.">
+          <label class="lsf" title="With Add size by = Total margin: the margin ONE add may tie up at IBKR, both legs together.">
             <span>Add margin $</span>
             <input class="ls-az-add-margin" type="number" min="0" step="10"></label>
           <label class="lsf" title="One Algo trade, in spreads: 1 = this ladder&#8217;s Leg A lots / Leg B lots. Its own number — the keypad does not change it.">
             <span>Algo qty</span>
             <input class="ls-az-qty" type="number" min="0.01" step="0.01"></label>
-          <label class="lsf" title="How one Algo trade is sized. Qty: the Algo qty above. Total margin: the margin one trade may tie up at OKX, BOTH legs together - the desk splits it between the legs by beta and works out the Qty from live prices and OKX&#8217;s leverage, rounded down so it never ties up more.">
+          <label class="lsf" title="How one Algo trade is sized. Qty: the Algo qty above. Total margin: the margin one trade may tie up at IBKR, BOTH legs together - the desk splits it between the legs by beta and works out the Qty from live prices and IBKR&#8217;s leverage, rounded down so it never ties up more.">
             <span>Size Algo by</span>
             <select class="ls-az-size-by">
               <option value="QTY">Qty</option>
               <option value="MARGIN">Total margin $</option>
             </select></label>
-          <label class="lsf" title="With Size Algo by = Total margin: the margin ONE Algo trade may tie up at OKX, both legs together, in the account&#8217;s money. Example: 180 at 20x is about 3,600 of position.">
+          <label class="lsf" title="With Size Algo by = Total margin: the margin ONE Algo trade may tie up at IBKR, both legs together, in the account&#8217;s money. Example: 180 at 20x is about 3,600 of position.">
             <span>Total margin $</span>
             <input class="ls-az-margin" type="number" min="0" step="10"></label>
           <label class="lsf" title="Entries stop for the rest of the day after this many Algo trades. 0 = no limit.">
@@ -953,14 +953,14 @@
       <span class="feed" title="The staleness and jump guards (a guard may withhold an order; it never prevents a close)">—</span>
       <!-- The thing to DO about a stale feed: take both symbols out of
            Market Watch and put them back. -->
-      <button class="btn refresh-feed" title="Re-read both legs from OKX. Use this when the price is moving on OKX but the age here keeps climbing.">↻ Feed</button>
+      <button class="btn refresh-feed" title="Re-read both legs from IBKR. Use this when the price is moving on IBKR but the age here keeps climbing.">↻ Feed</button>
       <!-- The two legs' own quotes, in ONE place. A spread that is not
            moving is one leg that is not moving, and this says which. -->
       <span class="legs" title="Each leg's own bid/ask and how long since it last changed">—</span>
       <span class="pos">flat</span>
       <span class="pnl">—</span>
       <span class="clip" title="One spread, in leg lots, and the dollars per 1.00 of spread">—</span>
-      <span class="okxacct" title="OKX fee tier (VIP level), the maker / taker fees it gives, and the leverage OKX has set on each leg">—</span>
+      <span class="ibkracct" title="IBKR: each leg's market data, and the margin you entered for one Qty">—</span>
       <span class="errors"></span>
     </div>
   </section>

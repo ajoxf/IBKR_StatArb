@@ -3,8 +3,8 @@
 This repository started from `ajoxf/Stat_Arb_W3`, branch
 `claude/crypto-arbitrage-system-RN3Jr-c2Lx8` (W3's commit `fe765c8`), with
 its whole history, so a W3 fix can usually be carried across with
-`git cherry-pick`. W3's package is `okxtrader/`; here it is `ibtrader/`,
-and W3's `static/okx.css` is `static/desk.css`.
+`git cherry-pick`. W3's package is named after its old exchange; here it is `ibtrader/`,
+and W3's exchange-named stylesheet is `static/desk.css`.
 
 **Never push to Stat_Arb_W3** from here.
 
@@ -27,7 +27,7 @@ A fix to one of these in W3 applies here as it is:
 |---|---|
 | `algo.py` | modes are OFF / SIGNALS only (`clean_mode`); no LIVE |
 | `algodesk.py` | SIGNALS: entries are alerts ("Record it"); exits record the close (`exits`); history from IBKR in UTC (`bars_utc`) |
-| `coordinator.py` | the recorder in place of the executor; no maker, mirror, reconciler, sweeps, OKX fees; alerts, TT fills, entered margin, expiry warnings, pair hours |
+| `coordinator.py` | the recorder in place of the executor; no maker, mirror, reconciler, sweeps, exchange fee tiers; alerts, TT fills, entered margin, expiry warnings, pair hours |
 | `quoter.py` | only W3's held levels (trigger entries, closing levels); nothing rests anywhere |
 | `models.py`, `database.py` | TT-fill flags; REC-n counter; recorded legs journalled into `fills` |
 | `session.py` | CME Globex hours and each pair's IBKR hours on the exchange's clock |
@@ -46,7 +46,7 @@ A fix to one of these in W3 applies here as it is:
 
 ## Removed from W3
 
-`okx_api.py`, `okx_broker.py`, `okx_ws.py`, `okx_sim.py`, `executor.py`,
+W3's exchange modules (its `*_api.py`, `*_broker.py`, `*_ws.py`, `*_sim.py`), `executor.py`,
 `algoexec.py`, `maker.py`, `mirror.py`, `reconcile.py`, `shutdown.py`,
 `dominance.py`, `client_portal.py`, `clientbook.py`, `clientdash.py`,
 `run_client_portal.py`, `static/managed.js`. The Client report stays,
@@ -60,7 +60,7 @@ git fetch w3 claude/crypto-arbitrage-system-RN3Jr-c2Lx8
 git cherry-pick <w3-commit>
 ```
 
-A W3 commit touches `okxtrader/...`; git follows the rename for files it
+A W3 commit touches W3's old package path; git follows the rename for files it
 recognises. Where it cannot (a file listed as CHANGED above, or a commit
 that touches an order path), apply it by hand: keep the rule, drop
 anything that would send, amend or cancel an order. Then

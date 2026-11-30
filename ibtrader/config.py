@@ -434,7 +434,7 @@ class AccountConfig:
     def __init__(self, name, exchange=None, **_ignored):
         self.name = name
         word = str(exchange or 'IBKR').strip().upper()
-        #: 'IBKR' or 'SIM'. (An older config's 'okx' reads as IBKR.)
+        #: 'IBKR' or 'SIM'. (An older config's 'ibkr' reads as IBKR.)
         self.exchange = 'SIM' if word == 'SIM' else 'IBKR'
 
     @property
@@ -832,7 +832,7 @@ class PairConfig:
         same types nothing at all.
         """
         merged = dict(settings or {})
-        # OKX: the commission this account's VIP tier really charges on
+        # IBKR: the commission this account's VIP tier really charges on
         # these two instruments (set by the coordinator from
         # /account/trade-fee). Over the desk default, under anything the
         # trader typed for this ladder.

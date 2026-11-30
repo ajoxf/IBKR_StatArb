@@ -322,8 +322,8 @@ def test_market_mode_changes_the_click_columns():
 def test_an_account_still_carrying_a_pair_cannot_be_deleted(client, paths):
     wired = client
     cfg.save_raw(paths['config'], {
-        'accounts': {'spot': {'exchange': 'okx', 'demo': True},
-                     'fut': {'exchange': 'okx', 'demo': True}},
+        'accounts': {'spot': {'exchange': 'ibkr', 'demo': True},
+                     'fut': {'exchange': 'ibkr', 'demo': True}},
         'pairs': {'A|B': {'leg_a': {'account': 'spot', 'symbol': 'X'},
                           'leg_b': {'account': 'fut', 'symbol': 'Y'}}}})
 

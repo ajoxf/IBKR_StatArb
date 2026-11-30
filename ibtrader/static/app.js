@@ -1671,7 +1671,7 @@
     var byT = {};
     var out = history.map(function (c) {
       var copy = {t: c.t, o: c.o, h: c.h, l: c.l, c: c.c};
-      // Volume rides along where OKX gave it: the profile reads it.
+      // Volume rides along where IBKR gave it: the profile reads it.
       if (c.f) { copy.f = c.f; copy.v = c.v; }
       byT[c.t] = copy;
       return copy;
@@ -1724,10 +1724,10 @@
 
   // -- the position calculator -------------------------------------------
 
-  //: OKX's lowest-tier maintenance margin on USDT perpetuals (0.4%):
+  //: IBKR's lowest-tier maintenance margin on USDT perpetuals (0.4%):
   //: where cross margin starts liquidating, for the estimate below.
   var CALC_MMR = 0.004;
-  //: OKX's standard (Lv1) USDT-perpetual fees in bp, for when the
+  //: IBKR's standard (Lv1) USDT-perpetual fees in bp, for when the
   //: account's own have not been read.
   var CALC_STANDARD_FEES = {maker: {a: 2.0, b: 2.0},
                             taker: {a: 5.0, b: 5.0}};
@@ -1750,7 +1750,7 @@
       return out;
     }
     if (!levA || !levB) {
-      out.error = 'OKX\u2019s leverage on ' + (!levA && !levB ? 'both legs'
+      out.error = 'the leverage on ' + (!levA && !levB ? 'both legs'
         : (!levA ? 'leg A' : 'leg B')) + ' is not known yet - type it ' +
         'in Leverage A / B';
       return out;
@@ -1759,7 +1759,7 @@
     var marginPerQty = perA / levA + perB / levB;
     var feeKind = inp.fees === 'taker' ? 'taker' : 'maker';
     var feeRate = (ctx.fees || {})[feeKind];
-    // The account's own rates not read yet: OKX's standard USDT-perp
+    // The account's own rates not read yet: IBKR's standard USDT-perp
     // rates, and said - never a silent zero.
     out.feesStandard = !feeRate;
     feeRate = feeRate || CALC_STANDARD_FEES[feeKind];
@@ -1900,9 +1900,9 @@
                equity: (accounts[row.account_a] || {}).equity};
     // What blank means, said in the boxes themselves.
     node.querySelector('.pc-lev-a').placeholder =
-      row.leverage_a ? fmt(row.leverage_a, 0) + 'x' : 'OKX';
+      row.leverage_a ? fmt(row.leverage_a, 0) + 'x' : 'IBKR';
     node.querySelector('.pc-lev-b').placeholder =
-      row.leverage_b ? fmt(row.leverage_b, 0) + 'x' : 'OKX';
+      row.leverage_b ? fmt(row.leverage_b, 0) + 'x' : 'IBKR';
     node.querySelector('.pc-capital').placeholder =
       ctx.equity ? Math.round(ctx.equity) : 'equity';
     var side = val('.pc-side');
@@ -1947,7 +1947,7 @@
       k('Fees round trip', money(r.fees) +
         (r.feesStandard ? ' <small>std</small>' : ''), '',
         'both legs, in and out, ' + val('.pc-fees') +
-        (r.feesStandard ? ' - OKX’s standard rate (maker 2 / taker ' +
+        (r.feesStandard ? ' - IBKR’s standard rate (maker 2 / taker ' +
           '5 bp): this account’s own has not been read' : '')) +
       k('Break-even', pts(r.breakEvenPts), '',
         'how far the spread must move to pay the fees') +
@@ -1989,7 +1989,7 @@
         : pts(r.liqPts) + ' · at ' + fmt(r.liqLevel, 2),
         r.liqOutOfReach ? 'up' : 'down',
         'cross margin: how far against the trade the account’s ' +
-        'equity reaches OKX’s maintenance margin (0.4%), with nothing ' +
+        'equity reaches IBKR’s maintenance margin (0.4%), with nothing ' +
         'else open. An estimate - other positions and funding move it',
         true) +
       k('Stress: leg B ' + pct(num('.pc-stress'), 0) + ' vs A',
@@ -2005,12 +2005,12 @@
   // The sizing sheet, live: capital in hand down the side, what it
   // means per trade, a month and in a run of losses. Worked out here
   // from the ETH vs BTC ladder's own prices, beta and leverage, and the
-  // fees of THIS account's own OKX tier. A planning table only.
+  // fees of THIS account's own IBKR tier. A planning table only.
 
-  //: Before the engine has read the account's own rates: OKX's regular
+  //: Before the engine has read the account's own rates: IBKR's regular
   //: USDT-margined perpetual rates (0.020% maker, 0.050% taker).
   var SZ_REGULAR = {level: 'Regular', maker: 2.0, taker: 5.0, live: false};
-  //: OKX's FUTURES fee tiers for this account, as its own fee page shows
+  //: IBKR's FUTURES fee tiers for this account, as its own fee page shows
   //: them (Futures tab, AED): [tier, assets from (AED), 30-day volume
   //: from (AED), maker bp, taker bp]. A tier is reached on assets OR on
   //: volume - whichever is higher. A negative maker fee is a rebate.
@@ -2029,7 +2029,7 @@
 
   function sizingTier(capital, volume) {
     /* The tier a row reaches: on its capital held as assets, or on its
-     * 30-day volume - the higher of the two, as OKX ranks it. */
+     * 30-day volume - the higher of the two, as IBKR ranks it. */
     var assets = capital * SZ_AED_PER_USD, traded = volume * SZ_AED_PER_USD;
     var tier = SZ_TIERS[0], on = null;
     SZ_TIERS.forEach(function (t) {
@@ -2076,9 +2076,9 @@
   }
 
   function accountFees(row) {
-    /* THE ACCOUNT'S OWN TIER: maker and taker in bp, as OKX reports them
+    /* THE ACCOUNT'S OWN TIER: maker and taker in bp, as IBKR reports them
      * for this account (both legs averaged), and its level. They follow
-     * the tier: when OKX moves the account up a level, the next read
+     * the tier: when IBKR moves the account up a level, the next read
      * has the new rates. Before the first read: the regular rates. */
     var rates = [];
     Object.keys((row || {}).fee_bps || {}).forEach(function (leg) {
@@ -2095,7 +2095,7 @@
   }
 
   function feeLevelName(level) {
-    /* OKX calls its regular levels Lv1, Lv2... and its VIP tiers VIP 1,
+    /* IBKR calls its regular levels Lv1, Lv2... and its VIP tiers VIP 1,
      * VIP 2...: a regular level is said as one, never as a VIP tier. */
     if (!level) { return DASH; }
     var text = String(level);
@@ -2112,12 +2112,12 @@
     var margin = capital * (100 - cfg.freePct) / 100;
     var position = margin * lev;
     var point = position / mk.per;
-    // Trading DAYS a month: OKX's tier is on 30 calendar days, and a
+    // Trading DAYS a month: IBKR's tier is on 30 calendar days, and a
     // month of 25 trading days trades 25 days' volume in them.
     var perMonth = cfg.perDay * (cfg.days || 30);
     var volume = position * 2 * perMonth;
     // The tier THIS row reaches - its volume or its capital - from the
-    // account's own OKX futures fee table.
+    // account's own IBKR futures fee table.
     var tier = sizingTier(capital, volume);
     var takerShare = (100 - cfg.makerPct) / 100;
     var perTradeVolume = position * 2;
@@ -2190,274 +2190,6 @@
     var near = used >= 0.9 * max;
     return '<span class="' + (near ? 'down' : '') + '">' + fmtUsed(used) +
       ' / ' + fmtUsed(max) + '</span>';
-  }
-
-  function mirrorPane(mr) {
-    /* THE MIRROR, built for ten or fifteen accounts: what needs a person
-     * first, then one row per follower with its money and its limits,
-     * then the trades - filtered by client, by status, by period. */
-    var sum = mr.summary || {};
-    var flt = mirrorFilter();
-    var followers = (mr.followers || []).slice();
-    var attention = mr.attention || [];
-    var high = attention.filter(function (a) { return a.severity === 'high'; });
-    var low = attention.filter(function (a) { return a.severity !== 'high'; });
-    var html = '<div class="mr">';
-    // 1. THE TILES.
-    function tile(label, value, cls, title) {
-      return '<div class="mr-tile ' + (cls || '') + '"' + (title
-        ? ' title="' + escapeHtml(title) + '"' : '') + '><b>' + value +
-        '</b><span class="mr-lbl">' + label + '</span></div>';
-    }
-    var today = followers.reduce(function (a, f) {
-      return a + (f.pnl_today || 0); }, 0);
-    var month = followers.reduce(function (a, f) {
-      return a + (f.pnl_month || 0); }, 0);
-    var halted = followers.filter(function (f) { return f.halted; }).length;
-    html += '<div class="mr-tiles">' +
-      tile('followers', (sum.following || 0) + ' / ' + (sum.followers || 0),
-           '', 'following now / in the config') +
-      tile('copies held', sum.holding || 0, sum.holding ? 'ok' : '',
-           'copies open in follower accounts now') +
-      tile('P&amp;L today, all clients', mirrorMoney(today)) +
-      tile('P&amp;L this month', mirrorMoney(month)) +
-      tile('failed today', sum.failed_today || 0,
-           sum.failed_today ? 'bad' : '',
-           'copies that did not open (or close) today') +
-      tile('halted', halted, halted ? 'bad' : '') +
-      tile('need attention', high.length, high.length ? 'alarm' : 'ok',
-           'an account still holding a copy whose trade has closed') +
-      tile('updated', mirrorAgo(mr.at)) + '</div>';
-    if (mr.paused) {
-      html += '<div class="mr-attn"><div class="bad"><b>Copying is ' +
-        'switched OFF</b> (Managed accounts) \u2014 no new copies; every ' +
-        'copy on still closes with its trade.</div></div>';
-    }
-    // 2. WHAT NEEDS A PERSON.
-    if (high.length || low.length) {
-      html += '<div class="mr-attn">' + high.concat(low).slice(0, 12)
-        .map(function (a) {
-          return '<div class="' + (a.severity === 'high' ? 'alarm' : 'bad') +
-            '"><b>' + escapeHtml(a.follower) + '</b> — ' +
-            (a.severity === 'high'
-              ? 'STILL HOLDS a copy of a closed trade: '
-              : 'copy did not open: ') + escapeHtml(a.why || '') +
-            ' <small>(' + escapeHtml(a.position_id) + ')</small></div>';
-        }).join('') + (high.length + low.length > 12
-          ? '<div class="hint">…and ' + (high.length + low.length - 12) +
-            ' more</div>' : '') + '</div>';
-    }
-    // 3. THE FILTERS.
-    function opt(value, label, on) {
-      return '<option value="' + escapeHtml(value) + '"' +
-        (on ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
-    }
-    var names = followers.map(function (f) { return f.name; }).sort();
-    if (flt.client && names.indexOf(flt.client) < 0) { flt.client = ''; }
-    html += '<div class="mr-filters"><label>Client <select class="mr-filter"' +
-      ' data-key="client">' + opt('', 'All clients', !flt.client) +
-      names.map(function (n) { return opt(n, n, flt.client === n); })
-        .join('') + '</select></label>' +
-      '<label>Show <select class="mr-filter" data-key="show">' +
-      [['all', 'All trades'], ['open', 'Open'],
-       ['attention', 'Needs attention'], ['failed', 'Failed / skipped'],
-       ['closed', 'Closed']].map(function (o) {
-        return opt(o[0], o[1], flt.show === o[0]);
-      }).join('') + '</select></label>' +
-      '<label>Period <select class="mr-filter" data-key="period">' +
-      [['today', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'],
-       ['all', 'All']].map(function (o) {
-        return opt(o[0], o[1], flt.period === o[0]);
-      }).join('') + '</select></label>' +
-      (flt.client ? '<span class="mr-reports">Reports for <b>' +
-        escapeHtml(flt.client) + '</b>: ' + mirrorReportLink(flt.client,
-          'client', 'Client report', flt.period === 'all' ? 0 :
-          flt.period === 'today' ? 1 : flt.period) + ' ' +
-        mirrorReportLink(flt.client, 'trader', 'Trader report',
-          flt.period === 'all' ? 0 : flt.period === 'today' ? 1 :
-          flt.period) + '</span>' : '') + '</div>';
-    // 4. ONE ROW PER FOLLOWER - trouble first.
-    function rank(f) {
-      return (high.some(function (a) { return a.follower === f.name; }) ? 0
-        : f.halted ? 1 : f.last_error ? 2 : f.enabled ? 3 : 4);
-    }
-    followers.sort(function (a, b) {
-      return rank(a) - rank(b) || String(a.name).localeCompare(b.name);
-    });
-    var shown = flt.client ? followers.filter(function (f) {
-      return f.name === flt.client; }) : followers;
-    function usd0(x) {
-      return '$' + Math.round(x).toLocaleString('en-US');
-    }
-    html += '<h4>Followers <small>— each takes a multiple of every ' +
-      'Algo trade, in its own account. Limits stop NEW copies only; a ' +
-      'copy on always closes.</small></h4>' +
-      '<table class="mr-table"><thead><tr><th class="l">Follower</th>' +
-      '<th>Multiple</th><th>Status</th><th>Account</th><th>Execution</th>' +
-      '<th>Capital</th><th>Holding</th><th>P&amp;L today</th>' +
-      '<th>P&amp;L month</th><th title="margin its open copies tie up / ' +
-      'its max">Margin</th><th title="today’s closed P&amp;L / its ' +
-      'daily loss limit">Day loss</th><th title="copies today / its max">' +
-      'Trades</th><th class="l">Last error</th><th>Actions</th></tr>' +
-      '</thead><tbody>' + shown.map(function (f) {
-        var alarm = high.some(function (a) { return a.follower === f.name; });
-        var status = f.removed
-          ? '<span class="mr-pill skip">removed \u2014 closes only</span>'
-          : f.halted
-          ? '<span class="mr-pill alarm" title="' + escapeHtml(
-              f.halted.why || '') + '">HALTED</span>'
-          : !f.enabled ? '<span class="mr-pill skip">off — closes only' +
-            '</span>'
-          : f.blocked ? '<span class="mr-pill bad" title="' +
-            escapeHtml(f.blocked) + '">limit reached</span>'
-          : '<span class="mr-pill ok">following</span>';
-        var dayLoss = Math.max(0, -(f.pnl_today || 0));
-        return '<tr class="' + (alarm ? 'alarm-row' : '') +
-          (flt.client === f.name ? ' mr-picked' : '') + '">' +
-          '<td class="l"><b>' + escapeHtml(f.name) + '</b></td>' +
-          '<td>×' + fmt(f.multiple, 2) + '</td><td>' + status +
-          '</td><td>' + (f.demo ? 'demo'
-            : '<span class="mr-pill alarm">ON</span>') + '</td>' +
-          '<td>' + (f.execution === 'TAKER' ? 'always taker'
-            : 'as the trade') + '</td>' +
-          '<td>' + (f.capital ? usd0(f.capital) : DASH) + '</td>' +
-          '<td>' + (f.holding ? '<b class="up">' + f.holding + '</b>' : '0') +
-          '</td><td>' + mirrorMoney(f.pnl_today) + '</td><td>' +
-          mirrorMoney(f.pnl_month) + (f.return_month_pct === null ||
-            f.return_month_pct === undefined ? '' : ' <small>(' +
-            pctSigned(f.return_month_pct, 2) + ')</small>') + '</td>' +
-          '<td>' + mirrorLimit(f.margin_held || 0, f.max_margin, usd0) +
-          '</td><td>' + mirrorLimit(dayLoss, f.daily_loss_limit,
-            function (x) { return money(x); }) + '</td><td>' +
-          mirrorLimit(f.trades_today || 0, f.max_trades_day,
-            function (x) { return String(x); }) + '</td>' +
-          '<td class="l down mr-why">' + escapeHtml(f.last_error || '') +
-          '</td><td class="mr-acts">' +
-          (f.halted
-            ? '<button class="mr-btn mr-act" data-act="RESUME" data-name="' +
-              escapeHtml(f.name) + '">Resume</button>'
-            : '<button class="mr-btn mr-act" data-act="HALT" data-name="' +
-              escapeHtml(f.name) + '" title="No new copies; what it holds ' +
-              'still closes with the trade">Halt</button>') +
-          (f.holding ? ' <button class="mr-btn mr-act danger" ' +
-            'data-act="CLOSE_COPIES" data-name="' + escapeHtml(f.name) +
-            '" title="Close every copy it holds NOW, at market, and halt it' +
-            '">Close copies</button>' : '') + ' ' +
-          mirrorReportLink(f.name, 'client', 'Client') + ' ' +
-          mirrorReportLink(f.name, 'trader', 'Trader') + '</td></tr>';
-      }).join('') + '</tbody></table>';
-    // 5. THE TRADES, filtered.
-    var since = flt.period === 'all' ? 0 : Date.now() / 1000 -
-      (flt.period === 'today' ? (Date.now() / 1000) % 86400
-        : Number(flt.period) * 86400);
-    var live = ['OPEN', 'PENDING', 'CLOSING', 'CLOSE_FAILED'];
-    var trades = (mr.trades || []).filter(function (t) {
-      if ((t.opened_at || 0) < since) { return false; }
-      var copies = Object.keys(t.followers || {}).filter(function (n) {
-        return !flt.client || n === flt.client;
-      }).map(function (n) { return t.followers[n]; });
-      if (flt.client && !copies.length) { return false; }
-      if (flt.show === 'open') {
-        return copies.some(function (f) { return live.indexOf(f.status) >= 0; });
-      }
-      if (flt.show === 'attention') {
-        return copies.some(function (f) {
-          return f.status === 'CLOSE_FAILED' || f.status === 'FAILED'; });
-      }
-      if (flt.show === 'failed') {
-        return copies.some(function (f) {
-          return ['FAILED', 'CLOSE_FAILED', 'SKIPPED']
-            .indexOf(f.status) >= 0; });
-      }
-      if (flt.show === 'closed') {
-        return t.gone && copies.every(function (f) {
-          return live.indexOf(f.status) < 0; });
-      }
-      return true;
-    });
-    state.mirrorOpen = state.mirrorOpen || {};
-    html += '<h4>Copied trades <small>— ' + trades.length + ' shown' +
-      (flt.client ? ' for ' + escapeHtml(flt.client) : '') + ', newest ' +
-      'first. Click a trade for each account’s legs and reason. A ' +
-      'trade first seen more than ' + fmt(mr.open_window_sec, 0) + 's ' +
-      'after it opened is not copied.</small></h4>' +
-      '<table class="mr-table mr-trades"><thead><tr><th></th>' +
-      '<th>Opened</th><th class="l">Ladder</th><th>Trade</th>' +
-      '<th>In / out</th><th class="l">Legs</th><th class="l">' +
-      (flt.client ? escapeHtml(flt.client) + '’s copy' : 'Copies') +
-      '</th>' + (flt.client ? '<th>Its P&amp;L</th>' : '') +
-      '</tr></thead><tbody>';
-    if (!trades.length) {
-      html += '<tr><td colspan="8" class="hint">No trade matches these ' +
-        'filters.</td></tr>';
-    }
-    trades.forEach(function (t) {
-      var open = !!state.mirrorOpen[t.position_id];
-      var counts = t.counts || {};
-      var order = ['CLOSE_FAILED', 'FAILED', 'PENDING', 'CLOSING', 'OPEN',
-                   'CLOSED', 'SKIPPED'];
-      var tally = Object.keys(counts).sort(function (a, b) {
-        return order.indexOf(a) - order.indexOf(b);
-      }).map(function (k) {
-        var st = MIRROR_STATUS[k] || [k, ''];
-        return '<span class="mr-pill ' + st[1] + '">' + counts[k] + ' ' +
-          st[0] + '</span>';
-      }).join(' ');
-      var names = Object.keys(t.followers || {}).sort().filter(function (n) {
-        return !flt.client || n === flt.client;
-      });
-      var mine = flt.client ? t.followers[flt.client] : null;
-      var styleIn = t.style === 'MAKER' ? 'maker' : 'taker';
-      var styleOut = !t.gone ? '…' :
-        (t.close_style === 'MAKER' ? 'maker' : 'taker');
-      html += '<tr class="mr-trade" data-pid="' + escapeHtml(t.position_id) +
-        '"><td class="mr-caret">' + (open ? '▾' : '▸') + '</td>' +
-        '<td>' + (t.opened_at ? anClock(t.opened_at) : DASH) + '</td>' +
-        '<td class="l">' + escapeHtml(t.pair_key || '') + '</td><td>' +
-        (t.gone ? 'closed' : '<b class="up">open</b>') + '</td>' +
-        '<td>' + styleIn + ' / ' + styleOut + '</td>' +
-        '<td class="l">' + mirrorLegs(t.legs) + '</td><td class="l">' +
-        (mine ? (function () {
-            var st = MIRROR_STATUS[mine.status] || [mine.status, ''];
-            return '<span class="mr-pill ' + st[1] + '">' + st[0] +
-              '</span> ' + (mirrorLegs(mine.legs) || '') +
-              (mine.why ? '<div class="mr-why hint">' +
-                escapeHtml(mine.why) + '</div>' : '');
-          }()) :
-          (tally || '<span class="hint">no follower on this ladder</span>') +
-          '<div class="mr-chips">' + names.map(function (n) {
-            var f = t.followers[n], st = MIRROR_STATUS[f.status] ||
-              [f.status, ''];
-            return '<span class="mr-chip ' + st[1] + '" title="' +
-              escapeHtml(n + ': ' + st[0] + (f.pnl !== undefined &&
-                f.pnl !== null ? ' · P&L ' + money(f.pnl) : '') +
-                (f.why ? ' — ' + f.why : '')) + '">' + escapeHtml(n) +
-              '</span>';
-          }).join('') + '</div>') + '</td>' +
-        (flt.client ? '<td>' + mirrorMoney(mine && mine.pnl) + '</td>' : '') +
-        '</tr>';
-      if (open) {
-        html += '<tr class="mr-detail"><td></td><td colspan="7">' +
-          '<table class="mr-table mr-inner"><thead><tr>' +
-          '<th class="l">Account</th><th>Status</th><th>In</th><th>Out</th>' +
-          '<th class="l">Its legs</th><th>P&amp;L</th><th>Fees</th>' +
-          '<th class="l">Reason</th></tr></thead><tbody>' +
-          names.map(function (n) {
-            var f = t.followers[n], st = MIRROR_STATUS[f.status] ||
-              [f.status, ''];
-            return '<tr><td class="l"><b>' + escapeHtml(n) + '</b></td>' +
-              '<td><span class="mr-pill ' + st[1] + '">' + st[0] +
-              '</span></td><td>' + (f.style ? f.style.toLowerCase() : DASH) +
-              '</td><td>' + (f.style_out ? f.style_out.toLowerCase() : DASH) +
-              '</td><td class="l">' + (mirrorLegs(f.legs) || DASH) +
-              '</td><td>' + mirrorMoney(f.pnl) + '</td><td>' +
-              (f.fees === undefined || f.fees === null ? DASH
-                : money(f.fees)) + '</td><td class="l mr-why">' +
-              escapeHtml(f.why || '') + '</td></tr>';
-          }).join('') + '</tbody></table></td></tr>';
-      }
-    });
-    return html + '</tbody></table></div>';
   }
 
   function sizingSheetHtml() {
@@ -2704,7 +2436,7 @@
     html += '</tbody></table></div><div class="sz-notes">' +
       '<b>Target</b> is the profit after every cost; <b>Stop</b> is the ' +
       'whole loss, costs included. <b>Fees</b> follow the maker / taker ' +
-      'mix at the tier each row reaches on OKX’s futures fee table for ' +
+      'mix at the tier each row reaches on IBKR’s futures fee table for ' +
       'this account: Regular 2.0 / 5.0 bp below 18M AED of 30-day volume ' +
       'and 400k AED of assets, down to VIP 9 (−0.5 / 1.5 bp) - on volume ' +
       'or assets, whichever is higher, at 3.6725 AED a dollar. A ' +
@@ -2736,7 +2468,7 @@
   }
 
   function algoMarginHtml(row, qty) {
-    /* MARGIN & LEVERAGE, in the Algo window: OKX's leverage on each leg,
+    /* MARGIN & LEVERAGE, in the Algo window: the leverage on each leg,
      * what one Qty and one Algo trade tie up and are worth, that margin
      * against the account's equity. */
     var exit = row.exit || {};
@@ -2751,7 +2483,7 @@
     var trade = perQty ? perQty * qty : null;
     if (trade === null && la && lb && legs.a !== null &&
         legs.a !== undefined && legs.b !== null && legs.b !== undefined) {
-      // Not priced by OKX yet: each leg's value over its own leverage.
+      // Not priced by IBKR yet: each leg's value over its own leverage.
       trade = (legs.a / la + legs.b / lb) * qty;
     }
     var accounts = (state.snapshot || {}).accounts || {};
@@ -3283,7 +3015,7 @@
     if (!hist || !hist.ok || !(hist.candles || []).length) {
       var why = state.chartHistNote[id];
       var waiting = '<div class="cw-empty">' + escapeHtml(why
-        ? 'no candles: ' + why : 'reading OKX’s candles…') + '</div>';
+        ? 'no candles: ' + why : 'reading IBKR’s candles…') + '</div>';
       zBox.innerHTML = waiting;
       sBox.innerHTML = waiting;
       nowBox.textContent = '';
@@ -3309,14 +3041,14 @@
     size.textContent = label + ' \u00b7 ' +
       shown.length + ' shown' + (view.back ? ' \u00b7 ' + view.back +
       ' back from now' : '');
-    // An out-of-date history, said in the window: OKX's candles stop at
+    // An out-of-date history, said in the window: IBKR's candles stop at
     // `hist.at` and only the live ones carry on, so the gap between is
     // empty - and why the refresh failed, where the engine said.
     size.classList.toggle('cw-stale', stale);
     size.title = '';
     if (stale) {
       var why = state.chartHistNote[id];
-      size.textContent += ' \u00b7 \u26a0 OKX history only to ' +
+      size.textContent += ' \u00b7 \u26a0 IBKR history only to ' +
         chartClock(hist.at, true) + (why ? ' - ' + why
                                          : ' - refreshing');
       size.title = size.textContent;
@@ -3409,7 +3141,7 @@
       (own ? ', on its own ' + tf + '-minute candles: these are its bands.'
         : '; the Algo itself reads ' + hist.algo_timeframe_min +
           '-minute candles.') +
-      ' Outlined: closed beyond the entry band. Candles from OKX’s ' +
+      ' Outlined: closed beyond the entry band. Candles from IBKR’s ' +
       'bars, the newest moving live. Wheel to zoom, drag to scroll back, ' +
       'double-click for now.';
     // One line on the window, all of it on hover: in a small window the
@@ -3549,7 +3281,7 @@
     });
     // MARGIN TO QTY: the dollars are the TOTAL MARGIN the trade ties
     // up, both legs together - what one Qty ties up now (live prices,
-    // OKX's leverage) into the amount, rounded DOWN so a click never
+    // the leverage) into the amount, rounded DOWN so a click never
     // ties up more than it was given.
     function sizeInDollars(dollars) {
       var row = state.snapshot.pairs[key] || {};
@@ -3557,7 +3289,7 @@
       var box = node.querySelector('.usd-qty');
       if (!per) {
         toast('The margin for one Qty is not known yet (no live price, or ' +
-              'OKX\u2019s leverage not read) - size in Qty for now.');
+              'the leverage not read) - size in Qty for now.');
         return;
       }
       var qty = Math.floor(dollars / per * 100 + 1e-9) / 100;
@@ -3679,7 +3411,7 @@
   }
 
   function qtyMargin(row) {
-    /* What ONE Qty ties up at OKX, both legs: the engine's own priced
+    /* What ONE Qty ties up at IBKR, both legs: the engine's own priced
      * figure, else each leg's value over its leverage. Null when
      * neither is known. */
     var priced = ((row || {}).exit || {}).margin_per_spread;
@@ -3946,7 +3678,7 @@
     // for one decision. Fair spread is the saved `algo_window`; Algo is
     // a switch on the running engine, never saved, off after a restart.
     ['.ls-algo', 'algo_window', 'algo-choice'],
-    // Blank is the normal state on OKX: the commission is priced from
+    // Blank is the normal state on IBKR: the commission is priced from
     // the account's own VIP fees, shown in the box as a hint. Only a
     // number typed here overrides it.
     ['.ls-comm-a', 'commission_per_lot_a', 'blank-number',
@@ -4197,14 +3929,14 @@
           // this pair uses.
           var seed = settings[entry[3]];
           if (entry[4] === 'vip') {
-            // The OKX VIP-priced figure is never copied into the box:
+            // The IBKR VIP-priced figure is never copied into the box:
             // Apply would save it as this ladder's own and freeze it.
             var vip = (live.fee_commission || {})[entry[3]];
             seed = undefined;
             input.placeholder = vip === undefined || vip === null
-              ? 'OKX fees' : Number(vip).toFixed(4);
+              ? 'IBKR fees' : Number(vip).toFixed(4);
             input.title = 'Blank: the commission per lot per side at your ' +
-              'own OKX fee tier' + (vip === undefined || vip === null ? ''
+              'own IBKR fee tier' + (vip === undefined || vip === null ? ''
                 : ' (' + Number(vip).toFixed(4) + ' USDT)') +
               ', re-read hourly. Type a number only to override it.';
           }
@@ -4284,7 +4016,7 @@
     function overridden(used, fromMt5, symbol) {
       if (!used || !fromMt5 || Math.abs(used - fromMt5) < 1e-9) { return ''; }
       return (symbol || '') + ' set to ' + fmt(used, 2) +
-        ', OKX says ' + fmt(fromMt5, 2);
+        ', IBKR says ' + fmt(fromMt5, 2);
     }
     function inUnits(lots, contract, symbol) {
       // Coins, not lots: 0.1 lot of BTC is 0.001 BTC, and two decimals
@@ -4332,7 +4064,7 @@
           [overridden(live.contract_a, live.contract_a_mt5, live.symbol_a),
            overridden(live.contract_b, live.contract_b_mt5, live.symbol_b)]
             .filter(Boolean).join('; ') + '.'
-        : ' Contract sizes (ctVal) come from OKX and are never typed in.');
+        : ' Contract sizes (ctVal) come from IBKR and are never typed in.');
   }
 
   function fairKindFields(pane, saved) {
@@ -4363,7 +4095,7 @@
         var input = row.querySelector('input');
         row.classList.toggle('not-applicable', !entry[1]);
         input.disabled = !entry[1];
-        input.placeholder = entry[1] ? 'from OKX' : entry[2];
+        input.placeholder = entry[1] ? 'from IBKR' : entry[2];
       });
   }
 
@@ -4888,7 +4620,7 @@
         ? DASH
         : money_(info.equity, info.currency);
       return escapeHtml(account || '?') + (uid
-        ? ' <span title="OKX account UID ' + escapeHtml(uid) + '">#' +
+        ? ' <span title="IBKR account UID ' + escapeHtml(uid) + '">#' +
           escapeHtml(uid.length > 6 ? '\u2026' + uid.slice(-4) : uid) +
           '</span>' : '') +
         '<div class="route-eq" title="Equity: balance plus the ' +
@@ -4896,10 +4628,10 @@
     }
     function routeText(account, symbol) {
       var info = accounts[account] || {};
-      // OKX UIDs run to 18 digits - wider than half the rail. The last
+      // IBKR UIDs run to 18 digits - wider than half the rail. The last
       // four identify it; the whole one is on hover.
       var uid = String(info.login || '');
-      var login = uid ? ' <span title="OKX account UID ' + escapeHtml(uid) +
+      var login = uid ? ' <span title="IBKR account UID ' + escapeHtml(uid) +
         '">#' + escapeHtml(uid.length > 6 ? '\u2026' + uid.slice(-4) : uid) +
         '</span>' : '';
       // EQUITY, not balance: balance ignores what is open, and the
@@ -5030,37 +4762,21 @@
     if (!legs || !footer) { return; }
     if (legs.parentNode !== footer) { footer.appendChild(legs); }
     legs.innerHTML = legFeed(row, market);
-    var okxacct = node.querySelector('.okxacct');
-    if (okxacct) { okxacct.textContent = okxAccountWords(row); }
+    var ibkracct = node.querySelector('.ibkracct');
+    if (ibkracct) { ibkracct.textContent = ibkrAccountWords(row); }
 
   }
 
-  function okxAccountWords(row) {
-    /* 'OKX Lv1 (regular) · fees A 2.0/5.0 B 2.0/5.0 bp · lev A 10x B 10x' */
-    var parts = ['OKX ' + feeLevelName(row.fee_level)];
-    var fees = row.fee_bps || {};
-    function rate(leg) {
-      var f = fees[leg];
-      return f ? fmt(f.maker, 1) + '/' + fmt(f.taker, 1) : DASH;
+  function ibkrAccountWords(row) {
+    /* 'IBKR · SIH7 LIVE · GCG7 LIVE · fees 2.50 / 2.50 a contract' */
+    function leg(name, feed) {
+      return (name || '?') + ' ' + ((feed || {}).state || DASH);
     }
-    if (fees.a || fees.b) {
-      parts.push('maker/taker A ' + rate('a') + ' B ' + rate('b') + ' bp');
-    }
-    // The rate B/E and the TP are priced at: each leg's ACTUAL rate
-    // from its own fills, or the rate the fill aims for until there
-    // are enough of them.
-    var basis = row.fee_basis || {};
-    if (basis.a || basis.b) {
-      var actual = (basis.a || {}).source === 'actual' ||
-        (basis.b || {}).source === 'actual';
-      parts.push('TP priced at A ' + fmt((basis.a || {}).bps, 1) + ' B ' +
-        fmt((basis.b || {}).bps, 1) + ' bp ' + (actual
-          ? '(actual, last 30 days)' : '(' + ((basis.a || {}).source ||
-            'maker') + ' - too few fills yet)'));
-    }
-    function lev(x) { return x ? fmt(x, 0) + 'x' : DASH; }
-    parts.push('leverage A ' + lev(row.leverage_a) + ' B ' +
-               lev(row.leverage_b));
+    var parts = ['IBKR', leg(row.symbol_a, row.feed_a),
+                 leg(row.symbol_b, row.feed_b)];
+    var m = row.margin || {};
+    parts.push('margin ' + (m.money === null || m.money === undefined
+      ? DASH : money(m.money)));
     return parts.join(' \u00b7 ');
   }
 
@@ -5316,7 +5032,7 @@
         '</th><th>z</th><th>Exit</th><th>P&amp;L</th></tr>' + rows +
         '</table>' : '') +
       '<div class="hint" title="' + escapeHtml((data.caveats || []).join('; ')) +
-      '">' + (s.candles || 0) + ' candles of OKX history, ' + when(s.from) +
+      '">' + (s.candles || 0) + ' candles of IBKR history, ' + when(s.from) +
       ' \u2013 ' + when(s.to) + ' \u00b7 hover for what a backtest cannot see' +
       '</div>';
   }
@@ -5730,7 +5446,7 @@
     var day = block.day || {};
     var last = block.last_blocked;
     // The round trip's parts: the size, a point of spread in money at
-    // it, and OKX's own fee rate on each leg (maker under the W3 fill).
+    // it, and IBKR's own fee rate on each leg (maker under the W3 fill).
     var algoQty = filters.qty || params.algo_qty || 1;
     var legsNow = row.leg_notional || {};
     var marketNow = row.market || {};
@@ -5787,7 +5503,7 @@
       kv('  Fees', smallMoney(cost.commission) +
          (feeRate ? ' · ' + fmt(feeRate.a, 1) + ' bp × 2 legs ' +
            '× in + out' : ''), '',
-         'OKX’s ' + feeKind + ' fee on BOTH legs, on the way in AND ' +
+         'IBKR’s ' + feeKind + ' fee on BOTH legs, on the way in AND ' +
          'the way out' + (legFee('a') === null ? '' : ': leg A ' +
            smallMoney(legFee('a')) + ' + leg B ' + smallMoney(legFee('b'))) +
          '. It grows with the size; only a lower VIP rate makes it ' +
@@ -5796,7 +5512,7 @@
          'crossing the spread’s own bid-ask once, at this size', true) +
       (cost.slippage ? kv('  Slippage allowance',
          smallMoney(cost.slippage), '', 'the allowance set on this ' +
-         'ladder, per spread x size: a buffer, not an OKX charge', true) : '') +
+         'ladder, per spread x size: a buffer, not an IBKR charge', true) : '') +
       kv('Today', (day.trades || 0) + (params.max_trades_day
           ? '/' + params.max_trades_day : '') + ' trades · ' +
           (day.losses_row || 0) + ' in a row · ' + moneyOr(day.pnl),
@@ -6057,7 +5773,7 @@
     var borrowInfo = exit.borrow || exit.borrow_sell || {};
     showTerm(node, '.x-borrow', borrowB || borrowS || null,
       'interest on ' + (borrowInfo.ccy || 'the coin') + ' borrowed to sell ' +
-      'the spot leg, ' + (borrowInfo.hours || 1) + ' hour(s) at OKX\u2019s ' +
+      'the spot leg, ' + (borrowInfo.hours || 1) + ' hour(s) at IBKR\u2019s ' +
       'hourly rate' + (borrowInfo.rate_hourly
         ? ' (' + (borrowInfo.rate_hourly * 100).toFixed(5) + '%/h)' : '') +
       ' \u2014 only ' + (borrowB ? 'buying (B)' : 'selling (S)') +
@@ -6183,7 +5899,7 @@
         (visible === undefined || visible === null ? ''
           : (visible ? '. In Market Watch: the terminal is subscribed, so '
                      + 'a frozen age here means it is receiving nothing — '
-                     + 'look at this instrument on OKX'
+                     + 'look at this instrument on IBKR'
                      : '. NOT in Market Watch — not subscribed. Press '
                      + 'Feed, and add it in the terminal')) +
         (stamp ? '. Broker stamp ' + stamp : '');
@@ -6328,7 +6044,7 @@
     // Nothing to announce on the first draw, or when only some other
     // cell in the row changed.
     if (was === undefined || was === now) { return; }
-    // Only the TOUCH flashes. With OKX's full book every row's size
+    // Only the TOUCH flashes. With IBKR's full book every row's size
     // moves every second, and a whole column flashing pale is a column
     // nobody can read (it was: white figures on a pale band).
     if (!cell.classList.contains('has-qty')) { return; }
@@ -7003,7 +6719,7 @@
       state.monitorTab === 'sizing'
       ? 'A planning table, worked out here from the live prices, beta and ' +
         'leverage of the ETH vs BTC ladder. Fees: the tier each row reaches ' +
-        'on OKX\u2019s futures table (30-day volume or assets, at 3.6725 ' +
+        'on IBKR\u2019s futures table (30-day volume or assets, at 3.6725 ' +
         'AED a dollar), once a month at that volume is behind it. Target ' +
         'is the profit after every cost; stop is the whole loss. Nothing ' +
         'here sends an order.'
@@ -7115,7 +6831,7 @@
       'where it would close">Move</th>' +
       '<th>Open P&amp;L</th>' +
       '<th title="open P&amp;L (net of costs) \u00f7 the margin BOTH legs ' +
-      'tied up at entry, priced by OKX - the same base as the TP % and ' +
+      'tied up at entry, priced by IBKR - the same base as the TP % and ' +
       'SL %">% on margin</th><th>Margin</th>' +
       '<th title="open P&amp;L \u00f7 both legs\u2019 face value at entry">' +
       '% of notional</th><th>Mode</th>' +
@@ -7281,60 +6997,6 @@
     });
   }
 
-  function accountReconciliation() {
-    /* Our total against MT5's OWN per-account profit. A difference is a
-     * fault to be SHOWN, not smoothed.
-     *
-     * BOTH NUMBERS COME FROM THE ENGINE, and from ONE MOMENT. This
-     * used to add up the marks on screen and compare them against an
-     * account profit the engine caches for ~5s — a photo taken now
-     * against one taken five seconds ago. On a moving market they
-     * always differed by more than the one-cent tolerance, so the row
-     * was red every session; a light that is always on is one nobody
-     * reads. The engine now only takes the comparison on the passes
-     * where it read both halves together, and holds the answer between
-     * them (coordinator.pnl_check), so a cent of tolerance is honest
-     * and any red is real.
-     *
-     * The on-screen sum also quietly skipped positions that could not
-     * be marked, which made the total read as authoritative while
-     * being short one position. The engine's figure carries the
-     * unmeasured-is-not-zero rule instead: one unmarkable position
-     * makes the whole total unknown.
-     */
-    var check = state.snapshot.pnl_check;
-    if (!check) {
-      return '<div class="note">our P&amp;L and OKX’s own have not yet ' +
-        'been read together, so there is nothing to reconcile — ' +
-        'unmeasured, not zero.</div>';
-    }
-    if (check.ours === null || check.ours === undefined ||
-        check.theirs === null || check.theirs === undefined) {
-      return '<div class="note">' + (
-        check.theirs === null || check.theirs === undefined
-          ? 'OKX’s own profit could not be read'
-          : 'a position could not be marked, so our own total is unknown') +
-        ', so there is nothing to reconcile against — unmeasured, not ' +
-        'zero.</div>';
-    }
-    var bad = Math.abs(check.difference) > 0.01;
-    /* GROSS against GROSS, and the row SAYS so. MT5's own profit
-     * carries no commission and no swap, so comparing it against our
-     * net total put the whole round trip's commission into the
-     * difference for ever — a red row about a disagreement that does
-     * not exist. The net figure, which is the one on every other
-     * panel, is shown beside it and is never the thing compared. */
-    var net = (check.ours_net === null || check.ours_net === undefined)
-      ? '' : '<td>ours after commission</td><td>' + money(check.ours_net) +
-        '</td>';
-    return '<table><tbody><tr' + (bad ? ' class="mismatch"' : '') +
-      '><td>our total (gross)</td><td>' + money(check.ours) +
-      '</td><td>OKX’s own</td><td>' + money(check.theirs) +
-      '</td><td>difference</td><td>' + money(check.difference) +
-      '</td>' + net +
-      '<td>' + agoText(check.at) + '</td></tr></tbody></table>';
-  }
-
   function agoText(at) {
     // Both halves were read together AT THIS TIME — said out loud, so
     // a figure that is a few seconds old is never mistaken for live.
@@ -7445,7 +7107,7 @@
         }
       });
     });
-    // W3 maker fills: both legs resting at OKX right now.
+    // W3 maker fills: both legs resting at IBKR right now.
     Object.keys(state.snapshot.pairs || {}).forEach(function (key) {
       var row = state.snapshot.pairs[key];
       (row.maker_fills || []).forEach(function (job) {
@@ -7530,7 +7192,7 @@
       'title="Every Algo entry and exit signal: time, z, spread, and what ' +
       'an exit would have made after costs. Signals only — none was sent.">' +
       'Algo signals CSV</a>' +
-      '<span class="hint">Read back from OKX\'s own fill history — so it ' +
+      '<span class="hint">Read back from IBKR\'s own fill history — so it ' +
       'carries the trader\'s terminal clicks too, marked as not ours.' +
       '</span></div>';
 
@@ -7775,7 +7437,7 @@
 
   function slipFillsHtml(f, byPair) {
     /* EVERY FILL: each leg, each end, the price it was sent at against
-     * the price OKX filled it at. Said first and in one line - how many
+     * the price recorded filled it at. Said first and in one line - how many
      * filled exactly where sent - because 'was there slippage on my
      * fills?' is the question this tab is opened to answer. */
     if (!f || !f.rows || !f.rows.length) { return ''; }
@@ -7969,8 +7631,8 @@
     });
     html += '</tbody></table>';
 
-    // OKX: was each fill maker or taker, and how long the second leg
-    // took after the first - from OKX's own fills.
+    // IBKR: was each fill maker or taker, and how long the second leg
+    // took after the first - from the recorded fills.
     html += fillQualityHtml(report.fill_quality);
 
     // The full statistics, one click away.
@@ -7992,11 +7654,11 @@
   }
 
   function fillQualityHtml(q) {
-    /* From OKX's own fills: was each fill maker or taker, and how long
+    /* From the recorded fills: was each fill maker or taker, and how long
      * did the second leg take after the first. */
     if (!q) { return ''; }
     var html = '';
-    html += '<table><thead><tr><th>Maker or taker (OKX\u2019s own ' +
+    html += '<table><thead><tr><th>Maker or taker (IBKR\u2019s own ' +
       'fills)</th><th>Leg</th><th>End</th><th>Fills</th><th>Maker</th>' +
       '<th>Taker</th><th>Taker share</th><th>Fees paid</th>' +
       '<th title="What the taker fills cost over this account\u2019s maker ' +
@@ -8048,7 +7710,7 @@
         '<td>' + localTime(g.opened_at) + '</td></tr>';
     });
     html += '</tbody></table>';
-    html += '<div class="note">Maker or taker is OKX\u2019s own marking of ' +
+    html += '<div class="note">Maker or taker is IBKR\u2019s own marking of ' +
       'each fill; a taker share above 0% is in red. ' +
       'The gap is from one leg\u2019s last fill to the other\u2019s: under ' +
       'the maker fill, that is the time the first leg is on alone.</div>';
@@ -8367,7 +8029,7 @@
       Number(value).toFixed(1) + ' min';
   }
 
-  // MAKER OR TAKER per leg and end, from OKX's own fills.
+  // MAKER OR TAKER per leg and end, from the recorded fills.
 function anFillsCell(t) {
   var f = t.fills || {};
   function k(v) {
@@ -8383,13 +8045,13 @@ function anFillsCell(t) {
     k(f.exit_b) + '</td>';
 }
 
-// THE FEES one trade paid: OKX's, or the desk's estimate marked ~.
+// THE FEES one trade paid: IBKR's, or the desk's estimate marked ~.
 function anFeeCell(t) {
   if (t.fee === null || t.fee === undefined) return '<td>' + DASH + '</td>';
   var bp = t.fees_bp_notional === null || t.fees_bp_notional === undefined
     ? '' : ' \u00b7 ' + fmt(t.fees_bp_notional, 1) + ' bp of notional';
-  if (t.fees_source === 'OKX' || t.fees_source === 'OKX ledger') {
-    // THE BREAKDOWN, as OKX charged it: each leg and end, maker and
+  if (t.fees_source === 'IBKR' || t.fees_source === 'broker ledger') {
+    // THE BREAKDOWN, as IBKR charged it: each leg and end, maker and
     // taker apart.
     var parts = t.fee_parts || {};
     var lines = [['entry_a', 'Leg A in'], ['entry_b', 'Leg B in'],
@@ -8406,21 +8068,21 @@ function anFeeCell(t) {
     return '<td class="an-fee" title="' + escapeHtml(
       (lines.length ? lines.join('\n') + '\n' : '') + 'Total ' +
       money(t.fee) + ' = maker ' + money(t.maker_fees) + ' + taker ' +
-      money(t.taker_fees) + ' (OKX fills)' + (t.fees_source === 'OKX ledger'
-        ? '\nOKX ledger: ' + money(t.fee) : '') + bp +
+      money(t.taker_fees) + ' (recorded fills)' + (t.fees_source === 'broker ledger'
+        ? '\nbroker ledger: ' + money(t.fee) : '') + bp +
       '\nClick for the calculation') +
       '"><a href="#" class="an-fee-link" data-pid="' +
       escapeHtml(t.position_id) + '">' + money(t.fee) + '</a></td>';
   }
   return '<td class="hint" title="the desk\u2019s estimate (gross less ' +
-    'net, at your fee rates): OKX\u2019s own fills for this trade are not ' +
+    'net, at your fee rates): the recorded fills for this trade are not ' +
     'in the journal' + bp + '"><a href="#" class="an-fee-link" data-pid="' +
     escapeHtml(t.position_id) + '">~' + money(t.fee) + '</a></td>';
 }
 
 // THE FEE CALCULATION, one trade: every fill worked through - contracts
-// x contract size x price = notional, the fee OKX charged on it and its
-// rate - its legs and ends, the total, and the check against OKX's own
+// x contract size x price = notional, the fee IBKR charged on it and its
+// rate - its legs and ends, the total, and the check against IBKR's own
 // ledger. Opened from the Fees link; closed by x, Esc or a click outside.
 function feeDetailHtml(t, expected) {
   var rows = t.fee_fills || [];
@@ -8430,7 +8092,7 @@ function feeDetailHtml(t, expected) {
     qty(t.quantity) + ' Qty \u00b7 closed ' + anClock(t.closed_at) +
     '</span><button class="fd-x" title="Close">\u00d7</button></div>';
   if (!rows.length) {
-    return head + '<p class="fd-note">OKX\u2019s fills for this trade are ' +
+    return head + '<p class="fd-note">the recorded fills for this trade are ' +
       'not in the journal, so this is the desk\u2019s ESTIMATE: gross ' +
       money(t.gross_pnl) + ' \u2212 net ' + money(t.pnl) + ' = <b>' +
       money(t.fee) + '</b>' + (t.notional ? ', ' + fmt(t.fee / t.notional *
@@ -8467,16 +8129,16 @@ function feeDetailHtml(t, expected) {
     }).join('');
   var check = '';
   if (t.bill_fees !== null && t.bill_fees !== undefined) {
-    // The ledger against the FILLS: two OKX records of the same fees.
+    // The ledger against the FILLS: two IBKR records of the same fees.
     var fillsFee = t.fills_fees !== undefined && t.fills_fees !== null
       ? t.fills_fees : sum('fee');
     var gap = Math.abs(t.bill_fees - fillsFee);
     check = '<p class="fd-check ' + (gap < 0.01 ? 'up' : 'down') +
-      '">OKX ledger: ' + money(t.bill_fees) + ' on ' + t.bills_matched +
+      '">broker ledger: ' + money(t.bill_fees) + ' on ' + t.bills_matched +
       ' bill(s) for ' + (t.bill_orders || 0) + ' order(s) \u2014 ' +
       (gap < 0.01 ? '\u2713 the same as the fills'
         : 'the fills say ' + money(fillsFee) + ', ' + money(gap) +
-          ' apart') + (t.fees_source === 'OKX ledger'
+          ' apart') + (t.fees_source === 'broker ledger'
         ? '. The journal uses the ledger\u2019s figure.'
         : gap >= 0.01 ? '. The journal uses the fills\u2019 figure: the ' +
           'ledger read is missing entries for ' + ((t.ledger_short || [])
@@ -8488,7 +8150,7 @@ function feeDetailHtml(t, expected) {
               money(o.fills);
           }).join('; ') + ').' : '') + '</p>';
   } else {
-    check = '<p class="fd-check">OKX ledger: not read for this trade yet ' +
+    check = '<p class="fd-check">broker ledger: not read for this trade yet ' +
       '(the desk reads it once a minute).</p>';
   }
   var range = '';
@@ -8502,8 +8164,8 @@ function feeDetailHtml(t, expected) {
   }
   return head + '<table class="fd-table"><thead><tr><th>Leg</th>' +
     '<th>End</th><th>Fill</th><th>Contracts \u00d7 size \u00d7 price</th>' +
-    '<th>Notional</th><th>Rate</th><th>Fee (OKX fill)</th>' +
-    '<th>Fee (OKX ledger)</th></tr></thead><tbody>' + body +
+    '<th>Notional</th><th>Rate</th><th>Fee (recorded fill)</th>' +
+    '<th>Fee (broker ledger)</th></tr></thead><tbody>' + body +
     '</tbody><tbody class="fd-sub">' + legs + '</tbody><tfoot><tr>' +
     '<td colspan="4">Total \u00b7 ' + rows.length + ' fill(s)</td><td>' +
     money(sum('notional')) + '</td><td>' + (sum('notional')
@@ -8581,7 +8243,7 @@ function volumeDetailHtml(c, label) {
   return '<div class="fd-head"><b>Notional traded \u00b7 ' +
     escapeHtml(label) + '</b><button class="fd-x" title="Close">\u00d7' +
     '</button></div>' +
-    '<p class="fd-note"><b>A deal</b> is one fill as OKX reports it: an ' +
+    '<p class="fd-note"><b>A deal</b> is one fill as IBKR reports it: an ' +
     'order that fills against several resting orders is several deals. ' +
     '<b>A lot</b> is one contract: on BTC-USDT-SWAP one contract is 0.01 ' +
     'BTC, on ETH-USDT-SWAP 0.1 ETH. <b>Notional</b> = lots \u00d7 contract ' +
@@ -8641,10 +8303,10 @@ document.addEventListener('click', function (e) {
   showVolumeDetail(link.dataset.src, link.dataset.label);
 });
 
-// THE BALANCE, RECONCILED: the journal's last account balance (OKX's
-// ledger) against the balance OKX reports for the account now.
+// THE BALANCE, RECONCILED: the journal's last account balance (IBKR's
+// ledger) against the balance IBKR reports for the account now.
 function ledgerRead(r) {
-  /* When OKX's last ledger entry was, when the desk last read it, and
+  /* When IBKR's last ledger entry was, when the desk last read it, and
    * any refusal - what a gap between the two balances comes from. */
   function hm(at) {
     if (!at) { return DASH; }
@@ -8653,10 +8315,10 @@ function ledgerRead(r) {
   }
   var errors = r.read_errors || {};
   var names = Object.keys(errors);
-  return ' \u00b7 OKX\u2019s last ledger entry ' + hm(r.last_entry_at) +
+  return ' \u00b7 IBKR\u2019s last ledger entry ' + hm(r.last_entry_at) +
     ', read ' + hm(r.read_at) + (r.backfilled === false
       ? ' \u00b7 the three-month read has not completed yet' : '') +
-    (names.length ? ' \u00b7 <b>OKX refused the ledger read</b>: ' +
+    (names.length ? ' \u00b7 <b>IBKR refused the ledger read</b>: ' +
       names.map(function (n) {
         return escapeHtml(n + ': ' + errors[n]);
       }).join('; ') : '');
@@ -8669,15 +8331,15 @@ function reconcileHtml(r, cash) {
     return Math.abs(after[k]) >= 0.005;
   }).map(function (k) { return k + ' ' + cash(after[k]); });
   return '<p class="an-recon ' + (r.ok ? 'up' : 'down') + '">' +
-    '<b>Balance check (USDT cash):</b> OKX ledger ' + cash(r.ledger) +
-    ' \u00b7 OKX now ' + cash(r.okx_balance) + ' \u2014 ' + (r.ok
+    '<b>Balance check (USDT cash):</b> broker ledger ' + cash(r.ledger) +
+    ' \u00b7 IBKR now ' + cash(r.ibkr_balance) + ' \u2014 ' + (r.ok
       ? '\u2713 the same'
       : cash(r.gap) + ' apart') + ledgerRead(r) + '</p>' +
     '<p class="an-recon-note">The Account column is the balance just ' +
     'after each trade' + (moved.length ? '; since the last one: ' +
-      moved.join(' \u00b7 ') : '') + '. Equity ' + cash(r.okx_equity) +
-    ' = USDT cash ' + cash(r.okx_balance) + ' + open P&amp;L ' +
-    cash(r.okx_open_pnl) + (Math.abs(r.other_assets || 0) >= 0.01
+      moved.join(' \u00b7 ') : '') + '. Equity ' + cash(r.ibkr_equity) +
+    ' = USDT cash ' + cash(r.ibkr_balance) + ' + open P&amp;L ' +
+    cash(r.ibkr_open_pnl) + (Math.abs(r.other_assets || 0) >= 0.01
       ? ' + other currencies held ' + cash(r.other_assets) : '') + '.</p>';
 }
 
@@ -8701,13 +8363,13 @@ function feeTallyHtml(f, cash) {
       (fills ? ' \u00b7 ' + fmt(100 * (f.maker_fills || 0) / fills, 0) +
         '% of fills maker' : '') : '') +
     (f.ledger_period !== undefined && f.ledger_period !== null
-      ? ' \u00b7 <b>OKX ledger</b>: ' + money(f.ledger_period) +
+      ? ' \u00b7 <b>broker ledger</b>: ' + money(f.ledger_period) +
         ' of trading fees over the period, ' + money(f.ledger_matched) +
         ' of them on these trades' + (Math.abs(f.ledger_other || 0) >= 0.01
           ? ' (' + money(f.ledger_other) + ' on orders that are no desk ' +
             'trade here, or a trade still open)' : ' \u2713') : '') +
     (f.estimated ? ' \u00b7 <span class="hint">' + f.estimated +
-      ' trade(s) estimated (~), their OKX fills not in the journal' +
+      ' trade(s) estimated (~), their recorded fills not in the journal' +
       '</span>' : '') + '</p>';
 }
 
@@ -8862,7 +8524,7 @@ function anHeld(seconds) {
   function deriveSignals() {
     if (state.deriving) { return; }
     state.deriving = true;
-    state.deriveNote = {html: 'reading OKX\u2019s candles\u2026', cls: 'hint'};
+    state.deriveNote = {html: 'reading IBKR\u2019s candles\u2026', cls: 'hint'};
     render();
     function done(html, cls) {
       state.deriving = false;
@@ -8983,7 +8645,7 @@ function anHeld(seconds) {
              'over the trades that were actually taken') +
       '</div>' +
       '<div class="hint">' + t.live + ' recorded live off the book, ' +
-      t.replayed + ' replayed from OKX\u2019s candles. A replayed row ' +
+      t.replayed + ' replayed from IBKR\u2019s candles. A replayed row ' +
       'sees one look per candle: a stop touched and recovered inside ' +
       'one is not seen, and the bid-ask is today\u2019s width held ' +
       'constant.</div>';
@@ -9107,7 +8769,7 @@ function anHeld(seconds) {
         '<td class="l">' + anSide(r.side) + '</td>' +
         '<td class="l' + (r.source === 'REPLAY' ? ' hint' : '') +
         '" title="' + (r.source === 'REPLAY' ?
-          'replayed afterwards from OKX’s candles — one look per ' +
+          'replayed afterwards from IBKR’s candles — one look per ' +
           'candle, so a stop touched and recovered inside one is not seen' :
           'recorded live off the book, as it happened') + '">' +
         (r.source === 'REPLAY' ? 'replayed' : 'live') + '</td>' +
@@ -9164,7 +8826,7 @@ function anHeld(seconds) {
       'the Algo on or off. What did not happen is the ORDER — ' +
       'nothing here was sent, so Net P&amp;L is what the trade would ' +
       'have made, not money taken. A row marked <i>replayed</i> is the ' +
-      'exception: it was reconstructed from OKX’s candles by ' +
+      'exception: it was reconstructed from IBKR’s candles by ' +
       '“Derive 30 days” and sees one look per candle. The ' +
       'stop is checked before the target, so a poll where both look ' +
       'reached is booked as the stop.</div>';
@@ -9389,7 +9051,7 @@ function anHeld(seconds) {
       '" value="' +
       (anCapital() ? escapeHtml(String(anCapital())) : '') +
       '">' + (anBalanceCapital() ? ' <small class="hint" title="Nothing ' +
-        'typed: the balance OKX holds now (the equity of the accounts ' +
+        'typed: the balance IBKR holds now (the equity of the accounts ' +
         'the ladders trade) is the capital. Type a figure to fix it ' +
         'instead.">= account balance</small>' : '') + '</label>' +
       // THE TRACK RECORD'S START: the testing before it is set aside -
@@ -9475,15 +9137,15 @@ function anHeld(seconds) {
     html += '<h4>Trade journal <small>— ' + trips.length + ' closed' +
       (pnlHidden ? '' : ', running total ' + pnlCash(total)) +
       (acct.opening !== null && acct.opening !== undefined
-        ? ' \u00b7 OKX account: opening ' + pnlCash(acct.opening) +
-          ' \u2192 now ' + pnlCash(acct.latest) + ' (OKX\u2019s ledger)'
+        ? ' \u00b7 IBKR account: opening ' + pnlCash(acct.opening) +
+          ' \u2192 now ' + pnlCash(acct.latest) + ' (the broker ledger)'
         : '') + '</small></h4>' + reconcileHtml(acct.reconcile, pnlCash) +
       '<table class="an-table"><thead><tr><th title="Every closed trade on ' +
       'the desk\u2019s record, numbered in the order it closed \u2014 a ' +
       'trade keeps its number whatever this tab is showing">Trade no</th>' +
       '<th>Closed</th><th class="l">Pair</th>' +
       '<th class="l">Side</th><th class="l">Who</th><th>Size</th>' +
-      '<th title="The margin BOTH legs tied up at entry, at OKX\u2019s ' +
+      '<th title="The margin BOTH legs tied up at entry, at IBKR\u2019s ' +
       'leverage - the base the TP % and SL % are set on. ~ where it was ' +
       'estimated from the leverage">Margin</th><th>z in → out</th>' +
       '<th>Spread in → out</th>' +
@@ -9497,19 +9159,19 @@ function anHeld(seconds) {
       'close actually went">vs level</th>' +
       '<th>Leg A in</th><th>Leg B in</th>' +
       '<th>Held</th><th class="l">Exit</th>' +
-      '<th title="How OKX filled each leg: M maker, T taker, M+T both. ' +
+      '<th title="How recorded filled each leg: M maker, T taker, M+T both. ' +
       'Leg A / leg B, at the entry and at the exit">Fills A/B in \u2192 out' +
       '</th>' +
       (pnlHidden ? '' : '<th title="The spread\u2019s move times the size, ' +
         'before any fee">Gross P&amp;L</th>') +
-      '<th title="The trading fees OKX charged on this trade\u2019s fills ' +
+      '<th title="The trading fees entered for Orient on this trade\u2019s fills ' +
       '(a maker rebate is negative). ~ is the desk\u2019s own estimate, ' +
-      'where OKX\u2019s fills are not in the journal">Fees</th>' +
+      'where the recorded fills are not in the journal">Fees</th>' +
       '<th title="The fees as a share of the gross P&amp;L: what the costs ' +
       'took out of what the spread move made. A dash where the move ' +
       'itself lost">Fees % of gross</th>' +
       '<th title="The fees in basis points of both legs\u2019 notional. ' +
-      'At OKX\u2019s 2 bp maker / 5 bp taker, a round trip costs 4 bp if ' +
+      'At IBKR\u2019s 2 bp maker / 5 bp taker, a round trip costs 4 bp if ' +
       'every fill was maker and 10 bp if every fill was taker: a figure ' +
       'outside that range is worth a look">Fees bp</th>' +
       (pnlHidden ? '' : '<th>Net P&amp;L</th>') +
@@ -9524,8 +9186,8 @@ function anHeld(seconds) {
       'size \u00d7 price, leg A plus leg B">Notional value</th>' +
       '<th title="net P&amp;L \u00f7 the capital managed">Net % on capital</th>' +
       (pnlHidden ? '' : '<th>Running</th>') +
-      '<th title="The OKX account\u2019s balance after this trade\u2019s last ' +
-      'fill, from OKX\u2019s own ledger (its bills): funding and transfers ' +
+      '<th title="The IBKR account\u2019s balance after this trade\u2019s last ' +
+      'fill, from IBKR\u2019s own ledger (its bills): funding and transfers ' +
       'included, so the last one is what the account shows">Account</th>' +
       '<th class="l" title="Your note on the trade: why it won or lost. ' +
       'Saved with the desk\u2019s record when you leave the box">Notes</th>' +
@@ -9587,7 +9249,7 @@ function anHeld(seconds) {
       anTile('Trades', s.count || 0) +
       anTile('Closed', s.closed || 0) +
       anTile('Net P&amp;L', pnlCash(s.net_pnl), anSign(s.net_pnl),
-           'realized, after the fees OKX actually charged (the desk\u2019s ' +
+           'realized, after the fees entered for Orient (the desk\u2019s ' +
            'estimate, marked ~, where a trade\u2019s fills are not on ' +
            'record)') +
       anTile('Win rate', anPct(s.win_rate), '',
@@ -9825,7 +9487,7 @@ function anHeld(seconds) {
 
     // 5. The backtest.
     var bt = state.analysisBt;
-    html += '<h4>Backtest <small>\u2014 the Algo\u2019s own, on OKX\u2019s ' +
+    html += '<h4>Backtest <small>\u2014 the Algo\u2019s own, on IBKR\u2019s ' +
       'history; nothing is sent</small></h4><div class="an-bar">' +
       (state.analysisPair ? escapeHtml((pairs[state.analysisPair] || {}).name ||
         state.analysisPair) : '<span class="hint">pick one ladder above</span>') +
@@ -9948,245 +9610,7 @@ function anHeld(seconds) {
     return html;
   }
 
-  function adoptForm(unclaimed) {
-    /*
-        Put a position BACK into a pair, so the ladder, the marks and
-        Flatten work on it again.
-
-        Two tickets, never one: a spread is a hedge, and half of one
-        adopted as a pair would be a naked leg the screen calls hedged.
-        The engine refuses anything that is not a hedge - leg B's side
-        decides the spread's side and leg A must be its opposite - so
-        this form's job is only to make the RIGHT choice easy, not to
-        judge it.
-    */
-    var pairs = state.snapshot.pairs || {};
-    var keys = Object.keys(pairs);
-    if (!keys.length) { return ''; }
-    var chosen = state.adopt.pair || '';
-    var pair = pairs[chosen];
-    var html = '<div class="note">Adopt two of these back into a pair - ' +
-      'the ladder, the marks and Flatten then work on it like any other ' +
-      'position. Both legs are needed: half a hedge is a naked leg.</div>';
-    html += '<div class="adopt-form"><label>Pair ' +
-      '<select class="adopt-pair"><option value="">-- pair --</option>';
-    keys.forEach(function (key) {
-      html += '<option value="' + key + '"' +
-        (key === chosen ? ' selected' : '') + '>' +
-        (pairs[key].name || key) + '</option>';
-    });
-    html += '</select></label>';
-    html += '<label>Leg A' + (pair && pair.leg_a_account
-                              ? ' (' + pair.leg_a_account + ')' : '') +
-      ' <select class="adopt-a"' + (pair ? '' : ' disabled') + '>' +
-      adoptOptions(unclaimed, pair && pair.leg_a_account, state.adopt.a) +
-      '</select></label>';
-    html += '<label>Leg B' + (pair && pair.leg_b_account
-                              ? ' (' + pair.leg_b_account + ')' : '') +
-      ' <select class="adopt-b"' + (pair ? '' : ' disabled') + '>' +
-      adoptOptions(unclaimed, pair && pair.leg_b_account, state.adopt.b) +
-      '</select></label>';
-    var ready = chosen && state.adopt.a && state.adopt.b;
-    html += '<button class="btn adopt-go"' + (ready ? '' : ' disabled') +
-      '>Adopt into pair</button></div>';
-    return html;
-  }
-
-  function reconcileTable() {
-    var reconciler = state.snapshot.reconciler || {};
-    var html = '';
-    var unclaimed = reconciler.unclaimed || [];
-    if (unclaimed.length) {
-      // The positions nothing will close automatically, with the two
-      // things a person can do about them.
-      html += '<div class="note mismatch">' + unclaimed.length +
-        ' position(s) at the broker carry our magic but are not in our ' +
-        'book. Nothing is closed automatically: adopt one into a pair, ' +
-        'or close it by hand.</div>';
-      // VOLUME AT FULL PRECISION, not two decimals. A broker whose
-      // volume step is 0.001 - and a PARTIAL fill, which is how these
-      // get here - printed 0.00 in this column, so the one number the
-      // operator needs to close the position by hand read as nothing
-      // at all.
-      html += '<table class="unclaimed"><thead><tr><th>Account</th>' +
-        '<th>Ticket</th><th>Symbol</th><th>Side</th><th>Volume</th>' +
-        '<th>Open</th><th></th></tr></thead><tbody>';
-      unclaimed.forEach(function (row) {
-        html += '<tr><td>' + row.account + '</td><td>' + row.ticket +
-          '</td><td>' + row.symbol + '</td><td>' + row.side + '</td><td>' +
-          qty(row.volume) + '</td><td>' + fmt(row.price_open, 4) +
-          '</td><td><button class="btn close-unclaimed" data-account="' +
-          row.account + '" data-ticket="' + row.ticket +
-          '">Close it</button></td></tr>';
-      });
-      html += '</tbody></table>';
-      html += adoptForm(unclaimed);
-    }
-    html += '<table><thead><tr><th>When</th><th>Symbol</th><th>Ticket</th>' +
-      '<th>Volume</th><th>Contract</th><th>P&amp;L</th><th>Note</th>' +
-      '</tr></thead><tbody>';
-    var closes = reconciler.untracked_closes || [];
-    closes.forEach(function (entry) {
-      html += '<tr><td>' + new Date(entry.at * 1000).toLocaleTimeString() +
-        '</td><td>' + entry.symbol + '</td><td>' + entry.ticket + '</td><td>' +
-        entry.volume + '</td><td>' + entry.contract_size +
-        (entry.contract_size_assumed ? ' (assumed)' : '') + '</td><td>' +
-        money(entry.pnl) + '</td><td>' + (entry.note || '') + '</td></tr>';
-    });
-    if (!closes.length) {
-      html += '<tr><td colspan="7">nothing untracked has been closed</td></tr>';
-    }
-    html += '</tbody></table>';
-    if ((reconciler.escalated || []).length) {
-      html += '<div class="note mismatch">CLOSE IT BY HAND: ' +
-        reconciler.escalated.join(', ') + '</div>';
-    }
-    if ((reconciler.unknown_accounts || []).length) {
-      html += '<div class="note">' + reconciler.unknown_accounts.join(', ') +
-        ' could not be read this pass — UNKNOWN, not flat. No orphans ' +
-        'or ghosts were inferred from them.</div>';
-    }
-    html += okxOrdersHtml();
-    return html;
-  }
-
-  function loadOkxOrders(fresh) {
-    var now = Date.now();
-    if (!fresh && state.okxOrdersAt && now - state.okxOrdersAt < 10000) {
-      return;
-    }
-    state.okxOrdersAt = now;
-    fetch('/api/okx_orders' + (fresh ? '?fresh=1' : ''))
-      .then(function (r) { return r.json(); })
-      .then(function (body) { state.okxOrders = body; render(); })
-      .catch(function (e) {
-        state.okxOrders = {ok: false, error: String(e)};
-        render();
-      });
-  }
-
-  function okxOrdersHtml() {
-    /* THE ORDERS AS OKX HOLDS THEM - working and the last week's
-     * finished ones - beside the desk's own ticket for each. The
-     * reconciliation a person does by eye: every order the desk sent
-     * should be here with the desk's ticket on it; an order of OURS
-     * with no desk ticket is one the desk does not know about. */
-    loadOkxOrders(false);
-    var body = state.okxOrders;
-    var oursOnly = state.okxOrdersOurs !== false;
-    var html = '<div class="journal-controls"><b>OKX orders</b> ' +
-      '<label class="check"><input type="checkbox" class="okx-orders-ours"' +
-      (oursOnly ? ' checked' : '') + '> ours only</label>' +
-      '<button class="btn okx-orders-refresh">Refresh</button>' +
-      '<span class="hint">Read live from OKX (working orders, and the ' +
-      'last 7 days of finished ones), every 10 s.</span></div>';
-    if (!body) { return html + '<p class="note">reading OKX…</p>'; }
-    if (!body.ok) {
-      return html + '<p class="note mismatch">' +
-        escapeHtml(body.error || 'OKX could not be read') + '</p>';
-    }
-    Object.keys(body.errors || {}).forEach(function (name) {
-      html += '<div class="note mismatch">' + escapeHtml(name) + ': ' +
-        escapeHtml(body.errors[name]) + '</div>';
-    });
-    var rows = (body.orders || []).filter(function (o) {
-      return !oursOnly || o.ours;
-    });
-    var unknown = rows.filter(function (o) {
-      return o.ours && (o.desk_ticket === null || o.desk_ticket === undefined);
-    }).length;
-    if (unknown) {
-      html += '<div class="note mismatch">' + unknown + ' order(s) of ours ' +
-        'on OKX carry no desk ticket - sent by a run whose ledger is gone, ' +
-        'or not by this desk. Check them on OKX.</div>';
-    }
-    html += '<table class="okx-orders"><thead><tr><th>Updated</th>' +
-      '<th>Account</th><th>Instrument</th><th>Side</th><th>Pos</th>' +
-      '<th>Type</th><th>Price</th><th>Size</th><th>Filled</th>' +
-      '<th>Avg</th><th>State</th><th>Fee</th><th>Desk ticket</th>' +
-      '<th>Closes</th><th>Comment</th><th>OKX order id</th></tr></thead>' +
-      '<tbody>';
-    if (!rows.length) {
-      html += '<tr><td colspan="16">no orders on OKX in the last 7 days' +
-        (oursOnly ? ' from this desk' : '') + '</td></tr>';
-    }
-    rows.slice(0, 200).forEach(function (o) {
-      var working = o.state === 'live' || o.state === 'partially_filled';
-      var noTicket = o.ours && (o.desk_ticket === null ||
-                                o.desk_ticket === undefined);
-      var when = o.updated_ms ? new Date(o.updated_ms) : null;
-      html += '<tr class="' + (noTicket ? 'mismatch' : working ? 'working' : '')
-        + '">' +
-        '<td>' + (when ? when.toLocaleDateString() + ' ' +
-                  when.toLocaleTimeString() : DASH) + '</td>' +
-        '<td>' + escapeHtml(o.account) + '</td>' +
-        '<td>' + escapeHtml(o.symbol || DASH) + '</td>' +
-        '<td>' + escapeHtml(o.side) + '</td>' +
-        '<td>' + escapeHtml(o.pos_side || DASH) + '</td>' +
-        '<td>' + escapeHtml(o.ord_type) + '</td>' +
-        '<td>' + (o.price === null || o.price === undefined ? 'market'
-                  : fmt(o.price, 4)) + '</td>' +
-        '<td>' + qty(o.size) + '</td>' +
-        '<td>' + qty(o.filled) + '</td>' +
-        '<td>' + (o.avg_price ? fmt(o.avg_price, 4) : DASH) + '</td>' +
-        '<td>' + escapeHtml(o.state) + '</td>' +
-        // OKX signs a fee negative when charged; shown as a COST here,
-        // positive, as on the Slippage page. A rebate reads negative.
-        '<td>' + (o.fee ? smallMoney(-o.fee) : DASH) + '</td>' +
-        '<td>' + (o.ours ? (noTicket ? '<b>none</b>'
-                  : escapeHtml(String(o.desk_ticket)))
-                 : '<span class="hint">not ours</span>') + '</td>' +
-        '<td>' + (o.position_ticket ? escapeHtml(String(o.position_ticket))
-                  : DASH) + '</td>' +
-        '<td>' + escapeHtml(o.comment || o.tag || '') + '</td>' +
-        '<td class="hint">' + escapeHtml(o.ord_id) + '</td></tr>';
-    });
-    html += '</tbody></table>';
-    html += '<div class="note">Every order the desk sends carries its own ' +
-      'id prefix and the tag <b>nexus</b>, so OKX\u2019s list and the ' +
-      'desk\u2019s tickets line up row for row. "Closes" is the position ' +
-      'ticket a closing order was sent against. A red row is an order of ' +
-      'ours the desk has no ticket for.</div>';
-    return html;
-  }
-
   function onMonitorClick(e) {
-    if (e.target.classList && e.target.classList.contains('okx-orders-ours')) {
-      state.okxOrdersOurs = e.target.checked;
-      render();
-      return;
-    }
-    var act = e.target.closest('.mr-act');
-    if (act) {
-      var who = act.dataset.name, what = act.dataset.act;
-      var go = function () {
-        send('mirror_control', {follower: who, action: what},
-             function (result) {
-               var data = (result || {}).data || {};
-               toast(who + ': ' + (data.ok === false ? (data.reason ||
-                 'refused') : what === 'HALT' ? 'halted — no new copies'
-                 : what === 'RESUME' ? 'following again'
-                 : 'closing ' + (data.closing || 0) + ' copy(ies), halted'),
-                 data.ok === false ? '' : 'ok');
-             });
-      };
-      if (what === 'CLOSE_COPIES') {
-        ask('Close every copy ' + who + ' holds?', 'Each copy is closed ' +
-            'NOW, at market, in ' + who + '’s account, and ' + who +
-            ' is halted (no new copies) until resumed. Your own trades ' +
-            'and the other clients are not touched.', 'Close copies', go);
-      } else {
-        go();
-      }
-      return;
-    }
-    var trade = e.target.closest('.mr-trade');
-    if (trade) {
-      state.mirrorOpen = state.mirrorOpen || {};
-      state.mirrorOpen[trade.dataset.pid] = !state.mirrorOpen[trade.dataset.pid];
-      render();
-      return;
-    }
     var button = e.target.closest('button');
     if (!button) { return; }
     if (button.classList.contains('sz-reset')) {
@@ -10202,10 +9626,6 @@ function anHeld(seconds) {
       state.sizing = Object.assign(sizingSettings(),
                                    {win: parseFloat(button.dataset.win)});
       render();
-      return;
-    }
-    if (button.classList.contains('okx-orders-refresh')) {
-      loadOkxOrders(true);
       return;
     }
     if (button.classList.contains('an-toggle-unconfirmed')) {
@@ -10332,7 +9752,7 @@ function anHeld(seconds) {
               detail: worst + '. If this instrument is simply quiet, ' +
                       'raise MAX_QUOTE_AGE_SEC in Settings; if the ' +
                       'terminal has lost its feed, the price is frozen ' +
-                      'on OKX too.'};
+                      'on IBKR too.'};
     }
     return {state: 'ok',
             text: 'CONNECTED · prices arriving',
@@ -10668,12 +10088,12 @@ function anHeld(seconds) {
     banner.innerHTML = closeButton() +
       '<button class="banner-open">Exchanges</button>' +
       logins.map(function (login) {
-        return '<b>' + same[login].join(' and ') + ' are both on OKX ' +
+        return '<b>' + same[login].join(' and ') + ' are both on IBKR ' +
           'account #' + login + '.</b> One account, not two.';
       }).join(' ');
     banner.title = logins.map(function (login) {
       return same[login].join(' and ') + ' are configured as two accounts ' +
-        'but are both on OKX account #' + login + '. If two ' +
+        'but are both on IBKR account #' + login + '. If two ' +
         'terminals were intended, give each account its own terminal_path ' +
         'on the Exchanges page. If this really is ONE account trading ' +
         'both legs — spot and the future at one broker is an ordinary ' +
@@ -11208,7 +10628,7 @@ function anHeld(seconds) {
     panelId: panelId, openPanel: openPanel, closePanel: closePanel,
     fmt: fmt, money: money, DASH: DASH,
     tidyWindows: tidyWindows, tileWindows: tileWindows, sound: sound,
-    sizingPane: sizingPane, sizingRow: sizingRow, meanExitWords: meanExitWords, volumeProfile: volumeProfile, addSizeWords: addSizeWords, sizingSheetHtml: sizingSheetHtml, mirrorPane: mirrorPane,
+    sizingPane: sizingPane, sizingRow: sizingRow, meanExitWords: meanExitWords, volumeProfile: volumeProfile, addSizeWords: addSizeWords, sizingSheetHtml: sizingSheetHtml,
     showFairWindow: showFairWindow, setAlgo: setAlgo,
     calcPosition: calcPosition,
     toastOutcome: toastOutcome

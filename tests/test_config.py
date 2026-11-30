@@ -106,20 +106,20 @@ def test_structural_changes_say_restart_and_comfort_ones_do_not():
     """Crying "restart" on every save teaches the operator to ignore the
     line that matters."""
     first = cfg.TraderConfig.from_raw({
-        'accounts': {'a': {'exchange': 'okx', 'demo': True}},
+        'accounts': {'a': {'exchange': 'ibkr', 'demo': True}},
         'pairs': {'P': {'leg_a': {'account': 'a', 'symbol': 'X'},
                         'hedge_ratio': 1.0}},
         'settings': {'MARKET_PROTECTION_TICKS': 3.0}})
 
     same_but_comfort = cfg.TraderConfig.from_raw({
-        'accounts': {'a': {'exchange': 'okx', 'demo': True}},
+        'accounts': {'a': {'exchange': 'ibkr', 'demo': True}},
         'pairs': {'P': {'leg_a': {'account': 'a', 'symbol': 'X'},
                         'hedge_ratio': 1.0}},
         'settings': {'MARKET_PROTECTION_TICKS': 5.0}})
     assert first.restart_required(same_but_comfort) == []
 
     symbol_changed = cfg.TraderConfig.from_raw({
-        'accounts': {'a': {'exchange': 'okx', 'demo': True}},
+        'accounts': {'a': {'exchange': 'ibkr', 'demo': True}},
         'pairs': {'P': {'leg_a': {'account': 'a', 'symbol': 'Y'},
                         'hedge_ratio': 1.0}}})
     assert first.restart_required(symbol_changed) == ['pair P']

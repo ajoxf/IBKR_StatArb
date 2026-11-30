@@ -42,7 +42,7 @@ def eth_btc():
         meta_a={'contract_size': 0.01}, meta_b={'contract_size': 0.1},
         fee_bps={'a': {'maker': 2.0, 'taker': 5.0},
                  'b': {'maker': 2.0, 'taker': 5.0}},
-        account_a='okx', account_b='okx',
+        account_a='ibkr', account_b='ibkr',
         symbol_a='BTC-USDT-SWAP', symbol_b='ETH-USDT-SWAP')
 
 
@@ -94,9 +94,9 @@ class Broker:
 
 def basis(rate=0.00000114):
     c = bare()
-    c.legs = {'okx': types.SimpleNamespace(broker=Broker(rate))}
+    c.legs = {'ibkr': types.SimpleNamespace(broker=Broker(rate))}
     pair = types.SimpleNamespace(
-        key='BTC-USDT|BTC-USDT-SWAP', account_a='okx', account_b='okx',
+        key='BTC-USDT|BTC-USDT-SWAP', account_a='ibkr', account_b='ibkr',
         symbol_a='BTC-USDT', symbol_b='BTC-USDT-SWAP', clip_lots_a=0.01,
         clip_lots_b=1.0, meta_a={'contract_size': 1.0},
         meta_b={'contract_size': 0.01})
