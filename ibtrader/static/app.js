@@ -4153,7 +4153,7 @@
           [overridden(live.contract_a, live.contract_a_mt5, live.symbol_a),
            overridden(live.contract_b, live.contract_b_mt5, live.symbol_b)]
             .filter(Boolean).join('; ') + '.'
-        : ' Contract sizes (ctVal) come from IBKR and are never typed in.');
+        : ' Contract multipliers come from IBKR and are never typed in.');
   }
 
   function fairKindFields(pane, saved) {

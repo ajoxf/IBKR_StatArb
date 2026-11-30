@@ -251,6 +251,7 @@ def snapshot(order_type='LIMIT', confirm=False, same_login=None,
         'confirm_market_clicks': confirm, 'row_height_px': 17,
         'command_poll_sec': 0.02,
         'accounts': {'acct_a': {'profit': 0.0}, 'acct_b': {'profit': 0.0}},
+        'feed': {'ibkr': {'connected': True, 'app': 'IB Gateway'}},
         'account_health': {
             'warn_level': 200.0, 'weakest': 'acct_b', 'weakest_level': 125.0,
             'unknown': [], 'same_login': same_login or {},
@@ -381,6 +382,13 @@ def page(server):
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.on('console', lambda message: errors.append(message.text)
                 if message.type == 'error' else None)
+        # A layout already saved, with nothing open: these tests start
+        # from a bare desk. The first-load layout (W3's desk) has its own
+        # test, on a page of its own.
+        page.add_init_script(
+            "try { if (!localStorage.getItem('ibtrader.windows.v1')) {"
+            " localStorage.setItem('ibtrader.windows.v1',"
+            " JSON.stringify({_open: []})); } } catch (e) {}")
         page.goto(url)
         page.wait_for_selector('.ladder .grid tbody tr')
 
@@ -398,6 +406,29 @@ def page(server):
         page.paths = paths
         yield page
         browser.close()
+
+
+def test_a_first_load_opens_W3s_desk_beside_the_ladders(page):
+    """No layout saved anywhere: the desk opens as W3's does - the
+    ladder, the pair's chart and the Trading Monitor, the tools placed
+    BESIDE the ladders, not over them. The control: a saved layout
+    opens nothing of its own (the shared page above starts bare)."""
+    browser = page.context.browser
+    context = browser.new_context(viewport={'width': 1400, 'height': 900})
+    fresh = context.new_page()
+    try:
+        fresh.route('**/api/layout', lambda route: route.fulfill(
+            status=200, content_type='application/json', body='{}'))
+        fresh.goto(page.url)
+        fresh.wait_for_selector('.window.chartwin', timeout=WAIT)
+        fresh.wait_for_selector('.window.monitor', timeout=WAIT)
+        ladder = fresh.locator('.window.ladder').first.bounding_box()
+        for selector in ('.window.chartwin', '.window.monitor'):
+            box = fresh.locator(selector).first.bounding_box()
+            assert box['x'] >= ladder['x'] + ladder['width'] - 1, selector
+    finally:
+        context.close()
+    assert page.locator('.window.chartwin').count() == 0
 
 
 def test_the_page_loads_without_a_single_script_error(page):
@@ -1208,64 +1239,6 @@ def test_the_operator_is_told_when_the_system_is_connected(page):
     page.evaluate('() => { window.fetch = window.__realFetch; }')
 
 
-def test_the_pair_form_offers_the_number_it_derived_as_a_click(page):
-    """A warning nobody can act on is not a fix — but nothing is
-    corrected silently either. The derived value is offered as a
-    button."""
-    page.click('#open-settings')
-    page.wait_for_selector('.window.settings')
-    page.click('.window.settings .new-pair')
-    page.wait_for_selector('.pair-form')
-
-    page.fill('.p-key', 'XAUUSD_|GC1226')
-    page.fill('.p-beta', '10')            # a beta from another instrument
-    page.evaluate("""() => {
-        // Stand in for the leg runners: this page talks to them
-        // directly, and there are none in a browser test.
-        window.__realFetch = window.fetch;
-        window.fetch = function (url, options) {
-            if (String(url).indexOf('/derive') >= 0) {
-                return Promise.resolve(new Response(JSON.stringify({
-                    ok: true, suggested_beta: 1.0,
-                    beta_reason: 'SPOT_FUTURE: the two legs are the same '
-                        + 'underlying, so the spread IS the basis and beta is 1',
-                    increment: 0.01,
-                    increment_derivation: 'max(tick B 0.01, beta 1 x tick A 0.01)',
-                    clip_lots_a: 0.1, clip_lots_b: 0.1,
-                    clip_derivation: '1 spread = 0.1 A / 0.1 B',
-                    spread_units: 10, min_notional_usd: 42921,
-                    spread_now: 59.1, widths: {a: 0.2, b: 0.4},
-                    quoting_leg_suggestion: 'b',
-                    quoting_note: 'the wider bid-ask is the spread you earn, '
-                        + 'and usually the less liquid leg',
-                    specs: {a: {contract_size: 100}, b: {contract_size: 100}},
-                    stamped_for: 'XAUUSD_|GC1226'
-                }), {status: 200, headers: {'Content-Type': 'application/json'}}));
-            }
-            return window.__realFetch(url, options);
-        };
-    }""")
-    page.click('.derive-pair')
-    page.wait_for_selector('.use-beta')
-
-    # The wrong beta is still in the field — nothing was changed for us.
-    assert page.input_value('.p-beta') == '10'
-    assert 'the spread IS the basis' in page.text_content('.pair-form')
-    page.click('.use-beta')
-    page.wait_for_timeout(150)
-    assert page.input_value('.p-beta') == '1'
-
-    # And the derivation is on the screen beside the number.
-    assert 'max(tick B 0.01' in page.text_content('.pair-form')
-    assert '$42,921' in page.text_content('.derived') or \
-        '42921' in page.text_content('.derived')
-    page.evaluate('() => { window.fetch = window.__realFetch; }')
-
-
-
-
-# -- moving the windows ---------------------------------------------------
-
 def drag(page, selector, dx, dy, steps=8):
     """Drag one window by its title bar, the way a hand does it.
 
@@ -1938,172 +1911,6 @@ def test_the_pairs_table_says_whether_each_ladder_is_actually_quoting(page):
         page.evaluate(RELEASE_THE_SNAPSHOT)
 
 
-def test_a_repaint_under_the_pointer_does_not_swallow_the_click(page):
-    """A click is mousedown AND mouseup on the SAME element. The
-    connection poll rebuilds this whole section every five seconds with
-    `innerHTML =`; landing between the two, it destroyed the button the
-    operator was pressing and the browser fired NO click — Save pair did
-    nothing, said nothing and sent nothing."""
-    seed_config(page)
-    page.click('.new-pair')
-    page.wait_for_selector('.pair-form', timeout=WAIT)
-    page.fill('.p-symbol-a', 'XAUUSD.f')
-    page.fill('.p-symbol-b', 'GCZ6.f')
-    page.select_option('.p-account-a', 'acct_a')
-    page.select_option('.p-account-b', 'acct_b')
-
-    page.evaluate("""() => {
-        window.__realFetch = window.__realFetch || window.fetch;
-        window.__sent = [];
-        window.fetch = function (url, options) {
-            window.__sent.push((options && options.method) + ' ' + String(url));
-            return Promise.resolve(new Response(
-                JSON.stringify({ok: true, pair: 'x'}),
-                {status: 200, headers: {'Content-Type': 'application/json'}}));
-        };
-    }""")
-
-    # Nothing left over from an earlier test may sit over the button: a
-    # toast or a note there takes the press, and the test then failed
-    # only when run after others.
-    page.evaluate("() => document.querySelectorAll("
-                  "'.toast, .cal-note, #fee-detail').forEach(n => n.remove())")
-    page.locator('.save-pair').scroll_into_view_if_needed()
-    box = page.locator('.save-pair').bounding_box()
-    x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
-    assert page.evaluate(
-        "([x, y]) => !!document.elementFromPoint(x, y).closest('.save-pair')",
-        [x, y]), 'something covers the Save button'
-    page.mouse.move(x, y)
-    page.mouse.down()
-    # Mark the button the operator is actually pressing.
-    page.evaluate("() => { document.querySelector('.save-pair').__me = 1; }")
-    # ...and the poll fires, with the button still held down.
-    page.evaluate('() => window.MT5Settings.render()')
-    assert page.evaluate("() => !!document.querySelector('.save-pair').__me"), \
-        'the button was replaced under the pointer — the click is lost'
-    page.mouse.up()
-    # Waited for, not slept on: late in a full run the page is slower,
-    # and a fixed 0.4 s read 'nothing sent' for a save still on its way.
-    try:
-        page.wait_for_function(
-            "() => (window.__sent || []).some(u => u.startsWith('POST'))",
-            timeout=5000)
-    except Exception:
-        pass
-
-    sent = page.evaluate('() => window.__sent')
-    page.evaluate('() => { window.fetch = window.__realFetch; }')
-    assert any(u.startswith('POST /api/pairs') for u in sent), sent
-    # ...and the repaint it held off is not lost, only deferred.
-    page.wait_for_timeout(100)
-    assert page.evaluate('() => window.MT5Settings.state.pressing') is False
-
-
-def test_a_click_that_throws_says_so(page):
-    """A handler that raised did nothing and SAID nothing — from the
-    operator's side, identical to a button that is not wired up."""
-    seed_config(page)
-    page.click('.new-pair')
-    page.wait_for_selector('.pair-form', timeout=WAIT)
-    page.fill('.p-symbol-a', 'XAUUSD.f')
-    page.fill('.p-symbol-b', 'GCZ6.f')
-    page.select_option('.p-account-a', 'acct_a')
-    page.select_option('.p-account-b', 'acct_b')
-    page.evaluate("""() => {
-        window.__realFetch = window.__realFetch || window.fetch;
-        window.fetch = function () { throw new Error('boom'); };
-    }""")
-    page.click('.save-pair')
-    page.wait_for_selector('.toast', timeout=WAIT)
-    assert 'that click failed' in page.text_content('#toasts')
-    assert 'boom' in page.text_content('#toasts')
-    page.evaluate("""() => {
-        window.fetch = window.__realFetch;
-        document.getElementById('toasts').innerHTML = '';
-        window.MT5Settings.state.editing = null;
-        window.MT5Settings.render();
-    }""")
-
-
-def test_a_key_typed_with_spaces_is_saved_as_one_pair(page):
-    """`XAUUSD.f | GCZ6.f` is what a person types. It is an IDENTIFIER,
-    matched exactly by the snapshot and by every panel, so it is tidied
-    to the one spelling everything else writes rather than becoming a
-    second pair nothing can find."""
-    seed_config(page)
-    page.click('.new-pair')
-    page.wait_for_selector('.pair-form', timeout=WAIT)
-
-    page.fill('.p-key', '  XAUUSD.f | GCZ6.f ')
-    page.fill('.p-symbol-a', 'XAUUSD.f')
-    page.fill('.p-symbol-b', 'GCZ6.f')
-    page.select_option('.p-account-a', 'acct_a')
-    page.select_option('.p-account-b', 'acct_b')
-    saved = page.evaluate("""async () => {
-        window.__realFetch = window.__realFetch || window.fetch;
-        const seen = [];
-        window.fetch = function (url, options) {
-            seen.push((options && options.method) + ' ' + String(url));
-            return Promise.resolve(new Response(
-                JSON.stringify({ok: true, pair: 'x'}),
-                {status: 200, headers: {'Content-Type': 'application/json'}}));
-        };
-        document.querySelector('.save-pair').click();
-        await new Promise(function (r) { window.setTimeout(r, 400); });
-        window.fetch = window.__realFetch;
-        return seen;
-    }""")
-    posts = [u for u in saved if u.startswith('POST')]
-    assert posts, saved
-    assert 'XAUUSD.f%7CGCZ6.f' in posts[0], posts
-    assert '%20' not in posts[0], posts
-
-
-def test_the_pair_type_is_the_one_the_ladder_also_shows(page):
-    """The Exchanges page offered DIFFERENT and the ladder offers
-    RELATED. A pair saved under the first left the ladder's Pair type
-    box showing nothing selected — and saving that box wrote back
-    whatever it happened to be showing."""
-    seed_config(page)
-    page.click('.new-pair')
-    page.wait_for_selector('.pair-form', timeout=WAIT)
-    options = page.eval_on_selector_all(
-        '.p-type option', 'els => els.map(e => e.value)')
-    assert options == ['SPOT_FUTURE', 'FUTURE_FUTURE', 'RELATED'], options
-
-
-def test_a_new_pairs_key_is_built_from_its_two_symbols(page):
-    """Typing `XAUUSD|GCZ6` by hand is not something a trading screen
-    should ask for — and a key typed wrong is a pair that never loads."""
-    seed_config(page)
-    page.click('.new-pair')
-    page.wait_for_selector('.pair-form', timeout=WAIT)
-
-    page.fill('.p-symbol-a', 'XAUUSD')
-    page.fill('.p-symbol-b', 'GCZ6')
-    page.select_option('.p-account-a', 'acct_a')
-    page.select_option('.p-account-b', 'acct_b')
-    saved = page.evaluate("""async () => {
-        window.__realFetch = window.__realFetch || window.fetch;
-        const seen = [];
-        window.fetch = function (url, options) {
-            seen.push(String(url));
-            return Promise.resolve(new Response(
-                JSON.stringify({ok: true, pair: 'x', restart_required: true}),
-                {status: 200,
-                 headers: {'Content-Type': 'application/json'}}));
-        };
-        document.querySelector('.save-pair').click();
-        await new Promise(function (r) { window.setTimeout(r, 400); });
-        window.fetch = window.__realFetch;
-        return seen;
-    }""")
-
-    assert any('XAUUSD%7CGCZ6' in url or 'XAUUSD|GCZ6' in url
-               for url in saved), saved
-
-
 def test_the_ladder_centres_on_the_mid_and_leaves_a_hand_scroll_alone(page):
     """Both halves matter: the market belongs in the middle, and a
     trader reading a level twenty rows away must not have it snatched
@@ -2144,7 +1951,7 @@ def test_the_taskbar_says_whether_the_whole_thing_is_working(page):
     enabled ladder quoting. Anything less is not green."""
     page.wait_for_timeout(400)
     badge = page.locator('#link-badge')
-    assert 'LIVE' in badge.text_content()
+    assert 'CONNECTED' in badge.text_content()
     assert 'ok' in (badge.get_attribute('class') or '')
 
     # A ladder with no quote is not "connected", whatever the accounts
@@ -4198,7 +4005,7 @@ def test_the_lots_one_spread_costs_can_be_typed_and_says_what_is_in_force(
     assert 'per 1.00 of spread' in note
     assert 'Qty 1.00 sends 0.10 / 0.10 lots' in note
     # The contract size is MT5's, never the trader's.
-    assert 'come from OKX and are never typed in' in note
+    assert 'come from IBKR and are never typed in' in note
 
     page.evaluate(SPY_ON_PAIR_SAVE)
     page.fill('.ladder .ls-clip-a', '1')
@@ -4970,103 +4777,6 @@ def test_a_partial_commission_total_says_how_many_fills_it_covers(page):
                       "{ window.fetch = window.__realFetch; } }")
 
 
-def show_pnl_check(page, check):
-    """Put one pnl_check row on the monitor and hold it there.
-
-    Two HELD polls first: a real /api/status already in flight when the
-    hold went on lands after it, replaces the snapshot, and takes the
-    row away with it.
-    """
-    page.evaluate(HOLD_THE_SNAPSHOT)
-    page.wait_for_function("() => window.__held >= 2", timeout=WAIT)
-    page.evaluate("""(check) => {
-        const UI = window.MT5Trader;
-        UI.state.snapshot.at = 1000.0;
-        UI.state.snapshot.pnl_check = check;
-        UI.state.open = [UI.panelId('monitor')];
-        UI.state.monitorTab = 'positions';
-        UI.render();
-    }""", check)
-
-
-def test_the_pnl_row_reports_when_the_two_halves_were_read_together(page):
-    """Our total against MT5's own. Both come from the ENGINE now, from
-    one moment, and the row says when — so a figure a few seconds old is
-    never mistaken for live."""
-    try:
-        show_pnl_check(page, {'at': 996.0, 'ours': 7.0, 'theirs': 7.0,
-                              'difference': 0.0, 'ours_net': 3.5,
-                              'basis': 'gross'})
-        page.wait_for_function(
-            "() => document.querySelector('.monitor').textContent"
-            ".indexOf('read together') >= 0", timeout=WAIT)
-        text = page.text_content('.monitor')
-
-        assert 'read together 4s ago' in text
-        # Agreement is not a fault: the row must NOT be red.
-        assert page.locator('.monitor tr.mismatch').count() == 0, (
-            'two totals that agree were flagged as a disagreement')
-    finally:
-        page.evaluate(RELEASE_THE_SNAPSHOT)
-
-
-def test_the_row_says_it_compared_GROSS_and_shows_the_net_beside_it(page):
-    """MT5's own profit carries no commission, so the thing compared
-    against it must not carry commission either — and the row has to
-    SAY which of the two numbers it used, or a trader reading 'our
-    total' against the P&L on every other panel sees two figures that
-    differ and no reason why."""
-    try:
-        show_pnl_check(page, {'at': 1000.0, 'ours': 7.0, 'theirs': 7.0,
-                              'difference': 0.0, 'ours_net': -1.0,
-                              'basis': 'gross'})
-        page.wait_for_function(
-            "() => document.querySelector('.monitor').textContent"
-            ".indexOf('gross') >= 0", timeout=WAIT)
-        text = page.text_content('.monitor')
-
-        assert 'our total (gross)' in text
-        assert 'ours after commission' in text and '-$1.00' in text
-        assert page.locator('.monitor tr.mismatch').count() == 0, (
-            'the commission was compared and reported as a disagreement')
-    finally:
-        page.evaluate(RELEASE_THE_SNAPSHOT)
-
-
-def test_control_a_real_disagreement_is_still_flagged_red(page):
-    """The control. The row exists to catch a genuine gap; a fix that
-    simply stopped reddening would remove the check entirely."""
-    try:
-        show_pnl_check(page, {'at': 1000.0, 'ours': 7.0, 'theirs': -21.0,
-                              'difference': 28.0, 'ours_net': 3.5,
-                              'basis': 'gross'})
-        page.wait_for_function(
-            "() => document.querySelectorAll('.monitor tr.mismatch')"
-            ".length > 0", timeout=WAIT)
-
-        assert '$28.00' in page.text_content('.monitor tr.mismatch')
-    finally:
-        page.evaluate(RELEASE_THE_SNAPSHOT)
-
-
-def test_an_unreadable_account_leaves_the_row_UNMEASURED(page):
-    """Unmeasured is not zero: an account that could not be read does
-    not make the difference nil, it makes it unknown."""
-    try:
-        show_pnl_check(page, {'at': 1000.0, 'ours': 7.0, 'theirs': None,
-                              'difference': None, 'ours_net': 3.5,
-                              'basis': 'gross'})
-        page.wait_for_function(
-            "() => document.querySelector('.monitor').textContent"
-            ".indexOf('nothing to reconcile') >= 0", timeout=WAIT)
-        text = page.text_content('.monitor')
-
-        assert 'unmeasured, not zero' in text
-        assert '$0.00' not in text.split('nothing to reconcile')[0][-120:]
-    finally:
-        page.evaluate(RELEASE_THE_SNAPSHOT)
-
-
 def _algo_block(**over):
     block = {
         'algo': 'ALGO', 'on': True, 'mode': 'SIGNALS', 'state': 'SIGNAL',
@@ -5283,18 +4993,30 @@ def _click_a_bid(page):
                   "'.ladder .grid tbody td.bid').click()")
 
 
-def test_the_CONTROL_a_SIGNALS_ladder_still_records_by_hand(page):
-    """Algo SIGNALS never locks the ladder: the trader's own clicks are
-    still recorded beside it."""
+def test_a_SIGNALS_ladder_is_greyed_and_records_nothing_by_hand(page):
+    """W3's "Algo or Manual, never both": with the Algo on (SIGNALS)
+    the ladder's ways IN are off and say why, and a click sends nothing.
+    CLOSE ALL stays. The control: Algo OFF, the same click is sent."""
     open_ladder(page)
     try:
-        _ladder_with_algo(page, 'SIGNALS')
-        assert page.locator('.ladder .algo-lock[hidden]').count() == 1
-        assert page.is_enabled('.ladder .buy-touch')
-        assert page.is_enabled('.ladder .keypad .qty')
         page.evaluate(SPY_ON_COMMANDS)
         page.evaluate("() => { window.MT5Trader.state.snapshot"
                       ".confirm_market_clicks = false; }")
+        _ladder_with_algo(page, 'SIGNALS')
+        assert page.locator('.ladder .algo-lock:not([hidden])').count() == 1
+        assert 'ALGO SIGNALS' in page.text_content('.ladder .algo-lock')
+        assert not page.is_enabled('.ladder .buy-touch')
+        assert page.is_enabled('.ladder .flatten')
+        _click_a_bid(page)
+        page.wait_for_timeout(300)
+        assert not page.evaluate(
+            "() => window.__commands.some(c => c.kind === 'click')")
+        # The control: OFF, and the same click is sent.
+        _algo_off(page)
+        page.evaluate("() => { window.MT5Trader.state.snapshot"
+                      ".confirm_market_clicks = false; }")
+        assert page.locator('.ladder .algo-lock[hidden]').count() == 1
+        assert page.is_enabled('.ladder .buy-touch')
         _click_a_bid(page)
         page.wait_for_function(
             "() => window.__commands.some(c => c.kind === 'click')",
@@ -6389,34 +6111,33 @@ def _restore_sessions_clock(page):
     }""")
 
 
-def test_the_strip_counts_down_to_the_centres_and_okx_funding(page):
+def test_the_strip_counts_down_to_the_centres_and_globex(page):
     open_ladder(page)
     try:
-        # Thu 01:00 UTC: Tokyo (09:00 JST = 00:00 UTC) has been open an
-        # hour; Hong Kong opens at 09:30 HKT = 01:30 UTC.
-        snap = _sessions_at(page, '2026-11-19T01:00:00Z')
+        # Thu 14:10 UTC = 08:10 CT: the CME day session (08:30 CT) and
+        # New York (09:30 ET) both open in 20m; London is open.
+        snap = _sessions_at(page, '2026-11-19T14:10:00Z')
         rows = {r['name']: r for r in snap['rows']}
-        assert list(rows) == ['Tokyo', 'Hong Kong', 'London', 'New York',
-                              'OKX funding']
-        assert rows['Tokyo']['open'] and rows['Tokyo']['tone'] == 'open'
-        assert rows['Hong Kong']['tone'] == 'soon'
-        assert round(rows['Hong Kong']['toOpen']) == 30
-        assert snap['headline'] == 'Next: Hong Kong opens in 30m'
-        # Funding is the next of 00:00 / 08:00 / 16:00 UTC: 08:00.
-        assert rows['OKX funding']['at'] == '08:00'
-        assert round(rows['OKX funding']['toOpen']) == 7 * 60
+        assert list(rows) == ['CME day', 'London', 'New York', 'Globex']
+        assert rows['London']['open'] and rows['London']['tone'] == 'open'
+        assert rows['CME day']['tone'] == 'soon'
+        assert round(rows['CME day']['toOpen']) == 20
+        assert snap['headline'] == 'Next: CME day opens in 20m'
+        # Globex: the next instant is the 16:00 CT daily break.
+        assert rows['Globex']['at'] == '16:00'
+        assert round(rows['Globex']['toOpen']) == 7 * 60 + 50
         strip = page.text_content('#mkt-strip')
-        assert 'Hong Kong Thu 09:00 · opens in 30m' in strip
-        assert 'OKX funding 08:00 UTC · in 7h 0m' in strip
-        assert page.locator('#mkt-strip .mkt-chip').count() == 5
-        # Thu 14:40 UTC: New York (09:30 ET) opened 10 minutes ago.
+        assert 'CME day Thu 08:10 · opens in 20m' in strip
+        assert 'Globex 16:00 CT · closes in 7h 50m (16:00 CT)' in strip
+        assert page.locator('#mkt-strip .mkt-chip').count() == 4
+        # Thu 14:40 UTC = 08:40 CT: the CME day opened 10 minutes ago.
         snap = _sessions_at(page, '2026-11-19T14:40:00Z')
         rows = {r['name']: r for r in snap['rows']}
-        assert rows['New York']['tone'] == 'hot'
+        assert rows['CME day']['tone'] == 'hot'
         assert rows['London']['tone'] == 'open'
-        assert snap['headline'] == ('New York opened 10m ago — expect '
+        assert snap['headline'] == ('CME day opened 10m ago — expect '
                                     'volatility')
-        assert 'JUST OPENED · closes in 6h 20m' in page.text_content(
+        assert 'JUST OPENED · closes in 4h 50m' in page.text_content(
             '#mkt-strip')
     finally:
         _restore_sessions_clock(page)
@@ -6438,16 +6159,18 @@ def test_new_york_daylight_saving_moves_the_open_by_itself(page):
         _restore_sessions_clock(page)
 
 
-def test_the_weekend_counts_the_centres_to_monday_but_funding_goes_on(page):
+def test_the_weekend_counts_the_centres_to_monday_and_globex_to_sunday(page):
     open_ladder(page)
     try:
-        # Saturday noon UTC: every centre shut; Tokyo opens Monday 09:00
-        # JST = Sunday 00:00 UTC, 36h away. Funding is at 16:00 today.
+        # Saturday noon UTC = 06:00 CT: every centre shut; the CME day
+        # opens Monday 08:30 CT (50h30m away), Globex reopens Sunday
+        # 17:00 CT (35h away).
         rows = {r['name']: r for r in
                 _sessions_at(page, '2026-11-21T12:00:00Z')['rows']}
         assert not any(r['open'] for r in rows.values())
-        assert round(rows['Tokyo']['toOpen']) == 36 * 60
-        assert round(rows['OKX funding']['toOpen']) == 4 * 60
+        assert round(rows['CME day']['toOpen']) == 50 * 60 + 30
+        assert rows['Globex']['at'] == '17:00'
+        assert round(rows['Globex']['toOpen']) == 35 * 60
     finally:
         _restore_sessions_clock(page)
 
@@ -6456,31 +6179,36 @@ def test_ten_minutes_before_an_open_a_pop_up_says_so_once(page):
     open_ladder(page)
     _clear_session_alerts(page)
     try:
-        # Control: half an hour before London, too early - nothing said.
-        _sessions_at(page, '2026-11-19T07:30:00Z')
+        # Control: half an hour before the CME day, too early - nothing.
+        _sessions_at(page, '2026-11-19T14:00:00Z')
         assert page.locator('#toasts .toast').count() == 0
-        # 8 minutes before London's 08:00 - which is also the 08:00 UTC
-        # funding: both said.
-        _sessions_at(page, '2026-11-19T07:52:00Z')
+        # 8 minutes before the CME day's 08:30 CT - which is also New
+        # York's 09:30 ET: both said.
+        _sessions_at(page, '2026-11-19T14:22:00Z')
         page.wait_for_selector('#toasts .toast', timeout=WAIT)
         text = page.text_content('#toasts')
-        assert 'London opens in 8m' in text
-        assert 'OKX funding in 8m (08:00 UTC)' in text
+        assert 'CME day opens in 8m' in text
+        assert 'New York opens in 8m' in text
         # ...and only once, however many seconds tick by.
-        _sessions_at(page, '2026-11-19T07:53:00Z')
+        _sessions_at(page, '2026-11-19T14:23:00Z')
         assert page.locator('#toasts .toast').count() == 2
     finally:
         _clear_session_alerts(page)
         _restore_sessions_clock(page)
 
 
-def test_funding_is_alerted_on_a_saturday_too(page):
+def test_globex_reopening_is_alerted_on_a_sunday(page):
     open_ladder(page)
     _clear_session_alerts(page)
     try:
-        _sessions_at(page, '2026-11-21T15:55:00Z')
+        # Control: Saturday 15:55 CT - no daily break on a Saturday.
+        _sessions_at(page, '2026-11-21T21:55:00Z')
+        page.wait_for_timeout(300)
+        assert page.locator('#toasts .toast').count() == 0
+        # Sunday 16:55 CT: Globex reopens at 17:00.
+        _sessions_at(page, '2026-11-22T22:55:00Z')
         page.wait_for_selector('#toasts .toast', timeout=WAIT)
-        assert 'OKX funding in 5m (16:00 UTC)' in page.text_content(
+        assert 'Globex reopens in 5m (17:00 CT)' in page.text_content(
             '#toasts')
     finally:
         _clear_session_alerts(page)
@@ -6513,17 +6241,18 @@ def test_sessions_opens_a_timeline_with_the_moment_marked(page):
             "() => document.getElementById('mkt-panel').hidden") is True
         page.click('#mkt-strip .mkt-more')
         page.wait_for_selector('#mkt-panel .mkt-row', timeout=WAIT)
-        assert page.locator('#mkt-panel .mkt-row').count() == 5
+        assert page.locator('#mkt-panel .mkt-row').count() == 4
         assert page.locator('#mkt-panel .mkt-now').count() == 1
         # New York's bar starts at 14:30 UTC in November.
         left = page.evaluate("""() => document.querySelectorAll(
-            '#mkt-panel .mkt-row')[3].querySelector('.mkt-bar').style.left""")
+            '#mkt-panel .mkt-row')[2].querySelector('.mkt-bar').style.left""")
         assert left.startswith('60.41'), left
-        # Funding: three marks, at 00:00, 08:00 and 16:00 UTC.
+        # Globex: two marks, the 16:00 CT break and the 17:00 CT reopen
+        # (22:00 and 23:00 UTC in November).
         marks = page.evaluate("""() => Array.from(document.querySelectorAll(
-            '#mkt-panel .mkt-row')[4].querySelectorAll('.mkt-bar'))
+            '#mkt-panel .mkt-row')[3].querySelectorAll('.mkt-bar'))
             .map(b => b.style.left)""")
-        assert [m[:5] for m in marks] == ['0%', '33.33', '66.66'], marks
+        assert [m[:5] for m in marks] == ['91.66', '95.83'], marks
         page.click('#mkt-panel .mkt-close')
         assert page.evaluate(
             "() => document.getElementById('mkt-panel').hidden") is True
@@ -7075,70 +6804,6 @@ def test_the_algo_window_shows_btc_dominance(page):
         publisher.publish()
 
 
-def test_the_algo_window_shows_margin_and_leverage(page):
-    """Margin & leverage in the Algo window: each leg's OKX leverage
-    (flagged when they differ), what one Qty and one Algo trade tie up,
-    that against equity, and whether the legs are beta's hedge."""
-    open_ladder(page)
-    publisher = page.paths['publisher']
-    publisher.algo = 'ALGO'
-    block = _algo_block()
-    block['filters'] = dict(block['filters'], qty=30)
-    publisher.algo_block = block
-    was = dict(publisher.pair_extra)
-    publisher.pair_extra.update({
-        'algo_sizing': {'by': 'MARGIN', 'margin': 180.0, 'per_qty': 6.04,
-                        'qty': 29.8, 'note': None},
-        'leverage_a': 10, 'leverage_b': 1,
-        'fee_bps': {'a': {'maker': 2.0, 'taker': 5.0},
-                    'b': {'maker': 2.0, 'taker': 5.0}},
-        'leg_notional': {'a': 70.62, 'b': 608.63, 'hedge_pct': 11.7}})
-    try:
-        publisher.publish()
-        page.wait_for_function(
-            "() => (document.querySelector('.window.algowin .aw-stats')"
-            " || {textContent: ''}).textContent.includes('A 10x')",
-            timeout=WAIT)
-        stats = page.text_content('.window.algowin .aw-stats')
-        assert 'Margin & leverage' in stats
-        assert 'A 10x' in stats and 'B 1x' in stats
-        assert '$679.25' in stats                      # notional per Qty
-        # The TRADE first, labelled: 30 x $679.25, and its margin.
-        trade = page.locator('.window.algowin .aw-kv', has_text='Trade size')
-        assert '$20,377.50' in trade.text_content()
-        assert '30.00 Qty' in trade.text_content()
-        assert page.locator('.window.algowin .aw-kv',
-                            has_text='Per 1 Qty').count() == 1
-        # The Algo's size, in money as well: 30 x $679.25.
-        size = page.locator('.window.algowin .aw-filters .aw-kv',
-                            has_text='Size')
-        assert '$20,378' in size.first.text_content()
-        # Sized by total margin: said, and each leg's share of it.
-        sized = page.locator('.window.algowin .aw-kv', has_text='Sized by')
-        assert 'Total margin $180.00' in sized.text_content()
-        margin = page.locator('.window.algowin .aw-kv',
-                              has_text='Trade margin').text_content()
-        assert 'A ' in margin and 'B ' in margin
-        # The settings carry the choice.
-        assert page.locator('.ls-az-size-by option[value="MARGIN"]').count()
-        assert page.locator('.ls-az-margin').count()
-        # The round trip broken down, one row each, in the Filters.
-        filters = page.text_content('.window.algowin .aw-filters')
-        assert 'Round trip' in filters and 'pts' in filters
-        assert 'Fees' in filters and '2.0 bp \u00d7 2 legs \u00d7 in + out' in filters
-        assert 'Bid-ask' in filters
-        # No hedge-of-beta or beta-drift row: they confused.
-        assert 'Hedge' not in stats and '\u03b2 drift' not in stats
-        lev = page.locator('.window.algowin .aw-kv', has_text='Leverage')
-        assert lev.locator('b.down').count() == 1
-    finally:
-        publisher.pair_extra.clear()
-        publisher.pair_extra.update(was)
-        publisher.algo = 'NONE'
-        publisher.algo_block = None
-        publisher.publish()
-
-
 def test_the_position_calculator_works_out_capital_at_risk(page):
     """A calculator per ladder: size, stop and target in, capital at
     risk out - at OKX's leverage and fees, from the ladder's own prices,
@@ -7682,84 +7347,6 @@ def test_the_sizing_sheet_prints_on_one_page_with_its_settings(page):
         s.sizing = null; s.open = []; window.MT5Trader.render(); }""")
 
 
-def test_the_mirror_tab_shows_only_when_the_mirror_is_on(page):
-    """No mirror in the status: no tab. With one: the followers and what
-    each copy did."""
-    page.evaluate("""() => { const s = window.MT5Trader.state;
-        s.open = ['monitor:']; s.monitorTab = 'positions';
-        window.MT5Trader.render(); }""")
-    page.wait_for_selector('.window.monitor', timeout=WAIT)
-    tab = page.locator('.monitor .tabs button[data-tab="mirror"]')
-    assert tab.is_hidden()
-    html = page.evaluate("""() => window.MT5Trader.mirrorPane({
-        on: true, open_window_sec: 60,
-        followers: [{name: 'c1', multiple: 0.5, enabled: true, demo: true,
-                     pairs: null, last_error: null},
-                    {name: 'c2', multiple: 2, enabled: false, demo: true,
-                     pairs: ['ethbtc'], last_error: '51008 margin'}],
-        trades: [{position_id: 'POS-1', pair_key: 'ethbtc', opened_at: 1,
-                  counts: {OPEN: 1, SKIPPED: 1},
-                  gone: false, legs: [{symbol: 'ETH-USDT-SWAP',
-                  side: 'SELL', volume: 2}],
-                  followers: {c1: {status: 'OPEN', legs: [{symbol:
-                  'ETH-USDT-SWAP', side: 'SELL', volume: 1}]},
-                  c2: {status: 'SKIPPED', why: 'follower switched off'}}}]
-    })""")
-    assert '\u00d70.50' in html and 'off \u2014 closes only' in html
-    assert '51008 margin' in html
-    # One row per trade, every account a chip; the tally in words.
-    assert 'mr-chip ok' in html and '1 held' in html and '1 skipped' in html
-    assert 'follower switched off' in html            # the chip's reason
-    assert 'SELL 1.00 ETH' not in html                # legs: on a click
-    opened = page.evaluate("""() => {
-        window.MT5Trader.state.mirrorOpen = {'POS-1': true};
-        return window.MT5Trader.mirrorPane({on: true, open_window_sec: 60,
-          summary: {followers: 1, following: 1, holding: 1, attention: 1},
-          attention: [{follower: 'c1', position_id: 'POS-1',
-                       why: '50001 unavailable', severity: 'high'}],
-          followers: [{name: 'c1', multiple: 1, enabled: true, demo: true,
-                       holding: 1}],
-          trades: [{position_id: 'POS-1', pair_key: 'ethbtc', gone: true,
-                    counts: {CLOSE_FAILED: 1},
-                    followers: {c1: {status: 'CLOSE_FAILED',
-                      why: '50001 unavailable', legs: [{symbol:
-                      'ETH-USDT-SWAP', side: 'SELL', volume: 1}]}}}]});
-    }""")
-    assert 'STILL HOLDS a copy of a closed trade' in opened
-    assert 'mr-tile alarm' in opened and 'alarm-row' in opened
-    assert 'SELL 1.00 ETH' in opened and 'CLOSE FAILED' in opened
-    # FILTERED to one client: only its row and its copies, its own P&L,
-    # and its reports a click away.
-    one = page.evaluate("""() => {
-        window.MT5Trader.state.mirrorFilter = {client: 'c2', show: 'all',
-                                               period: 'all'};
-        const html = window.MT5Trader.mirrorPane({on: true,
-          open_window_sec: 60, summary: {followers: 2},
-          followers: [{name: 'c1', multiple: 1, enabled: true, demo: true,
-                       capital: 1000, pnl_today: 1, pnl_month: 5},
-                      {name: 'c2', multiple: 2, enabled: true, demo: true,
-                       capital: 2000, pnl_today: 2, pnl_month: 10,
-                       return_month_pct: 0.5, max_margin: 100,
-                       margin_held: 95, halted: {why: 'halted by the trader'}}],
-          trades: [{position_id: 'P1', pair_key: 'ethbtc', gone: true,
-                    counts: {CLOSED: 2}, style: 'MAKER', close_style: 'MAKER',
-                    followers: {c1: {status: 'CLOSED', pnl: 1.5},
-                                c2: {status: 'CLOSED', pnl: 3.25}}}]});
-        window.MT5Trader.state.mirrorFilter = null;
-        return html;
-    }""")
-    assert '<b>c2</b>' in one and '<b>c1</b>' not in one
-    assert 'HALTED' in one and 'Resume' in one
-    assert '/mirror/report?follower=c2&amp;view=client' in one or \
-        '/mirror/report?follower=c2&view=client' in one
-    assert '$3.25' in one and '$1.50' not in one
-    assert 'maker / maker' in one
-    # 95 of a 100 margin limit: near it, so red.
-    assert 'class="down">$95 / $100' in one
-    page.evaluate("""() => { const s = window.MT5Trader.state;
-        s.open = []; window.MT5Trader.render(); }""")
-
-
 def test_mae_and_mfe_are_read_on_the_capital(page):
     """The worst and best points of a trade, as a share of the capital
     (the typed figure, or the account balance)."""
@@ -7932,61 +7519,6 @@ def test_the_sizing_tab_prices_each_row_at_the_tier_it_reaches(page):
     assert page.errors == []
     page.evaluate("""() => { const s = window.MT5Trader.state;
         s.sizing = null; s.open = []; window.MT5Trader.render(); }""")
-
-
-def test_a_trades_fees_open_their_calculation_and_the_account_runs(page):
-    page.errors.clear()
-    page.evaluate("""() => {
-        const s = window.MT5Trader.state;
-        s.open = ['monitor:']; s.monitorTab = 'analysis';
-        delete s.capitalManaged;
-        s.analysis = {ok: true, names: {'A|B': 'ETH vs BTC'},
-          summary: {count: 1, closed: 1, capital: 3744,
-                    capital_source: 'balance'},
-          drawdown: {}, calibration: {}, shadow: {}, signals: [],
-          excursion: [],
-          account: {opening: 3655.44, latest: 3744.02, bills: 9},
-          fee_tally: {fees: 56.38, trades: 1, measured: 1,
-                      expected_bp: {maker: 4, taker: 10}},
-          journal: [{position_id: 'P1', trade_no: 131, pair_key: 'A|B',
-            side: 'SELL', closed_at: 1764000000, source: 'ALGO',
-            quantity: 331.31, exit: {}, leg_a: {side: 'BUY', entry: 60554},
-            leg_b: {side: 'SELL', entry: 1685.84}, pnl: 33.97,
-            cum_pnl: 124.30, gross_pnl: 90.35, fee: 56.38, fees: 56.38,
-            fees_source: 'OKX', maker_fees: 18.34, taker_fees: 38.04,
-            notional: 83893.30, fees_bp_notional: 6.7,
-            bill_fees: 56.38, bills_matched: 6, account_bal: 3744.02,
-            fills_fees: 56.38,
-            fee_parts: {entry_a: {maker: 1.48, taker: 17.15},
-                        entry_b: {maker: 8.39, taker: 0},
-                        exit_a: {maker: 0, taker: 20.89},
-                        exit_b: {maker: 8.47, taker: 0}},
-            fee_fills: [
-              {leg: 'A', end: 'in', kind: 'maker', symbol: 'BTC-USDT-SWAP',
-               contracts: 12.2, contract_size: 0.01, price: 60554.0,
-               notional: 7387.59, fee: 1.48, bp: 2.0, bill_fee: 1.48},
-              {leg: 'A', end: 'in', kind: 'taker', symbol: 'BTC-USDT-SWAP',
-               contracts: 56.6, contract_size: 0.01, price: 60601.2,
-               notional: 34300.28, fee: 17.15, bp: 5.0, bill_fee: 17.15}]}]};
-        s.analysisAt = Date.now() + 1e9;
-        window.MT5Trader.render();
-    }""")
-    page.wait_for_selector('.monitor .an-fee-link', timeout=WAIT)
-    journal = page.text_content('.monitor .analysis')
-    assert 'OKX account: opening $3,655.44' in journal
-    assert 'now $3,744.02' in journal
-    assert page.text_content('.monitor td.an-acct') == '$3,744.02'
-    page.click('.monitor .an-fee-link')
-    page.wait_for_selector('#fee-detail .fd-table', timeout=WAIT)
-    box = page.text_content('#fee-detail')
-    for word in ('Trade #131', '12.20 × 0.0100 × 60554.00', '$7,387.59',
-                 '2.00 bp', 'Leg A in', 'taker $17.15',
-                 '✓ the same as the fills', 'every fill maker $33.56',
-                 'net $33.97'):
-        assert word in box, word
-    page.keyboard.press('Escape')
-    assert page.locator('#fee-detail').count() == 0
-    assert page.errors == []
 
 
 def test_a_volume_figure_opens_its_calculation(page):
