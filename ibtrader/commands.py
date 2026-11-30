@@ -261,29 +261,33 @@ class CommandRunner:
         return {'cancelled': len(pulled)}
 
     def _do_close_position(self, payload):
-        position = self.coordinator.book.position(payload['position_id'])
-        if position is None:
-            return {'ok': False, 'reason': 'no such position'}
-        pair = self.coordinator.config.pairs[position.pair_key]
-        # The trader's Close rests as maker (W3); `now` - the Working
-        # Orders "Market now" button - crosses at once.
-        result = self.coordinator.close(
-            pair, position, self.coordinator.market.get(position.pair_key),
-            'closed by trader', maker=not payload.get('now'))
-        self.coordinator.remember(position)
-        return result
+        """RECORD the close of one position, by ticket, now."""
+        coordinator = self.coordinator
+        with coordinator.lock:
+            position = coordinator.book.position(payload['position_id'])
+            if position is None:
+                return {'ok': False, 'reason': 'no such position'}
+            pair = coordinator.config.pairs[position.pair_key]
+            result = coordinator.close(
+                pair, position, coordinator.market.get(position.pair_key),
+                'closed by trader')
+            coordinator.remember(position)
+            return result
 
     def _do_flatten_pair(self, payload):
-        """Every position on one ladder, at market, by ticket."""
+        """RECORD the close of every position on one ladder, by ticket."""
         key = payload['pair']
-        pair = self.coordinator.config.pairs[key]
+        coordinator = self.coordinator
+        pair = coordinator.config.pairs[key]
         results = []
-        for position in self.coordinator.book.positions(key):
-            results.append(self.coordinator.executor.close_position(
-                pair, position, self.coordinator.market.get(key),
-                reason='flattened by trader'))
-            self.coordinator.remember(position)
+        with coordinator.lock:
+            for position in coordinator.book.positions(key):
+                results.append(coordinator.close(
+                    pair, position, coordinator.market.get(key),
+                    'flattened by trader'))
+                coordinator.remember(position)
         return {'closed': len(results),
+                'tt': '; '.join(r['tt'] for r in results if r.get('tt')),
                 'failed': [r for r in results if not r['ok']]}
 
     def _do_close_at_limit(self, payload):
@@ -296,11 +300,6 @@ class CommandRunner:
         return self.coordinator.close_at_limit(payload['pair'],
                                                payload.get('level'),
                                                payload.get('quantity'))
-
-    def _do_mirror_control(self, payload):
-        """A follower's Halt / Resume / Close copies, from the Mirror tab."""
-        return self.coordinator.mirror_control(payload.get('follower'),
-                                               payload.get('action'))
 
     def _do_kill(self, payload):
         """The global kill: cancel everything, and on confirm flatten
@@ -328,7 +327,6 @@ class CommandRunner:
             'TOUCH' if str(v).strip().upper() == 'TOUCH' else 'TT'),
         'MARKET_PROTECTION_TICKS': float,
         'CLICK_AWAY_RESTS': lambda v: bool(v),
-        'REFUSE_SHARED_ACCOUNT': lambda v: bool(v),
         'TP_TARGET_PCT_OF_MARGIN': lambda v: max(0.0, float(v)),
         'CAPITAL_MANAGED': lambda v: max(0.0, float(v or 0.0)),
         'TRACK_RECORD_FROM': _track_record_date,
@@ -340,22 +338,6 @@ class CommandRunner:
         'OVERNIGHT_CLOSE_HOUR': lambda v: max(0, min(23, int(v))),
         'OVERNIGHT_CLOSE_MINUTE': lambda v: max(0, min(59, int(v))),
     }
-
-    def _do_close_unclaimed(self, payload):
-        """Close a position at the broker that our book cannot explain.
-
-        By TICKET, at market, and only because a person asked: an
-        unclaimed position is exactly the one an automatic close must
-        not touch.
-        """
-        return self.coordinator.close_unclaimed(payload['account'],
-                                                payload['ticket'])
-
-    def _do_adopt_unclaimed(self, payload):
-        """Take an unclaimed pair of tickets into the book as one
-        spread position, so it is managed and marked like any other."""
-        return self.coordinator.adopt_unclaimed(
-            payload['pair'], payload['ticket_a'], payload['ticket_b'])
 
     def _do_set_setting(self, payload):
         """Change a hot setting on the RUNNING engine.
@@ -400,18 +382,27 @@ class CommandRunner:
         return self.coordinator.reset_excursions(payload.get('pair') or None)
 
     def _do_set_algo(self, payload):
-        """NONE / FAIR_SPREAD / ALGO for one ladder, and ALGO's mode.
-
-        ALGO switches the ladder's Algo ON in the running engine, off
-        again after a restart. `mode` DRY_RUN signals and records; LIVE
-        trades, and needs `confirmed` every time. Leaving LIVE while it
-        holds a position needs `off_action`: 'close' or 'manual'.
-        Refused in words — never silently ignored.
-        """
+        """NONE / FAIR_SPREAD / ALGO for one ladder. ALGO switches the
+        ladder's Algo ON (SIGNALS) in the running engine, OFF again after
+        a restart. There is no mode that trades."""
         return self.coordinator.set_algo(
-            payload['pair'], payload.get('algo'), mode=payload.get('mode'),
-            confirmed=bool(payload.get('confirmed')),
-            off_action=payload.get('off_action'))
+            payload['pair'], payload.get('algo'), mode=payload.get('mode'))
+
+    def _do_record_signal(self, payload):
+        """"Record it" on an entry alert: the trader took the trade in
+        TT; book it at the touch now."""
+        return self.coordinator.record_signal(payload['pair'],
+                                              payload.get('alert_id'))
+
+    def _do_ack_alert(self, payload):
+        """The trader acknowledged an alert (or every alert)."""
+        return self.coordinator.ack_alert(payload.get('alert_id'))
+
+    def _do_amend_fill(self, payload):
+        """The TT fill for one leg of a recorded trade."""
+        return self.coordinator.amend_fill(
+            payload['position_id'], payload.get('leg'),
+            payload.get('which', 'entry'), payload.get('price'))
 
     def _do_set_pair(self, payload):
         """Mode / TIF / overnight / increment / quantity, per ladder.

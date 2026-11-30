@@ -299,3 +299,27 @@ def gtc_caveat():
     return ('GTC: until cancelled, or until this system stops — a '
             'synthetic order lives in this process, and nothing watches '
             'the spread while it is down')
+
+
+#: The exchange's clock. CME, CBOT, NYMEX and COMEX keep Globex hours on
+#: US Central time, daylight saving included.
+EXCHANGE_TZ = 'America/Chicago'
+
+
+def exchange_offset_sec(at=None):
+    """Seconds the EXCHANGE's clock (US Central, DST included) runs
+    ahead of THIS machine's local clock at `at` (epoch seconds) - the
+    offset `SessionClock` adds to local time to get exchange time. None
+    when the time-zone database is missing (on Windows: `pip install
+    tzdata`), which is said rather than guessed."""
+    import time as time_mod
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(EXCHANGE_TZ)
+    except Exception:
+        return None
+    at = time_mod.time() if at is None else float(at)
+    moment = datetime.fromtimestamp(at, zone)
+    exchange = moment.utcoffset().total_seconds()
+    local = datetime.fromtimestamp(at).astimezone().utcoffset()
+    return int(exchange - local.total_seconds())

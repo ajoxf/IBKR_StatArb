@@ -127,66 +127,6 @@ except ImportError:            # dotenv optional; the shell can set them
 #: setting in the UI — the spec's rule is that guessed numbers get
 #: corrected from measurement, which needs them on screen first.
 DEFAULT_SETTINGS = {
-    # --- how a spread is FILLED on OKX (see maker.py) -----------------
-    #: 'maker': the W3 fill - both legs rest at the touch POST-ONLY,
-    #: re-pegged by amend, maker fees at the account's VIP tier (the
-    #: original desk's June 2026 rules: post-only on every maker order,
-    #: a 1 bp buffer, both legs placed at once).
-    #: 'quote': one leg rests post-only priced to the clicked level, the
-    #: other crosses when it fills (Mirror's quote).
-    #: 'taker': Mirror's crossing - both legs at market (IOC capped at
-    #: OKX_IOC_PROTECTION_BPS), taker fees, on in ~a second.
-    'FILL_STYLE': 'maker',
-    'MAKER_TIMEOUT_SEC': 30.0,
-    #: An Algo entry's legs rest as maker this long, not MAKER_TIMEOUT_SEC:
-    #: its signal is good now. Nothing filled by then: cancelled, and the
-    #: Algo enters again if its signal still holds.
-    'ALGO_MAKER_TIMEOUT_SEC': 5.0,
-    #: True: an Algo ENTRY rests ONE leg as maker and takes the other at
-    #: market as it fills (always one maker + one taker, but fills more
-    #: often). False (the default): both legs rest as maker, as a click
-    #: does - both maker when both fill in ALGO_MAKER_TIMEOUT_SEC; nothing
-    #: filled and the Algo tries again after ALGO_RETRY_SEC.
-    'ALGO_MAKER_ONE_LEG': False,
-    #: Which leg rests: 'a', 'b', or 'auto' - the leg whose own bid-ask
-    #: is wider in bps (more saved, a shorter queue).
-    'ALGO_MAKER_LEG': 'auto',
-    #: An Algo entry that went on as nothing (not filled in time) gives
-    #: its signal back: the side stays armed and may enter again after
-    #: this many seconds - not the cooldown, which is for a trade.
-    'ALGO_RETRY_SEC': 30.0,
-    #: One leg filled and the other not: the other gets this long to fill
-    #: as maker, then what it is missing crosses at market (taker).
-    'MAKER_LEG_GAP_SEC': 5.0,
-    #: Where a maker order rests: 'TOUCH' (the default) JOINS the best
-    #: bid / ask, post-only - first in line at the price that trades
-    #: next. 'W3' is the original desk's price: MAKER_OFFSET_BPS inside,
-    #: never within MAKER_SAFETY_BPS of the other side - in a one-tick
-    #: book that sat ~1 bp behind the touch (60 ticks on BTC).
-    'MAKER_PRICE': 'TOUCH',
-    #: Entries AND maker exits are filled in this many SLICES, one at a
-    #: time, each on both legs before the next rests: at most one slice
-    #: can ever be on (or off) with its other half missing, and only
-    #: that slice crosses at market. A take-profit slice not filled in
-    #: time books what closed and leaves the rest on, for the Algo to
-    #: work again. 1 = the whole order at once.
-    'MAKER_SLICES': 2,
-    #: How long each slice after the first has to fill as maker. Not
-    #: filled: the slices that are on book as the position.
-    'MAKER_SLICE_SEC': 10.0,
-    'MAKER_OFFSET_BPS': 1.0,
-    #: How far a maker order is kept from the OTHER side of its book.
-    #: 1.0, as the original desk settled on with post-only: at 0.5 OKX
-    #: refused 5-10% of orders as would-have-crossed.
-    'MAKER_SAFETY_BPS': 1.0,
-    #: A maker fill from a clicked level never re-prices its legs to a
-    #: spread worse than that level: a SELL at -3 never goes on below
-    #: -3. Off lets the legs follow the market wherever it goes.
-    'MAKER_HOLD_LEVEL': True,
-    'MAKER_REPEG_SEC': 1.0,
-    'MAKER_AMEND_BPS': 1.0,
-    'MAKER_RECOVERY_SEC': 60.0,
-    'MAKER_RECOVERY_STEP_BPS': 2.0,
     # --- the loop -----------------------------------------------------
     'POLL_INTERVAL_SEC': 0.3,
     #: How often the coordinator drains clicks, on its own thread. This
@@ -198,6 +138,17 @@ DEFAULT_SETTINGS = {
     #: How often the coordinator retries an account whose leg runner
     #: is not answering. A terminal started late joins by itself.
     'LEG_RETRY_SEC': 5.0,
+    # --- futures (NEXUS IB) ---------------------------------------------
+    #: Warn this many days before a leg's last trade date. A roll is
+    #: never silent: it is a new pair, or an explicit Roll.
+    'ROLL_WARN_DAYS': 5,
+    #: A margin figure older than this many days says "last checked N
+    #: days ago" beside it: Orient's margins change.
+    'MARGIN_STALE_DAYS': 30,
+    #: IBKR streams a limited number of market-data lines at once (100
+    #: on most accounts). Said on the screen before the limit is reached.
+    'IB_LINE_LIMIT': 100,
+    'IB_LINE_WARN': 0.8,
     'ACCOUNT_INFO_CACHE_SEC': 5.0,     # an IPC round trip; do not poll it
 
     # --- execution ----------------------------------------------------
@@ -381,12 +332,12 @@ DEFAULT_SETTINGS = {
     #: How often the broker's clock offset is re-measured. It does not
     #: drift on the scale of a poll, and it is a round trip per account.
     'BROKER_CLOCK_TTL_SEC': 300.0,
-    #: Crypto trades around the clock: '24/7' has NO desk-wide cutoff -
-    #: no DAY cancel, no overnight rule, no Algo cutoff buffer - unless
-    #: a ladder sets hours of its own. 'SESSION' brings back Mirror's
-    #: single cutoff at OVERNIGHT_CLOSE_HOUR:MINUTE.
-    'MARKET_HOURS': '24/7',
-    'OVERNIGHT_CLOSE_HOUR': 16,
+    #: Futures keep hours: 'SESSION' is the desk-wide cutoff at
+    #: OVERNIGHT_CLOSE_HOUR:MINUTE on the EXCHANGE's clock (US Central),
+    #: before the Globex 16:00 CT close. '24/7' has no cutoff at all and
+    #: is not a market this desk trades.
+    'MARKET_HOURS': 'SESSION',
+    'OVERNIGHT_CLOSE_HOUR': 15,
     'OVERNIGHT_CLOSE_MINUTE': 55,
     'OVERNIGHT_DEFAULT': OvernightMode.ALLOW.value,
 
@@ -462,72 +413,81 @@ STRUCTURAL_SETTINGS = ('POLL_INTERVAL_SEC',)
 
 
 class AccountConfig:
-    """One OKX account, demo or live, reached over its API.
+    """One PRICE SOURCE: Interactive Brokers (IB Gateway or TWS), or the
+    built-in simulator for the demo.
 
-    Its key, secret and passphrase live in `.env`; the account row holds
-    only the NAMES of those keys. One OKX account carries both legs of a
-    spread (spot and the perp, or two perps): that is the normal case on
-    a crypto exchange, not a clash.
+    Nothing here is a secret and nothing logs in: the trader logs into IB
+    Gateway / TWS themselves, and no IBKR password is ever stored or
+    seen. The connection settings live in `.env` (IB_APP, IB_HOST,
+    IB_PORT, IB_CLIENT_ID, IB_PAPER), editable from the Exchanges page.
     """
 
-    #: The keys the Stat_Arb_W3 desk already used, so an existing `.env`
-    #: works as it is for the first OKX account.
-    W3_KEYS = ('OKX_API_KEY', 'OKX_SECRET_KEY', 'OKX_PASSPHRASE')
+    #: The default ports: (live, paper).
+    PORTS = {'GATEWAY': (4001, 4002), 'TWS': (7496, 7497)}
 
-    def __init__(self, name, demo=None, api_key_env=None, secret_env=None,
-                 passphrase_env=None, base_url=None, exchange=None,
-                 **_ignored):
+    def __init__(self, name, exchange=None, **_ignored):
         self.name = name
-        #: Always OKX. (`exchange` is accepted so an older config reads.)
-        self.exchange = 'okx'
-        keys = okx_env_keys(name)
-        self.api_key_env = api_key_env or keys[0]
-        self.secret_env = secret_env or keys[1]
-        self.passphrase_env = passphrase_env or keys[2]
-        if demo is None:
-            demo = os.environ.get('OKX_DEMO_MODE', 'true').strip().lower() \
-                not in ('false', '0', 'no', 'live')
-        self.demo = bool(demo)
-        #: Only for the simulated exchange / a test host; blank = OKX.
-        self.base_url = base_url or None
+        word = str(exchange or 'IBKR').strip().upper()
+        #: 'IBKR' or 'SIM'. (An older config's 'okx' reads as IBKR.)
+        self.exchange = 'SIM' if word == 'SIM' else 'IBKR'
 
     @property
-    def is_okx(self):
-        return True
+    def is_sim(self):
+        return self.exchange == 'SIM'
 
     @property
-    def api_key(self):
-        return os.environ.get(self.api_key_env, '')
+    def app(self):
+        word = os.environ.get('IB_APP', 'GATEWAY').strip().upper()
+        return 'TWS' if word == 'TWS' else 'GATEWAY'
 
     @property
-    def api_secret(self):
-        return os.environ.get(self.secret_env, '')
+    def host(self):
+        return os.environ.get('IB_HOST', '').strip() or '127.0.0.1'
 
     @property
-    def api_passphrase(self):
-        return os.environ.get(self.passphrase_env, '')
+    def paper(self):
+        return os.environ.get('IB_PAPER', 'false').strip().lower() in (
+            '1', 'true', 'yes', 'paper')
+
+    @property
+    def port(self):
+        """IB_PORT, or the default for the app and the account: IB
+        Gateway 4001 live / 4002 paper, TWS 7496 live / 7497 paper."""
+        raw = os.environ.get('IB_PORT', '').strip()
+        if raw:
+            try:
+                return int(raw)
+            except ValueError:
+                pass
+        live, paper = self.PORTS[self.app]
+        return paper if self.paper else live
+
+    @property
+    def client_id(self):
+        raw = os.environ.get('IB_CLIENT_ID', '').strip()
+        try:
+            return int(raw) if raw else 17
+        except ValueError:
+            return 17
 
     @property
     def has_api_key(self):
-        return bool(self.api_key and self.api_secret and self.api_passphrase)
+        """No key: IBKR is reached over a local socket the trader's own
+        logged-in IB Gateway / TWS opens."""
+        return True
+
+    def describe(self):
+        return {'exchange': self.exchange, 'app': self.app,
+                'host': self.host, 'port': self.port,
+                'client_id': self.client_id, 'paper': self.paper}
 
     def to_dict(self):
-        out = {'exchange': 'okx', 'demo': self.demo,
-               'api_key_env': self.api_key_env,
-               'secret_env': self.secret_env,
-               'passphrase_env': self.passphrase_env}
-        if self.base_url:
-            out['base_url'] = self.base_url
-        return out
+        return {'exchange': self.exchange}
 
     @classmethod
     def from_dict(cls, name, raw):
         raw = raw or {}
-        return cls(name, demo=raw.get('demo'),
-                   api_key_env=raw.get('api_key_env'),
-                   secret_env=raw.get('secret_env'),
-                   passphrase_env=raw.get('passphrase_env'),
-                   base_url=raw.get('base_url'))
+        return cls(name, exchange=raw.get('exchange'))
 
 
 #: The most positions a ladder holds at once unless it says otherwise.
@@ -577,7 +537,8 @@ class PairConfig:
                  carry_rate_pct=None,
                  show_fair_window=False, algo=None, algo_window=None,
                  algo_params=None, session_open=None, session_close=None,
-                 break_start=None, break_end=None):
+                 break_start=None, break_end=None, margin=None,
+                 roll_warn_days=None):
         self.key = key
         self.name = name or key
         self.leg_a = dict(leg_a or {})      # {'account': ..., 'symbol': ...}
@@ -732,7 +693,17 @@ class PairConfig:
         self.session_close = clean_hhmm(session_close)
         self.break_start = clean_hhmm(break_start)
         self.break_end = clean_hhmm(break_end)
-        #: Cached MT5 metadata per leg, refreshed by the coordinator.
+        #: MARGIN AS ORIENT CHARGES IT, typed by the trader (`margin.py`):
+        #: each leg's outright initial / maintenance per contract, the
+        #: pair's basis (OUTRIGHT, SPREAD_RATE or CREDIT_PCT), where the
+        #: figure came from and the date it was checked. Nothing entered
+        #: means no TP / SL levels - never a margin of zero.
+        from . import margin as margin_module
+        self.margin = margin_module.clean(margin)
+        #: Warn this many days before a leg's last trade date. None is
+        #: the desk's ROLL_WARN_DAYS.
+        self.roll_warn_days = _blank_to_none(roll_warn_days)
+        #: The contract specs per leg, read from IBKR by the coordinator.
         self.meta_a = {}
         self.meta_b = {}
 
@@ -886,7 +857,7 @@ class PairConfig:
                    'algo_window', 'show_fair_window', 'pair_type',
                    'algo_params',
                    'session_open', 'session_close',
-                   'break_start', 'break_end')
+                   'break_start', 'break_end', 'margin', 'roll_warn_days')
                   + tuple(EXIT_FIELDS))
 
     def apply_hot(self, raw):
@@ -914,6 +885,11 @@ class PairConfig:
                 value = clean_usd(value)
             elif field == 'algo_params':
                 value = _clean_algo_params(value)
+            elif field == 'margin':
+                from . import margin as margin_module
+                value = margin_module.clean(value)
+            elif field == 'roll_warn_days':
+                value = _blank_to_none(value)
             elif field in ('session_open', 'session_close', 'break_start',
                            'break_end'):
                 from .session import clean_hhmm
@@ -992,6 +968,8 @@ class PairConfig:
             'session_open': self.session_open,
             'session_close': self.session_close,
             'break_start': self.break_start, 'break_end': self.break_end,
+            'margin': dict(self.margin),
+            'roll_warn_days': self.roll_warn_days,
         }
 
     @classmethod
@@ -1172,39 +1150,16 @@ def save_raw(path, raw, allow_shrink=False):
 
 def engine_hold_reasons(raw):
     """Why the launcher will not run the ENGINE on this config, one line
-    per problem in words, or [].
-
-    ONE list, read by two processes: the launcher, which holds the
-    engine on it (`start.check_config`), and the web screen, which says
-    WHY on the status line - so a person looking at a screen that is
-    not trading is told what to fix and where, instead of "ENGINE DOWN".
-    """
+    per problem in words, or []. IBKR needs no key, so the only clash is
+    a config with no price source at all."""
     problems = []
-    for name, account in (raw.get('accounts') or {}).items():
-        account = account or {}
-        parsed = AccountConfig.from_dict(name, account)
-        if not parsed.has_api_key and not parsed.base_url:
-            problems.append(
-                f"account '{name}': no OKX API key saved — enter the "
-                f"key, secret and passphrase on the Exchanges page")
+    if not (raw.get('accounts') or {}):
+        problems.append('no price source — add IBKR on the Exchanges page')
     return problems
-
 
 # --- secrets ------------------------------------------------------------
 
 _ENV_SAFE = re.compile(r'[^A-Z0-9_]')
-
-
-def okx_env_keys(account_name):
-    """The three .env keys holding an OKX account's API key, secret and
-    passphrase. The account named `okx` uses Stat_Arb_W3's own keys so an
-    existing `.env` keeps working; any other account gets its own."""
-    if (account_name or '').strip().lower() == 'okx':
-        return AccountConfig.W3_KEYS
-    slug = _ENV_SAFE.sub('_', (account_name or '').upper().strip())
-    slug = re.sub(r'_+', '_', slug).strip('_') or 'ACCOUNT'
-    return (f'OKX_API_KEY_{slug}', f'OKX_SECRET_KEY_{slug}',
-            f'OKX_PASSPHRASE_{slug}')
 
 
 def env_line(key, value):

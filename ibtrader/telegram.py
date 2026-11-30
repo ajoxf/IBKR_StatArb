@@ -2,8 +2,8 @@
 
 A bot that lives in the WEB process and talks to the desk through the
 web app itself, the same requests the browser makes. So every refusal,
-every check and every "LIVE needs confirming" is the one the screen
-already gets; there is no second way in with rules of its own.
+every check and every refusal is the one the screen already gets; there
+is no second way in with rules of its own.
 
 What it may do, and how:
 
@@ -12,22 +12,21 @@ What it may do, and how:
   their id is logged once, so adding a colleague is a matter of reading
   the log. The bot token lives in `.env` and nowhere else, and never in
   a log line: Telegram puts it in the URL, so no URL is ever logged.
-- **What.** A Dashboard (everything to watch, one screen), Settings
-  (per ladder, in sections: Algo mode Off / Signals / LIVE, entry,
-  filters, exits, daily limits, costs and session), CLOSE ALL on a
-  ladder, KILL ALL. Plain text, no icons. Every one of those asks
-  Confirm / Cancel first, and LIVE asks twice. It can never place a NEW
-  order — there is no click, no level, no quantity in it — and a test
-  holds it to the commands it is allowed to send.
+- **What.** A Dashboard (everything to watch, one screen) and Settings
+  (per ladder, in sections: Algo mode OFF / SIGNALS, entry, filters,
+  exits, daily limits, costs and session). Plain text, no icons. Every
+  change asks Confirm / Cancel first. NOTHING in it is an order or a
+  record of one - there is no click, no level, no quantity, no close -
+  and a test holds it to the two commands it is allowed to send.
 - **Buttons expire.** A button is a short token, good for ten minutes.
   A confirm pressed on yesterday's menu does nothing but say so.
 - **Alerts** are pushed to every allowed user, and only for what
   needs a person: a trade opened or closed, a failure (the engine
-  stalling, an account dropping out, an order failed or refused, a
-  stale or jumping price), a day's limit hit, a ladder going into or
-  out of LIVE, and a summary once a day at each ladder's close. A
-  signal - taken or held back - is not news: the trade is, and the
-  desk shows the rest. `/alerts` turns them off and on per chat.
+  stalling, IBKR disconnecting, a record refused, a stale or jumping
+  price), an Algo entry signal (with the orders to place in TT), an
+  Algo exit (the close it recorded), a day's limit hit, and a summary
+  once a day at each ladder's close. `/alerts` turns them off and on
+  per chat.
 
 The desk's screen lock does not apply here: the lock guards the desk
 PC, and the bot has its own guard — the allow-list. It passes the web
@@ -57,21 +56,21 @@ TOKEN_TTL_SEC = 600.0
 #: How long a "send me the new value" prompt waits for the reply.
 INPUT_TTL_SEC = 300.0
 
-#: The commands the bot may send to the engine, and nothing else. No
-#: `click`, no `close_at_limit`: it never opens a position.
-ALLOWED_COMMANDS = frozenset({'set_algo', 'set_pair', 'flatten_pair', 'kill'})
+#: The commands the bot may send to the engine, and nothing else: the
+#: Algo switch (OFF / SIGNALS) and a ladder's settings. No click, no
+#: close, no flatten, no kill - nothing that would be an order.
+ALLOWED_COMMANDS = frozenset({'set_algo', 'set_pair'})
 
 
 #: A price problem has to last this long before it is worth a message:
 #: a feed that is stale for one poll and back the next is not one.
 PROBLEM_SETTLE_SEC = 20.0
-#: How long a TRADE EXIT waits for OKX's fills of the close to be on
-#: record before it goes with the desk's own figures.
-EXIT_WAIT_SEC = 90.0
+#: How long a TRADE EXIT waits for its recorded fills to be on record
+#: before it goes with the desk's own figures.
+EXIT_WAIT_SEC = 5.0
 
-#: OKX settles perpetual funding at these UTC times, every day.
-FUNDING_TIMES_UTC = ('00:00', '08:00', '16:00')
-#: Funding is announced this long before, when perps are held.
+#: Futures pay no funding. Kept empty so nothing announces any.
+FUNDING_TIMES_UTC = ()
 FUNDING_ALERT_MIN = 10.0
 #: A position whose mark is this close to its liquidation price (in %)
 #: is pushed to every allowed user, once an hour while it stays there.
@@ -158,19 +157,8 @@ def mean_words(block):
 
 
 def next_funding(now):
-    """(hh:mm UTC, minutes until) of the next OKX funding."""
-    t = time.gmtime(now)
-    minute = t.tm_hour * 60 + t.tm_min + t.tm_sec / 60.0
-    best = None
-    for hhmm in FUNDING_TIMES_UTC:
-        h, m = (int(x) for x in hhmm.split(':'))
-        delta = h * 60 + m - minute
-        if delta <= 0:
-            delta += 1440
-        if best is None or delta < best[1]:
-            best = (hhmm, delta)
-    return best
-
+    """Futures pay no funding: None."""
+    return None
 
 def maker_words(job):
     """A W3 maker fill (or close) in one line."""
@@ -344,7 +332,7 @@ UNITS = {
 }
 
 #: How a ladder's Algo mode is written.
-MODE_WORDS = {'OFF': 'Off', 'DRY': 'Signals', 'LIVE': 'LIVE'}
+MODE_WORDS = {'OFF': 'OFF', 'DRY': 'SIGNALS'}
 
 
 def esc(value):
@@ -371,7 +359,7 @@ def money(value):
 def mode_word(row):
     if not row.get('algo_on'):
         return 'OFF'
-    return 'LIVE' if row.get('algo_mode') == 'LIVE' else 'DRY'
+    return 'DRY'
 
 
 def effective_params(row):
@@ -819,14 +807,13 @@ def _okx_average_row(okx, gross, actual):
 
 def trade_exit_text(record, ladder):
     """TRADE EXIT, row for row as Stat_Arb_W3 sends it, then ANALYSIS.
-    Once OKX's own fills of both legs are on record (`record['okx']`
-    complete), the prices, P&L and fees are OKX's: each leg's average
-    fill price, the P&L OKX booked on the closing fills, and the fees it
-    charged. Until then, the desk's figures, the fees marked estimated."""
+    A RECORDED trade: its prices are the touch at the record, or the TT
+    fills once the trader entered them, and its fees the commission and
+    exchange fees entered for the pair. There is no broker ledger."""
     position = record.get('position') or {}
     exits = record.get('exit_prices') or {}
-    okx = record.get('okx') or {}
-    actual = bool(okx.get('complete'))
+    okx = {}
+    actual = False
     pnl = okx.get('net') if actual else position.get('realized_pnl')
     result = '—' if pnl is None else ('PROFIT' if pnl >= 0 else 'LOSS')
     opened, closed = position.get('opened_at'), position.get('closed_at')
@@ -860,8 +847,8 @@ def trade_exit_text(record, ladder):
                            f'{okx.get("maker", 0)} maker / '
                            f'{okx.get("taker", 0)} taker fills)')
     else:
-        fee_row = ('Est. Fees', f'{w3fee(fees, 4)}  (commission, both legs;'
-                                f' OKX fills not on record yet)'
+        fee_row = ('Fees', f'{w3fee(fees, 4)}  (commission + exchange '
+                           f'fees entered, both legs, both ways)'
                    if fees is not None else '—')
     rows += [None,
              ('Entry Spread', plain(entry, 4, True) + _z(record.get('entry_z'))),
@@ -871,11 +858,9 @@ def trade_exit_text(record, ladder):
                  ('  (with)' if change >= 0 else '  (against)'))), None,
              # The close's own clock: when it was on is all the desk
              # keeps for an exit, so the send time is not invented.
-             ('Orders at', stamp_ms(position.get('exit_sent_at'))
+             ('Recorded at', stamp_ms(position.get('exit_sent_at'))
               if position.get('exit_sent_at') else '—'),
-             ('Filled at', stamp_ms(closed)),
-             ('Latency', '—' if not position.get('exit_sent_at') or not closed
-              else f'{(closed - position["exit_sent_at"]) * 1000:.0f} ms'),
+             ('Closed at', stamp_ms(closed)),
              None,
              ('Gross PnL', w3(gross, 4) + ('  (this trade\u2019s own OKX '
                                            'fills, both legs)'
@@ -1317,8 +1302,7 @@ class Bot:
                 [('Trades', 'trades', ()), ('P&L', 'pnl', ())],
                 [('Balance', 'balance', ()),
                  ('Settings', 'settings_list', ())],
-                [(f'Alerts: {alerts}', 'toggle_alerts', ()),
-                 ('KILL ALL', 'kill_ask', ())]]
+                [(f'Alerts: {alerts}', 'toggle_alerts', ())]]
 
     # -- the main menu -------------------------------------------------------------
 
@@ -1333,7 +1317,7 @@ class Bot:
                          f'{MODE_WORDS[mode_word(row)]}  |  net '
                          f'{plain(row.get("net_position"), 2, True)}'
                          + (f'  |  {money(pnl)}' if pnl is not None else '')))
-        text = (title('NEXUS SPREAD DESK', self.clock()) + '\n'
+        text = (title('NEXUS IB — FUTURES SPREAD SIGNALS', self.clock()) + '\n'
                 + table(rows) + '\n\n<b>COMMANDS</b>\n' + command_list())
         if not pairs:
             text += '\nNo ladders are configured.'
@@ -1361,44 +1345,23 @@ class Bot:
         rows = [('Engine', self._engine_plain(snapshot))]
         clock = snapshot.get('broker_clock') or {}
         if clock.get('broker_time'):
-            rows.append(('OKX time', clock['broker_time'] + ' UTC'))
-            rows.append(('Trading', 'around the clock (24/7)'
-                         if clock.get('cutoff') == '24/7'
-                         else f"cutoff {clock.get('cutoff')}"))
-        at, minutes = next_funding(self.clock())
-        rows.append(('Next funding', f'{at} UTC, in {duration(minutes * 60)}'))
-        dominance = btc_dominance_text(snapshot.get('btc_dominance'))
-        if dominance:
-            rows.append(('BTC.D', dominance))
-        for name, info in sorted((snapshot.get('accounts') or {}).items()):
-            if not info:
-                rows.append((name, 'NOT ANSWERING'))
-                continue
-            equity = info.get('equity')
-            level = info.get('margin_level')
-            rows.append((name, ('—' if equity is None else
-                                f'{float(equity):,.2f}') + ' '
-                         + (info.get('currency') or '')))
-            rows.append(('Margin level', f'{float(level):,.0f}%'
-                         if level else '—'))
-        for name in snapshot.get('dark_accounts') or []:
-            rows.append((name, 'leg runner NOT ANSWERING'))
+            rows.append(('Exchange time', clock['broker_time'] + ' CT'))
+            rows.append(('Cutoff', f"{clock.get('cutoff')}"))
+        for name, feed in sorted((snapshot.get('feed') or {}).items()):
+            rows.append((f'IBKR ({name})', feed.get('word') or
+                         'DISCONNECTED'))
+        health = snapshot.get('account_health') or {}
+        rows.append(('Recorded margin', money(health.get('margin'))
+                     .replace('+', '') if health.get('pairs') else '—'))
+        rows.append(('Recorded P&L today', money(health.get('day_pnl'))))
         parts = [title('SYSTEM STATUS', self.clock()) + '\n' + table(rows)]
         buttons = []
         for key, row in sorted(pairs.items()):
             parts.append(f'<b>{self._pair_name(pairs, key)}</b>\n'
                          + table(self._ladder_rows(
                              row, _equity_of(snapshot, row))))
-            if row.get('positions'):
-                buttons.append([(f'Close all: {row.get("name") or key}',
-                                 'flatten_ask', (key,))])
         if not pairs:
             parts.append('No ladders are configured.')
-        check = snapshot.get('pnl_check') or {}
-        if check.get('ours') is not None:
-            parts.append('<b>Total</b>\n'
-                         + table([('Open P&L', money(check.get('ours'))),
-                                  ('OKX says', money(check.get('theirs')))]))
         buttons.append([('Refresh', 'dashboard', ()),
                         ('Main menu', 'main', ())])
         self.show(chat, message_id, '\n\n'.join(parts), buttons)
@@ -1411,8 +1374,7 @@ class Bot:
         filters_now = block.get('filters') or {}
         regime_now = filters_now.get('regime') or {}
         rows = [('Algo', 'Disabled' if mode == 'OFF' else 'Enabled'),
-                ('Mode', {'OFF': '—', 'DRY': 'Signals',
-                          'LIVE': 'Live'}[mode]),
+                ('Mode', {'OFF': 'OFF', 'DRY': 'SIGNALS'}[mode]),
                 ('Position', net_words(row)),
                 ('Z-score', plain(block.get('z_mid'), 4, True)),
                 # The band's middle the z is measured from (the Algo's
@@ -1587,8 +1549,6 @@ class Bot:
                 parts.append(f'<b>{self._pair_name(pairs, key)}</b>\n'
                              + table(position_rows(position, row, level,
                                                    now)))
-            buttons.append([(f'Close all: {row.get("name") or key}',
-                             'flatten_ask', (key,))])
         if len(parts) == 1:
             parts.append('No open positions.')
         buttons.append([('Refresh', 'positions', ()),
@@ -1722,53 +1682,26 @@ class Bot:
 
     def on_balance(self, chat, message_id):
         snapshot, _ = self._snapshot()
-        parts = [title('ACCOUNT BALANCE', self.clock())]
-        for name, info in sorted((snapshot.get('accounts') or {}).items()):
-            if not info:
-                parts.append(f'<b>{esc(name)}</b>\n'
-                             + table([('Status', 'NOT ANSWERING')]))
-                continue
-            currency = info.get('currency') or ''
-
-            def amount(field):
-                value = info.get(field)
-                return '—' if value is None else \
-                    f'{float(value):,.2f} {currency}'.strip()
-            level = info.get('margin_level')
-            # OKX's margin ratio: liquidation at 100%, OKX's own warning
-            # at 300% - its levels, not ours.
-            health = 'OK'
-            if level:
-                if info.get('margin_so_so') and level <= info['margin_so_so']:
-                    health = 'LIQUIDATION'
-                elif info.get('margin_so_call') and \
-                        level <= info['margin_so_call']:
-                    health = 'OKX WARNING'
-            account = ' · '.join(str(v) for v in (info.get('login'),
-                                                  info.get('server')) if v)
-            parts.append(f'<b>{esc(name)}</b>\n' + table([
-                ('Account', f'{account}  (OKX)' if account else 'OKX'),
-                ('Equity', amount('equity')),
-                ('Available', amount('margin_free')),
-                ('Used', amount('margin')),
-                ('Margin', f'{float(level):,.1f}%  [{health}]' if level
-                 else '—  (no margin in use)'),
-                ('Unrealized', w3(info.get('profit'))),
-                None,
-                ('Balance', amount('balance'))]))
-        if len(parts) == 1:
-            parts.append('No accounts are reporting.')
-        okx = snapshot.get('okx_positions') or []
-        if okx:
-            rows = []
-            for p in okx:
-                dist = p.get('liq_dist_pct')
-                rows.append((f"{p.get('inst')} {p.get('pos_side')}",
-                             f"{plain(p.get('pos'))} @ {plain(p.get('avg'))}"
-                             f" · liq {plain(p.get('liq')) if p.get('liq') else '—'}"
-                             + (f" ({plain(dist, 1)}% away)"
-                                if dist is not None else '')))
-            parts.append('<b>OKX positions</b>\n' + table(rows))
+        parts = [title('RECORDED BOOK', self.clock())]
+        health = snapshot.get('account_health') or {}
+        rows = []
+        for key, row in sorted((health.get('pairs') or {}).items()):
+            rows.append((self._pair_name(pairs, key),
+                         f"{plain(row.get('quantity'))} Qty · margin "
+                         + (money(row.get('margin')).replace('+', '')
+                            if row.get('margin') is not None
+                            else '— (' + str(row.get('note') or
+                                             'not entered') + ')')
+                         + (' · check with Orient'
+                            if row.get('check_with_orient') else '')))
+        rows.append(None)
+        rows.append(('Margin, all recorded', money(health.get('margin'))
+                     .replace('+', '') if health.get('margin') is not None
+                     else '—'))
+        rows.append(('Recorded P&L today', money(health.get('day_pnl'))))
+        parts.append(table(rows) + '\n\nFrom the margins you entered '
+                     '(Orient\'s figures). There is no broker account behind '
+                     'these numbers.')
         self.show(chat, message_id, '\n\n'.join(parts),
                   [[('Refresh', 'balance', ()), ('Main menu', 'main', ())]])
 
@@ -1784,17 +1717,14 @@ class Bot:
         text = (title('SETTINGS  ·  ALGO MODE', self.clock()) + '\n'
                 f'<b>{self._pair_name(pairs, key)}</b>\n'
                 + table([('Current', MODE_WORDS[current]), None,
-                         ('Off', 'nothing is watched or sent'),
-                         ('Signals', 'the Algo signals, you trade; '
-                                     'it sends nothing'),
-                         ('LIVE', 'trades both accounts on this '
-                                  'ladder; manual orders on it are off')]))
+                         ('OFF', 'nothing is watched'),
+                         ('SIGNALS', 'the Algo signals, you trade in TT; '
+                                     'nothing is ever sent')]))
 
         def label(mode, word):
             return word + (' (current)' if current == mode else '')
-        buttons = [[(label('OFF', 'Off'), 'algo_ask', (key, 'NONE')),
-                    (label('DRY', 'Signals'), 'algo_ask', (key, 'ALGO')),
-                    (label('LIVE', 'LIVE'), 'algo_ask', (key, 'ALGO_LIVE'))],
+        buttons = [[(label('OFF', 'OFF'), 'algo_ask', (key, 'NONE')),
+                    (label('DRY', 'SIGNALS'), 'algo_ask', (key, 'ALGO'))],
                    [('Back', 'settings_pair', (key,)),
                     ('Main menu', 'main', ())]]
         self.show(chat, message_id, text, buttons)
@@ -1805,51 +1735,22 @@ class Bot:
     def on_algo_ask(self, chat, message_id, key, choice):
         _, pairs = self._snapshot()
         name = self._pair_name(pairs, key)
-        words = {'NONE': 'Off', 'ALGO': 'Signals (the Algo signals, you '
-                 'trade; it sends nothing)', 'ALGO_LIVE': 'LIVE'}[choice]
-        if choice == 'ALGO_LIVE':
-            text = (f'<b>Switch {name} to LIVE?</b>\n\nThe Algo will send '
-                    f'REAL orders to both accounts on this ladder: MARKET in '
-                    f'when the spread stretches past its band, out at the '
-                    f'take-profit or the stop loss. Manual orders on this '
-                    f'ladder are off while it runs.')
-            return self.show(chat, message_id, text, [
-                [('Continue', 'algo_live_again', (key,)),
-                 ('Cancel', 'algo_pair', (key,))]])
+        words = {'NONE': 'OFF', 'ALGO': 'SIGNALS (the Algo signals, you '
+                 'trade in TT; nothing is sent)'}.get(choice)
+        if words is None:
+            return self.send(chat, '<b>Refused.</b> The Algo switch is OFF '
+                                   'or SIGNALS.')
         self.show(chat, message_id,
                   f'Set the Algo on <b>{name}</b> to <b>{words}</b>?',
                   [[('Confirm', 'algo_do', (key, choice, None)),
                     ('Cancel', 'algo_pair', (key,))]])
 
-    def on_algo_live_again(self, chat, message_id, key):
-        _, pairs = self._snapshot()
-        self.show(chat, message_id,
-                  f'<b>Second confirmation: LIVE on '
-                  f'{self._pair_name(pairs, key)}.</b>\nReal orders, '
-                  f'real money.',
-                  [[('Confirm LIVE', 'algo_do', (key, 'ALGO_LIVE', None)),
-                    ('Cancel', 'algo_pair', (key,))]])
-
     def on_algo_do(self, chat, message_id, key, choice, off_action):
-        live = choice == 'ALGO_LIVE'
-        payload = {'pair': key, 'algo': 'ALGO' if live else choice,
-                   'mode': 'LIVE' if live else 'DRY_RUN'}
-        if live:
-            payload['confirmed'] = True
-        if off_action:
-            payload['off_action'] = off_action
-        answer = self.desk.command('set_algo', payload)
-        data = answer.get('data') if isinstance(answer.get('data'),
-                                                dict) else {}
-        if data.get('choose'):
-            count = len(data.get('positions') or []) or 1
-            return self.show(
-                chat, message_id,
-                f'The Algo holds {count} position(s) on this ladder. Close '
-                f'them now at market, by ticket, or hand them to manual?',
-                [[('Close now', 'algo_do', (key, choice, 'close')),
-                  ('Hand to manual', 'algo_do', (key, choice, 'manual'))],
-                 [('Cancel', 'algo_pair', (key,))]])
+        if choice not in ('NONE', 'ALGO'):
+            return self.send(chat, '<b>Refused.</b> The Algo switch is OFF '
+                                   'or SIGNALS.')
+        answer = self.desk.command('set_algo', {'pair': key, 'algo': choice,
+                                                'mode': 'SIGNALS'})
         self._report(chat, answer, 'Algo mode changed.')
         self.on_algo_pair(chat, None, key)
 
@@ -1862,43 +1763,6 @@ class Bot:
             self.send(chat, f'<b>Refused.</b> {esc(answer.get("reason"))}')
 
     # -- closing ----------------------------------------------------------------------
-
-    def on_flatten_ask(self, chat, message_id, key):
-        _, pairs = self._snapshot()
-        row = pairs.get(key) or {}
-        self.show(chat, message_id,
-                  f'<b>Close every position on '
-                  f'{self._pair_name(pairs, key)}?</b>\n'
-                  f'Net {num(row.get("net_position"), 2, True)} spreads, '
-                  f'closed at market, by ticket. This cannot be undone.',
-                  [[('Close all', 'flatten_do', (key,)),
-                    ('Cancel', 'dashboard', ())]])
-
-    def on_flatten_do(self, chat, message_id, key):
-        answer = self.desk.command('flatten_pair', {'pair': key})
-        data = answer.get('data') or {}
-        failed = data.get('failed') if isinstance(data, dict) else None
-        if answer.get('ok') and failed:
-            answer = {'ok': False, 'reason': '; '.join(
-                str(f.get('reason')) for f in failed)}
-        self._report(chat, answer, f'Closed {data.get("closed", 0)} '
-                                   f'position(s).' if isinstance(data, dict)
-                     else 'Closed.')
-        self.on_dashboard(chat, None)
-
-    def on_kill_ask(self, chat, message_id):
-        self.show(chat, message_id,
-                  '<b>KILL ALL?</b>\nCancels every working order on every '
-                  'ladder and closes every open position at market, by '
-                  'ticket. This cannot be undone.',
-                  [[('Confirm KILL ALL', 'kill_do', ()),
-                    ('Cancel', 'main', ())]])
-
-    def on_kill_do(self, chat, message_id):
-        answer = self.desk.command('kill', {'flatten': True})
-        self._report(chat, answer, 'Every order cancelled and every '
-                                   'position closed.')
-        self.on_main(chat, None)
 
     # -- settings: a ladder, then a section, then a setting ---------------------------
 
@@ -1938,11 +1802,11 @@ class Bot:
         if len(ladders) == 1:
             how = ('To change: /set &lt;key&gt; &lt;value&gt;\n'
                    'Example: /set entry_z 2.5\n'
-                   'Algo mode: /set mode off | dry | live')
+                   'Algo mode: /set mode off | signals')
         else:
             how = ('To change: /set &lt;ladder&gt; &lt;key&gt; &lt;value&gt;'
                    '\nExample: /set 1 entry_z 2.5\n'
-                   'Algo mode: /set 1 mode off | dry | live\n'
+                   'Algo mode: /set 1 mode off | signals\n'
                    + '\n'.join(f'Ladder {n}: {esc(r.get("name") or k)}'
                                 for n, (k, r) in enumerate(ladders, 1)))
         self.send(chat, how + '\nEvery change asks you to confirm first.',
@@ -1976,12 +1840,11 @@ class Bot:
         field = field.lower()
         if field == 'mode':
             choice = {'off': 'NONE', 'signals': 'ALGO', 'signal': 'ALGO',
-                      'dry': 'ALGO', 'dryrun': 'ALGO', 'dry_run': 'ALGO',
-                      'live': 'ALGO_LIVE'} \
+                      'dry': 'ALGO', 'dryrun': 'ALGO', 'dry_run': 'ALGO'} \
                 .get(raw.lower())
             if choice is None:
-                return self.send(chat, '<b>Not changed.</b> mode is off, '
-                                       'signals or live.')
+                return self.send(chat, '<b>Not changed.</b> mode is off or '
+                                       'signals.')
             return self.on_algo_ask(chat, None, key, choice)
         if field not in FIELD:
             return self.send(chat, f'<b>Not changed.</b> No setting '
@@ -2203,7 +2066,7 @@ class Bot:
         if not hours:
             return '—'
         if hours.get('close') == '24/7' and not hours.get('break'):
-            return 'open 24/7 (OKX, UTC)'
+            return 'open around the clock'
         state = (hours.get('state') or 'unknown').lower()
         span = f'{hours.get("open") or "any"} to {hours.get("close")}'
         if hours.get('break'):
@@ -2250,7 +2113,8 @@ class AlertWatch:
         self.positions = {}         # id -> pair key
         self.exit_wait = {}         # id -> when its exit was first seen
         self.summary_sent = {}      # pair -> the day its summary went
-        self.funding_told = None    # the funding time last announced
+        self.funding_told = None
+        self.alerts_told = set()    # desk alert ids already said
         self.liquidation = {}       # (account, inst, side) -> told at
         self.calendar_told = set()  # (release id, 'soon' | 'out')
 
@@ -2317,9 +2181,9 @@ class AlertWatch:
                         logging.warning('[telegram] position %s: %s', pid, e)
                 closed_rec = record.get('ok') and \
                     (record.get('position') or {}).get('closed_at')
-                # OKX's fills reach the journal a few seconds after the
+                # The recorded legs reach the journal a moment after the
                 # close: the message waits for them (EXIT_WAIT_SEC), so
-                # it reports what OKX filled and charged, not an estimate.
+                # it reports what was recorded.
                 okx = record.get('okx')
                 if closed_rec and okx is not None and \
                         not okx.get('complete'):
@@ -2371,20 +2235,9 @@ class AlertWatch:
                     ('Reason', halt),
                     ('Exits', 'still managed')]))
             self.halts[key] = halt
-            # Into or out of LIVE - from the desk, the other Telegram
-            # user, or a restart (LIVE is OFF after every restart).
-            # Signals and off are not money, so not news.
-            live = mode_word(row) == 'LIVE'
-            if key in self.live and live != self.live[key] and not first:
-                out.append(title('ALGO MODE', now) + '\n' + table([
-                    ('Ladder', name),
-                    ('Mode', 'LIVE - the Algo sends orders' if live else
-                     MODE_WORDS[mode_word(row)] + ' - LIVE is off')]))
-            self.live[key] = live
-            # SIGNALS: the trade is the trader's to make - an entry the
-            # Algo would take, or their position at its exit. Said once,
-            # by its id; in LIVE the Algo trades it and TRADE ENTRY /
-            # EXIT says so.
+            # SIGNALS: the trade is the trader's to make in TT - an entry
+            # the Algo would take, or their recorded position at its exit
+            # (the close is recorded with it). Said once, by its id.
             alert = block.get('signal_alert') or {}
             if alert.get('id') and alert['id'] != self.signals.get(key) \
                     and mode_word(row) == 'DRY' and not first:
@@ -2397,40 +2250,19 @@ class AlertWatch:
             if text:
                 out.append(text)
 
-        # OKX: funding is coming, and perps are held.
-        okx = snapshot.get('okx_positions') or []
-        perps = [p for p in okx
-                 if str(p.get('inst') or '').endswith('-SWAP')]
-        at, minutes = next_funding(now)
-        if perps and minutes <= FUNDING_ALERT_MIN \
-                and self.funding_told != (time.strftime('%Y-%m-%d',
-                                                        time.gmtime(now)), at):
-            self.funding_told = (time.strftime('%Y-%m-%d', time.gmtime(now)),
-                                 at)
-            if not first:
-                out.append(title('OKX FUNDING', now) + '\n' + table(
-                    [('At', f'{at} UTC, in {duration(minutes * 60)}')]
-                    + [(f"{p.get('inst')} {p.get('pos_side')}",
-                        plain(p.get('pos'))) for p in perps]
-                    + [('Note', 'the basis can snap at the settlement')]))
-        # OKX: a position close to its liquidation price.
-        for p in okx:
-            dist = p.get('liq_dist_pct')
-            key = (p.get('account'), p.get('inst'), p.get('pos_side'))
-            if dist is None or dist >= LIQUIDATION_ALERT_PCT:
-                self.liquidation.pop(key, None)
+        # EXIT ALERTS the desk is holding until acknowledged - a level
+        # reached, CLOSE ALL, the overnight rule: each said once.
+        for alert in snapshot.get('alerts') or ():
+            if alert.get('id') in self.alerts_told:
                 continue
-            told = self.liquidation.get(key)
-            if told is not None and now - told < LIQUIDATION_REPEAT_SEC:
+            self.alerts_told.add(alert.get('id'))
+            if first or alert.get('kind') != 'EXIT':
                 continue
-            self.liquidation[key] = now
-            out.append(title('LIQUIDATION RISK', now) + '\n' + table([
-                ('Position', f"{p.get('inst')} {p.get('pos_side')} "
-                             f"{plain(p.get('pos'))}"),
-                ('Mark', plain(p.get('mark'))),
-                ('Liquidation', plain(p.get('liq'))),
-                ('Distance', f'{plain(dist, 1)}%'),
-                ('Account', p.get('account'))]))
+            out.append(title('EXIT — RECORDED', now) + '\n' + table([
+                ('Ladder', self._pair_name(pairs, alert.get('pair'))),
+                ('Position', alert.get('position_id') or '—'),
+                ('Why', alert.get('reason') or '—'),
+                ('TT', alert.get('text') or '—')]))
 
         # The economic calendar: a high-impact release is coming, and
         # its figures when they land.
@@ -2438,7 +2270,7 @@ class AlertWatch:
 
         # Once a day per ladder, at THAT ladder's close on the broker's
         # clock - an oil future and a gold CFD do not end the same day.
-        # A 24/7 ladder's day is OKX's: it ends at 00:00 UTC.
+        # On the exchange's clock (US Central).
         clock = snapshot.get('broker_clock') or {}
         broker_time = clock.get('broker_time')
         today = time.strftime('%Y-%m-%d', time.localtime(now))
@@ -2468,14 +2300,16 @@ class AlertWatch:
     def _signal(name, alert, now):
         entry = alert.get('kind') == 'ENTRY'
         return (title('SIGNAL  ·  ' + ('ENTRY' if entry else
-                                       'EXIT YOUR POSITION'), now)
+                                       'EXIT — RECORDED'), now)
                 + '\n' + table([
                     ('Ladder', name),
                     ('Side', side_words(alert.get('side'))),
-                    ('Do', alert.get('text')),
+                    ('Signal', alert.get('text')),
+                    ('TT', alert.get('tt') or '—'),
                     ('Spread', plain(alert.get('spread'), 4)),
                     ('Z-score', plain(alert.get('z'), 2, True)), None,
-                    ('Sent', 'nothing - Signals mode, you trade')]))
+                    ('Sent', 'nothing - you trade in TT' + (
+                        '; record it on the desk' if entry else ''))]))
 
     @staticmethod
     def _event(event, pairs, now):
@@ -2485,23 +2319,18 @@ class AlertWatch:
         name = (pairs.get(key) or {}).get('name') or key or ''
         # A signal is not news: in LIVE the TRADE ENTRY / EXIT says it,
         # in Signals the SIGNAL alert says it. The desk keeps every one.
-        if kind == 'algo_order':
+        if kind == 'algo_exit_recorded':
             if detail.get('ok'):
-                return None          # the TRADE ENTRY / EXIT says it
-            return (title(f'ORDER FAILED  ·  '
+                return None          # the SIGNAL alert says it
+            return (title(f'EXIT NOT RECORDED  ·  '
                           f'{detail.get("action") or ""}', now)
                     + '\n' + table([
                         ('Ladder', name),
                         ('Side', side_words(detail.get('side'))),
                         ('Reason', detail.get('reason'))]))
         if kind == 'refused':
-            return title('ORDER REFUSED', now) + '\n' + table([
+            return title('NOT RECORDED', now) + '\n' + table([
                 ('Ladder', name), ('Reason', detail.get('reason'))])
-        if kind in ('reconcile', 'unclaimed_closed', 'recovery', 'adopted'):
-            summary = ', '.join(f'{k}={v}' for k, v in list(detail.items())[:4])
-            return title('RECONCILER', now) + '\n' + table([
-                ('Event', kind), ('Ladder', name or '—'),
-                ('Detail', summary)])
         return None
 
     def _calendar(self, snapshot, pairs, now, first):

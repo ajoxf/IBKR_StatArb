@@ -1,7 +1,7 @@
-"""The coordinator: two feeds in, one spread per pair out.
+"""The coordinator: two legs' prices in, one spread per pair out.
 
-It is the only process that sees both accounts at once. Each poll it
-reads a tick from each leg runner, fuses them into a spread per pair,
+NEXUS IB sends no order. Each poll it reads a tick for each leg from the
+price feed (IBKR), fuses them into a spread per pair,
 runs the guards, and publishes one status snapshot that the ladders,
 the Market Grid and the positions monitor all render from — so a number
 cannot disagree with itself between panels, and the grid costs no extra
@@ -29,18 +29,15 @@ from . import algo as algo_module, algofilters, analysis, atomicfile, \
 from . import book as book_module
 from . import algodesk
 from .algodesk import AlgoDesk
-from .algoexec import LiveSink
 from .book import Book
 from .chart import SpreadTape, chart_path
 from .database import Store
-from .executor import PairExecutor, mark_position, slippage
-from . import maker as maker_module
-from .maker import MakerCloses, MakerFills
-from .models import (ALGO_SOURCE, MAGIC_NUMBER, MANUAL, LegFill, OrderType,
-                     SpreadPosition, SpreadSide)
-from .quoter import Quoter, quoting_leg
+from . import margin as margin_module
+from .recorder import Recorder, mark_position, slippage
+from .models import (ALGO_SOURCE, MANUAL, OrderType, SpreadPosition,
+                     SpreadSide)
+from .quoter import Quoter
 from .shadow import ShadowAlgo
-from .reconcile import Reconciler
 from .session import (PairSession, SessionClock, day_orders,
                       overnight_action)
 from .spread import (LevelSigma, QuoteAgeTracker, SpreadJumpTracker,
@@ -141,13 +138,6 @@ class Coordinator:
         self.status_path = status_path
         #: Each ladder's spread and the Algo's z, for the chart window.
         self.tape = SpreadTape()
-        #: BTC.D, Bitcoin's share of the crypto market: context on the
-        #: Algo panel and in Telegram, read on its own thread. Nothing
-        #: is decided from it.
-        from .dominance import Dominance
-        self.dominance = Dominance(
-            every_sec=self.config.get('BTC_DOMINANCE_SEC', 300.0),
-            clock=clock)
         #: THE ECONOMIC CALENDAR: the high-impact US releases, their
         #: figures from BLS / DOL / EIA the moment they land, and what
         #: the spreads did. A reading only, on its own thread.
@@ -171,42 +161,32 @@ class Coordinator:
         self.clock = clock
         self.sleep = sleep
         self.book = Book()
-        self.executor = PairExecutor(config, legs, clock=clock, sleep=sleep)
+        #: THE RECORDER, where W3's executor stood: a click or an Algo
+        #: entry books both legs at the touch under a REC-n ticket and
+        #: tells the trader what to place in TT. Nothing is ever sent.
+        self.executor = self.recorder = Recorder(
+            config, legs, clock=clock, sleep=sleep,
+            next_number=(store.next_rec_number if store is not None
+                         else None))
+        self.recorder.on_record = self._on_record
         self.quoter = Quoter(config, legs, self.executor, self.book)
-        # Whoever closes a position — the trader, the overnight rule,
-        # a flatten, the kill — disarms its resting close first.
         self.executor.before_close = self.quoter.disarm
-        # ...and whatever the quoter books itself reaches the database.
-        # `quoter.work` returns its events and this module drops them, so
-        # without this a LIMIT entry was recovered as NOTHING and a close
-        # that filled on a resting order came back OPEN.
         self.quoter.on_change = self.remember
-        # A working order that reached its level and did not go on is
-        # journalled as a refusal, in the broker's words - so the desk
-        # and Telegram both say it.
         self.quoter.on_refusal = self._working_order_refused
-        # The W3 maker fill: both legs rest at the touch, re-pegged,
-        # recovered as maker - the OKX default for every entry.
-        self.maker = MakerFills(config, legs, self.executor, clock=clock)
-        self.maker.on_done = self._maker_done
-        self.quoter.maker = self.maker
-        self.maker_closes = MakerCloses(config, legs, self.executor,
-                                        clock=clock)
-        self.maker_closes.on_done = self._maker_close_done
-        # Anything else that closes a position (CLOSE ALL, the kill, a
-        # stop) pulls its resting maker close first, then the quoter's
-        # resting close - the same ticket is never closed twice.
-        quoter_disarm = self.quoter.disarm
-
-        def before_close(position_id, why):
-            self.maker_closes.abandon(position_id, why)
-            quoter_disarm(position_id, why)
-        self.executor.before_close = before_close
-        self.reconciler = Reconciler(config, legs, self.book, self.executor,
-                                     clock=clock, store=store)
-        self.reconciler.in_flight = self.maker.in_flight_tickets
-        self.reconciler.closing = self.maker_closes.closing_ids
-        self._last_reconcile = None
+        #: What was recorded during the click being handled now, so its
+        #: answer can carry the words for TT.
+        self._click_records = None
+        #: Recent records, newest last, for the desk's toasts.
+        self.records = []
+        #: EXIT ALERTS kept until the trader acknowledges them: every
+        #: recorded close (the Algo's exits, a level, CLOSE ALL, the
+        #: overnight rule). No guard ever withholds one.
+        self.alerts = []
+        self._alert_seq = 0
+        #: pair key -> the last market that made a spread, so a close
+        #: recorded while IBKR is disconnected stands on the last prices
+        #: and says "prices not live".
+        self._last_md = {}
         self.session_clock = SessionClock(config, offset=self.broker_offset)
         #: The measured broker clock, per account: (measured at, offset).
         #: Re-measured slowly — a broker's clock does not drift on the
@@ -322,84 +302,41 @@ class Coordinator:
         #: the snapshot so a broken pair is VISIBLE rather than absent
         #: (spec §17: never hide a broken row).
         self.errors = {}
-        #: Each ladder's Algo switch, OFF for every ladder at start.
-        #: DRY_RUN signals and records; LIVE also trades, through
-        #: `algo_enter` / `algo_exit` below (see `algodesk`, `algoexec`).
+        #: Each ladder's Algo switch, OFF for every ladder at start, and
+        #: SIGNALS when on: entries are alerts the trader may record
+        #: (`record_signal`), exits record the close (`signal_exit`).
         self.algos = AlgoDesk(legs, store=store, clock=clock,
                               offset_for=self._offset_of,
-                              live=LiveSink(self),
+                              exits=self.signal_exit,
+                              tt_for=self._tt_for,
                               result_of=self._realized_of)
 
     # -- startup ------------------------------------------------------------
 
     def start(self):
-        """Sweep, resolve symbols, recover the book, then poll.
+        """Resolve the contracts, recover the recorded book, then poll.
 
-        The sweep is before ANYTHING else: a pending of ours still
-        resting is from a previous life, and one that filled while we
-        were down is an unhedged outright position nobody was watching.
-
-        Recovery comes before the first reconcile for a sharper reason:
-        the book starts EMPTY, and an empty book makes every real
-        position look like an orphan. Sixty seconds later the reconciler
-        would close them — the machinery working correctly on a book
-        that lied to it.
-        """
-        swept = self.sweep_pendings('startup')
+        Nothing is swept: nothing of ours rests anywhere."""
         self.resolve_symbols()
         self.recover()
-        self._start_mirror()
-        return swept
-
-    def _start_mirror(self):
-        """THE MIRROR (`mirror.py`): only when config.json has a
-        switched-on `mirror` section naming followers. Without one this
-        sets None and nothing else here changes."""
-        self.mirror = None
-        path = getattr(self.config, 'path', None)
-        if not path:
-            return
-        try:
-            from . import mirror as mirror_module
-            state = os.path.join(
-                os.path.dirname(os.path.abspath(self.status_path)),
-                'mirror_state.json')
-            self.mirror = mirror_module.Mirror.from_raw(
-                config_module.load_raw(path), state)
-            if self.mirror is not None:
-                logging.info('MIRROR on: %s', ', '.join(
-                    f'{f.name} x{f.multiple:g}'
-                    for f in self.mirror.followers.values()))
-        except Exception as e:                # the desk runs without it
-            logging.error('MIRROR could not start: %s', e)
-            self.mirror = None
+        return {'when': 'startup', 'cancelled': [], 'failed': [],
+                'unknown': []}
 
     def recover(self):
-        """Bring back the positions that were open when we stopped.
-
-        Each one comes back ACTIVE, with its own id, fills and tickets —
-        a position recovered under a NEW id is an orphan to the
-        reconciler and a ghost to the book.
-
-        Then: anything at the broker carrying OUR magic that recovery
-        did not account for is UNCLAIMED. It is not closed and it is not
-        struck out; it is put on the screen for a person to adopt or
-        close, because a position we cannot explain is exactly the one
-        an automatic close should not touch.
-        """
+        """Bring back the RECORDED positions that were open when we
+        stopped, each under its own REC ticket. There is no broker book
+        to compare them with: the database is the record."""
         report = {'recovered': 0, 'unclaimed': [], 'complete': False,
                   'error': None}
         if self.store is None:
-            # No database: we cannot know what was open. Say so, and let
-            # the reconciler hold its fire rather than guess.
-            report['error'] = ('no database — open positions cannot be '
-                               'recovered, so nothing at the broker will be '
-                               'auto-closed')
+            report['error'] = ('no database — recorded positions cannot be '
+                               'recovered after a restart')
             self.recovery = report
-            self.reconciler.book_complete = False
             return report
         try:
             for row in self.store.open_positions():
+                if self.book.position(row['position_id']) is not None:
+                    continue
                 position = SpreadPosition.from_dict(row)
                 self.book.add_position(position)
                 report['recovered'] += 1
@@ -407,52 +344,13 @@ class Coordinator:
             logging.critical('could not recover positions: %s', e)
             report['error'] = str(e)
             self.recovery = report
-            self.reconciler.book_complete = False
             return report
-
-        known = self.reconciler.known_tickets()
-        for name, leg in self.legs.items():
-            positions = leg.positions()
-            if positions is None:
-                # UNKNOWN, not flat: we cannot complete recovery against
-                # an account we could not read.
-                report['error'] = (f"account '{name}' could not be read at "
-                                   f"startup — recovery is incomplete")
-                continue
-            for position in positions:
-                if (name, str(position['ticket'])) in known:
-                    continue
-                report['unclaimed'].append(dict(position, account=name))
-
-        for name in self.dark_accounts():
-            # An account with no runner is UNKNOWN, not flat. Saying
-            # recovery is complete here would licence the reconciler to
-            # auto-close positions on the accounts it CAN read, on the
-            # strength of a book missing everything on the one it
-            # cannot.
-            report['error'] = (f"account '{name}' has no leg runner — "
-                               f"recovery is incomplete")
-        report['complete'] = report['error'] is None
-        # The reconciler auto-closes orphans only when the book is known
-        # to be complete. It never auto-closes anything on this list.
-        self.reconciler.book_complete = report['complete']
-        self.reconciler.unclaimed = {
-            (row['account'], str(row['ticket'])): row
-            for row in report['unclaimed']}
+        report['complete'] = True
         if report['recovered']:
-            logging.warning('recovered %d open position(s) from the database',
-                            report['recovered'])
-        if report['unclaimed']:
-            logging.critical(
-                '%d position(s) at the broker carry our magic but are not in '
-                'our book. They will NOT be closed automatically — adopt or '
-                'close them by hand: %s', len(report['unclaimed']),
-                ', '.join(f"{row['account']}:{row['ticket']} {row['symbol']} "
-                          f"{row['side']} {row['volume']}"
-                          for row in report['unclaimed']))
-        if self.store is not None:
-            self.store.event('recovery', **{k: v for k, v in report.items()
-                                            if k != 'unclaimed'})
+            logging.warning('recovered %d recorded position(s) from the '
+                            'database', report['recovered'])
+        self.store.event('recovery', **{k: v for k, v in report.items()
+                                        if k != 'unclaimed'})
         self.recovery = report
         return report
 
@@ -487,7 +385,7 @@ class Coordinator:
             return []
         self._last_leg_try = now
         joined = []
-        for name in dark:
+        for name in dark:  # noqa: B007
             try:
                 leg = self.leg_factory(name)
             except Exception as e:                 # a runner mid-start
@@ -498,56 +396,12 @@ class Coordinator:
                 continue
             with self.lock:
                 self.legs[name] = leg
-                self.sweep_pendings(f'join:{name}', legs={name: leg})
                 self.resolve_symbols()
-                self.recover()
             joined.append(name)
             logging.warning(
                 "account '%s' joined: it answered and its instruments "
                 "were resolved", name)
         return joined
-
-    def sweep_pendings(self, when, legs=None):
-        """Cancel every pending of OURS on both accounts, and verify.
-
-        Magic-scoped, so the trader's own terminal orders are never
-        touched. A pending we failed to cancel is a CRITICAL line, not a
-        warning — it can fill unhedged with nobody watching.
-        """
-        report = {'when': when, 'cancelled': [], 'failed': [], 'unknown': []}
-        for name, leg in (self.legs if legs is None else legs).items():
-            pendings = leg.pending_orders()
-            if pendings is None:
-                # None means the leg could not be read — NOT "no orders".
-                report['unknown'].append(name)
-                logging.critical(
-                    "%s sweep: account '%s' could not be read, so it is "
-                    "UNKNOWN whether pendings of ours are resting there",
-                    when, name)
-                continue
-            for pending in pendings:
-                result = leg.cancel_order(pending['ticket'])
-                entry = dict(pending, account=name)
-                if result.get('cancelled'):
-                    if result.get('filled_volume'):
-                        # It filled before the cancel landed. That is an
-                        # orphan position, not a tidy cancel.
-                        entry['leaked_fill'] = result.get('filled_volume')
-                        entry['position_tickets'] = result.get(
-                            'position_tickets')
-                        logging.critical(
-                            "%s sweep: pending %s on '%s' FILLED before it "
-                            "could be cancelled — %s lots are on with no "
-                            "hedge", when, pending['ticket'], name,
-                            result.get('filled_volume'))
-                    report['cancelled'].append(entry)
-                else:
-                    entry['error'] = result.get('error')
-                    report['failed'].append(entry)
-                    logging.critical(
-                        "%s sweep: could NOT cancel pending %s on '%s': %s",
-                        when, pending['ticket'], name, result.get('error'))
-        return report
 
     def resolve_symbols(self):
         """Read both legs' contract specs from MT5 — never typed in.
@@ -620,140 +474,13 @@ class Coordinator:
     def poll_once(self):
         """One pass over every enabled pair. Returns the snapshot dict."""
         with self.lock:
-            snapshot = self._poll_once()
-            self._stamp_our_tickets()
-            self._feed_mirror()
-            return snapshot
+            return self._poll_once()
 
     #: How often config.json is looked at for a Managed Accounts change.
     MIRROR_WATCH_SEC = 3.0
 
-    def _watch_mirror_config(self):
-        """The Managed Accounts screen saved: take it now, no restart.
-
-        Looks at config.json's stamp every few seconds; when it changed,
-        re-reads the followers' keys from .env and hands the `mirror`
-        section over - starting the mirror if it was not running, or
-        changing it in place if it was (`Mirror.reconfigure`). Never
-        fatal: the desk trades on whatever was last good."""
-        path = getattr(self.config, 'path', None)
-        if not path:
-            return
-        now = time.monotonic()
-        if now - getattr(self, '_mirror_watch_at', 0.0) < \
-                self.MIRROR_WATCH_SEC:
-            return
-        self._mirror_watch_at = now
-        try:
-            stat = os.stat(path)
-        except OSError:
-            return
-        stamp = (stat.st_mtime_ns, stat.st_size)
-        if getattr(self, '_mirror_stamp', None) is None:
-            self._mirror_stamp = stamp            # the start's own read
-            return
-        if stamp == self._mirror_stamp:
-            return
-        self._mirror_stamp = stamp
-        try:
-            raw = config_module.load_raw(path)
-            section = raw.get('mirror') or {}
-            env = os.path.join(os.path.dirname(os.path.abspath(path)),
-                               '.env')
-            if config_module.load_dotenv is not None and os.path.exists(env):
-                # The followers' keys, as the screen just wrote them.
-                config_module.load_dotenv(env, override=True)
-            mirror = getattr(self, 'mirror', None)
-            if mirror is None:
-                if section.get('enabled'):
-                    self._start_mirror()
-            else:
-                mirror.reconfigure(section)
-                logging.info('MIRROR: settings taken from the screen (%s)',
-                             'copying' if not mirror.paused else 'switched '
-                             'off - copies on still close')
-        except Exception as e:
-            logging.error('MIRROR: could not take the new settings: %s', e)
-
     #: The words a MAKER exit closes under (`algo_exit`: the profit
     #: target and back to the mean rest at their level).
-    def _close_style(self, position_id):
-        """How a closed trade came off: MAKER for the Algo's resting
-        exits, TAKER for everything else (a stop, a time stop, CLOSE ALL)."""
-        position = self.book.position(position_id)
-        reason = (getattr(position, 'close_reason', None) or '').lower()
-        makers = [algo_module.EXIT_WORDS.get(r, r).lower()
-                  for r in self.MAKER_EXITS]
-        return 'MAKER' if any(m in reason for m in makers) else 'TAKER'
-
-    def mirror_control(self, follower, action):
-        """The Mirror tab's buttons: HALT, RESUME, CLOSE_COPIES."""
-        mirror = getattr(self, 'mirror', None)
-        if mirror is None:
-            return {'ok': False, 'reason': 'the mirror is not on'}
-        return mirror.control(follower, action)
-
-    def _feed_mirror(self):
-        """The Algo's open positions, to the mirror - if there is one.
-        Never fatal, never waits: the orders go out on its own thread."""
-        self._watch_mirror_config()
-        mirror = getattr(self, 'mirror', None)
-        if mirror is None:
-            return
-        try:
-            rows = []
-            for position in self.book.positions():
-                if getattr(position, 'source', MANUAL) != ALGO_SOURCE or \
-                        not position.is_open:
-                    continue
-                legs = [{'symbol': fill.symbol, 'side': fill.side.value,
-                         'volume': fill.volume}
-                        for fill in (position.leg_a, position.leg_b) if fill]
-                # HOW IT WENT ON: a resting limit is a MAKER entry, the
-                # followers copy it as one; anything else crossed.
-                style = ('MAKER' if getattr(position.order_type, 'value',
-                                            position.order_type) == 'LIMIT'
-                         else 'TAKER')
-                rows.append({'position_id': position.position_id,
-                             'pair_key': position.pair_key,
-                             'opened_at': position.opened_at,
-                             'style': style, 'legs': legs})
-            mirror.observe(rows, close_style=self._close_style)
-        except Exception as e:
-            logging.error('MIRROR: %s', e)
-
-    def _stamp_our_tickets(self):
-        """Write every ticket the book is holding into OUR ledger.
-
-        Done on every poll, and cheap: it is INSERT OR IGNORE on a
-        handful of rows. The point is durability, not speed - a ticket
-        recorded here stays recorded after the book stops holding it,
-        which is exactly the case that cost a trader two legs of a live
-        spread. See database.py's our_tickets table.
-
-        Never fatal. A ledger that cannot be written is a guard we do
-        not have; it is not a reason to stop trading, and the two other
-        signals - the book itself and the order comment - are
-        untouched.
-        """
-        if self.store is None:
-            return
-        rows = []
-        for position in self.book.positions():
-            for fill in (position.leg_a, position.leg_b):
-                if not fill:
-                    continue
-                for ticket in (fill.position_tickets or []):
-                    rows.append((fill.account, ticket, position.pair_key))
-        if not rows:
-            return
-        try:
-            self.store.remember_tickets(rows)
-        except Exception as e:
-            logging.critical('could not record our own tickets (%s) - the '
-                             'reconciler has the book and the order comment '
-                             'to go on, and nothing else', e)
-
     def reload_reference_fields(self):
         """Re-read the config and take the REFERENCE-ONLY pair fields.
 
@@ -869,15 +596,13 @@ class Coordinator:
             self._size_in_dollars(pair, md)
             self._algo_size_from_margin(pair)
             self.market[key] = md
+            self._last_md[key] = md
             body = self._work_algo(pair, md)
             self._track(pair, md, body)
             # LIMIT-mode orders are worked on the SAME pass that priced
             # them: a peg re-priced off a snapshot older than the one on
             # screen is a peg holding a level nobody is showing.
             self.quoter.work(pair, md)
-            self.maker.step(pair, md)
-            self.maker_closes.step(pair, md)
-            self._okx_fees(pair, md)
             self.tidy_closing_orders(pair)
         return self.market
 
@@ -943,95 +668,30 @@ class Coordinator:
                                      f"/{(got[name] or {}).get('ask')}"
                                      for name in ('A', 'B') if got.get(name))
                            if alive else
-                           'neither leg answered — is OKX reachable?'),
+                           'neither leg answered — is IBKR connected?'),
                 'ticks': got}
 
     def margin_per_spread(self, pair):
-        """What ONE spread ties up, in money, across BOTH accounts.
-
-        Priced by the terminals themselves — margin depends on the
-        broker's leverage, the symbol's margin mode and the account
-        group, so a number computed here would be a guess wearing a
-        figure's clothes. Cached: it moves with the price, but slowly.
-
-        None when either leg cannot price it. The take-profit target
-        then shows an em dash and says why, rather than being built on
-        half a number.
-        """
+        """What ONE spread ties up, in money, as the trader entered it
+        from Orient's figures. None when it is not entered: the target
+        then shows an em dash and says why."""
         return (self.margin_detail(pair) or {}).get('money')
 
     def margin_detail(self, pair, side=None):
-        """What one spread ties up, WITH where the figure came from.
-
-        The terminals price it themselves (`order_calc_margin`), which
-        is the honest number: margin depends on the broker's leverage,
-        the symbol's margin mode and the account group. Where a leg
-        cannot price it, each leg's notional over ITS OWN account's
-        leverage is the fallback — not one leverage for both — and it
-        is LABELLED, because a target computed off the wrong base looks
-        like a considered number.
-
-        No leverage either, and there is NO suggestion: a target on a
-        base nobody set is worse than no target.
-        """
-        # IN THE TRADE'S OWN DIRECTION: a BUY spread buys B and sells A,
-        # a SELL spread the reverse. Each leg is priced on the side it
-        # is actually on - a sell at the bid, a buy at the ask. No side
-        # given is a BUY spread, as before.
-        side = 'SELL' if getattr(side, 'value', side) == 'SELL' else 'BUY'
-        ttl = float(self.config.get('MARGIN_TTL_SEC', 60.0))
-        now = self.clock()
-        key = (pair.key, side)
-        cached = self._margin_cache.get(key)
-        if cached and now - cached[0] < ttl:
-            return cached[1]
-        detail = self._price_margin(pair, side)
-        self._margin_cache[key] = (now, detail)
+        """What one Qty ties up, WITH its basis, source and age
+        (`margin.price`). Entered by the trader; never read from a broker
+        and never guessed."""
+        detail = margin_module.price(
+            pair, stale_days=self.config.get('MARGIN_STALE_DAYS'))
+        basis = {margin_module.OUTRIGHT: 'outright margin of both legs',
+                 margin_module.SPREAD_RATE: 'the spread rate',
+                 margin_module.CREDIT_PCT: 'outright less the '
+                                           'inter-commodity credit'}
+        if detail['money'] is not None and detail['note'] is None:
+            detail['note'] = ('priced from ' + basis[detail['basis_used']]
+                              + (' — check with Orient'
+                                 if detail['check_with_orient'] else ''))
         return detail
-
-    def _price_margin(self, pair, spread_side='BUY'):
-        total = 0.0
-        source = 'terminal'
-        leg_a_side = 'SELL' if spread_side == 'BUY' else 'BUY'
-        leg_b_side = 'BUY' if spread_side == 'BUY' else 'SELL'
-        for meta, account, symbol, lots, side in (
-                (pair.meta_a, pair.account_a, pair.symbol_a,
-                 pair.clip_lots_a, leg_a_side),
-                (pair.meta_b, pair.account_b, pair.symbol_b,
-                 pair.clip_lots_b, leg_b_side)):
-            leg = self.legs.get(account)
-            if leg is None or not symbol or not lots:
-                total = None
-                break
-            try:
-                margin = leg.margin_for(symbol, side, lots)
-            except Exception:                 # a leg mid-restart
-                margin = None
-            if margin is not None and type(
-                    getattr(leg, 'broker', None)).__name__ == 'OKXBroker':
-                # OKX's own leverage on this instrument, from
-                # /account/leverage-info: what the exchange will hold.
-                source = 'OKX'
-            if margin is None:
-                margin = self._margin_from_leverage(account, meta, lots)
-                if margin is not None:
-                    source = 'leverage'
-            if margin is None:
-                total = None
-                break
-            total += float(margin)
-        if total is None:
-            return {'money': None, 'source': None,
-                    'note': 'the terminals have not priced the margin for '
-                            'one spread, and no account leverage is known — '
-                            'set leverage to size a % target'}
-        return {'money': total, 'source': source,
-                'note': ('priced by the terminals themselves'
-                         if source == 'terminal' else
-                         'notional over the leverage OKX holds on each '
-                         'instrument' if source == 'OKX' else
-                         "each leg's notional over its own account's "
-                         "leverage — the terminals could not price it")}
 
     def _algo_size_from_margin(self, pair):
         """SIZE BY MARGIN: with the Algo sized by its TOTAL margin, set
@@ -1063,7 +723,8 @@ class Coordinator:
         if not total:
             note = 'set the total margin for one Algo trade'
         elif not per:
-            note = 'the margin for one Qty is not priced yet'
+            note = ('the margin for one Qty is not entered — enter Orient\'s '
+                    'figures in the pair settings')
         elif qty is None:
             note = (f'{total:,.2f} is less than the margin of the smallest '
                     f'size (0.01 Qty = {per * 0.01:,.2f})')
@@ -1096,18 +757,12 @@ class Coordinator:
                                      * 100.0, 1)
         return out
 
-    def _margin_from_leverage(self, account, meta, lots):
-        """Notional over THAT account's leverage. Not one for both."""
-        info = self.account_info(account) or {}
-        leverage = info.get('leverage')
-        price = (meta or {}).get('ask') or (meta or {}).get('bid')
-        contract = (meta or {}).get('contract_size')
-        if not leverage or not price or not contract:
-            return None
-        return float(lots) * float(contract) * float(price) / float(leverage)
-
     def fair_spread(self, pair, md):
-        """What the CARRY says this basis should be, both directions.
+        """The Fair spread panel: break-even, TP and the round trip.
+
+        Two futures carry no funding, and this desk does not invent a
+        fair value: with no carry entered (`CARRY_RATE_PCT`, the swap
+        fields) the panel shows only what still applies.
 
         Priced from the broker's OWN swap and the nights to expiry —
         `-carry / k`, which is size-free — and compared against the
@@ -1141,22 +796,6 @@ class Coordinator:
                 self.config.settings).get('CARRY_RATE_PCT'))
         body['kind'] = kind
         body['kind_note'] = kind_note
-        perps = [sym for sym, exp in ((pair.symbol_a,
-                                       pair.effective_expiry('a')),
-                                      (pair.symbol_b, expiry))
-                 if str(sym or '').upper().endswith('-SWAP') and not exp]
-        if kind != algo_module.RELATED and body.get('fair_buy') is None \
-                and perps and pair.symbol_b in perps:
-            # OKX: a PERPETUAL never expires, so there is no carry to
-            # run to expiry and no fair value to price from it. What it
-            # does have is funding, every 8 hours - priced per lot per
-            # day in the exit's Swap line over the days you set.
-            body['expects_expiry'] = False
-            body['note'] = (f'{pair.symbol_b} is a perpetual: no expiry, so '
-                            f'no carry-to-expiry fair value. Its funding is '
-                            f'charged every 8h - set the days held '
-                            f'(BREAK_EVEN_NIGHTS) and it is in B/E and TP.')
-            body['kind_note'] = 'perpetual basis — priced by funding'
         return body
 
     def tidy_closing_orders(self, pair):
@@ -1232,16 +871,9 @@ class Coordinator:
         """Pick what a ladder runs: NONE, FAIR_SPREAD or ALGO.
 
         ALGO is a switch on the RUNNING engine and is never saved —
-        every restart comes up with it off. `mode` is DRY_RUN (signals
-        only, the default) or LIVE (it trades), and LIVE needs
-        `confirmed` every time. The other two choices are the Fair
-        Spread window, which IS the pair's saved setting.
-
-        Algo or Manual, never both: LIVE is refused on a ladder with a
-        MANUAL position or a working order. Leaving LIVE while the Algo
-        holds a position needs `off_action` — 'close' it now, or hand it
-        to 'manual' — because a position nobody manages is the worst of
-        the three.
+        every restart comes up with it OFF. There is ONE mode, SIGNALS:
+        the Algo signals and the trader trades in TT. There is no mode
+        that trades.
         """
         pair = self.config.pairs.get(pair_key)
         if pair is None:
@@ -1251,29 +883,16 @@ class Coordinator:
             return {'ok': False, 'pair': pair_key,
                     'reason': f'{choice!r} is not an algo — choose one of '
                               + ', '.join(algo_module.ALGOS)}
-        mode = str(mode or algo_module.DRY_RUN).upper()
+        mode = algo_module.clean_mode(mode)
+        if mode is None:
+            answer = {'ok': False, 'pair': pair_key,
+                      'reason': 'the Algo switch is OFF or SIGNALS — this '
+                                'desk never trades'}
+            self._record_switch(pair_key, chosen, str(mode), answer)
+            return dict(answer, algo=None)
         with self.lock:
-            leaving_live = (self.algos.mode(pair_key) == algo_module.LIVE
-                            and not (chosen == algo_module.ALGO
-                                     and mode == algo_module.LIVE))
-            if leaving_live:
-                handed = self._hand_back(pair, off_action)
-                if not handed.get('ok'):
-                    return dict(handed, pair=pair_key, algo=None)
             if chosen == algo_module.ALGO:
-                if mode == algo_module.LIVE:
-                    refusal = self._live_refusal(pair)
-                    if refusal:
-                        answer = {'ok': False, 'pair': pair_key,
-                                  'reason': refusal}
-                        self._record_switch(pair_key, chosen, mode, answer)
-                        return dict(answer, algo=None)
-                adopt = [p.position_id for p in self.book.positions(pair_key)
-                         if getattr(p, 'source', MANUAL) == ALGO_SOURCE]
-                answer = self.algos.turn_on(pair, mode, confirmed,
-                                            adopt=adopt
-                                            if mode == algo_module.LIVE
-                                            else ())
+                answer = self.algos.turn_on(pair, mode)
             else:
                 self.algos.turn_off(pair_key)
                 pair.algo = chosen
@@ -1290,76 +909,73 @@ class Coordinator:
         except Exception as e:
             logging.error('could not record the Algo switch: %s', e)
 
-    def _live_refusal(self, pair):
-        """Why this ladder cannot go LIVE, in words, or None."""
-        manual = [p for p in self.book.positions(pair.key)
-                  if getattr(p, 'source', MANUAL) != ALGO_SOURCE]
-        if manual:
-            net = sum(p.quantity if p.side is SpreadSide.BUY else -p.quantity
-                      for p in manual)
-            return (f'{pair.key} has {len(manual)} manual position(s) open '
-                    f'({net:+g} spreads) — Algo or Manual, never both. Close '
-                    f'them first.')
-        working = self.book.orders(pair.key)
-        if working:
-            return (f'{pair.key} has {len(working)} working order(s) — '
-                    f'cancel them before the Algo trades this ladder.')
-        return None
-
-    def _hand_back(self, pair, off_action):
-        """The Algo is leaving LIVE: what happens to what it holds."""
-        owned = [self.book.position(pid)
-                 for pid in self.algos.owned(pair.key)]
-        owned = [p for p in owned if p is not None and p.is_open]
-        if not owned:
-            return {'ok': True}
-        action = str(off_action or '').lower()
-        if action == 'manual':
-            for position in owned:
-                position.source = MANUAL
-                self.remember(position)
-            return {'ok': True, 'handed': [p.position_id for p in owned]}
-        if action == 'close':
-            failed = []
-            for position in owned:
-                answer = self.algo_exit(pair, position.position_id,
-                                        'the Algo was turned off')
-                if not answer.get('ok'):
-                    failed.append(answer.get('reason') or 'refused')
-            if failed:
-                # Still ON, still managing: a position the close could
-                # not take off must not also lose its manager.
-                return {'ok': False,
-                        'reason': 'could not close the Algo\'s position — '
-                                  + '; '.join(failed) + '. The Algo stays on.'}
-            return {'ok': True}
-        return {'ok': False, 'choose': ['close', 'manual'],
-                'positions': [p.position_id for p in owned],
-                'reason': f'the Algo holds {len(owned)} position(s) on '
-                          f'{pair.key} — close it now, or hand it to manual'}
-
-    def algo_enter(self, pair, side, quantity):
-        """A LIVE Algo entry: MARKET both legs, through the executor a
-        manual MARKET click uses, with the price the decision was taken
-        at as the slippage guard. Tagged ALGO and remembered."""
+    def algo_enter(self, pair, side, quantity, z=None):
+        """RECORD an Algo entry the trader took: both legs at the touch
+        now, tagged ALGO, owned by the ladder's Algo from here on (it
+        signals its exits and records them). Called from the "Record it"
+        button on an entry alert - never by the Algo itself."""
         with self.lock:
             md = self.market.get(pair.key)
             side = SpreadSide(getattr(side, 'value', side))
             level = executable_spread(md, side) if md else None
             result = self.enter(pair, side, md, quantity, level, 'algo')
-            if result.ok and result.working:
-                return {'ok': True, 'working': result.working,
-                        'reason': result.reason}
             if result.ok and result.position:
                 result.position.source = ALGO_SOURCE
                 self.remember(self.book.add_position(result.position))
-                return {'ok': True,
+                self.algos.adopt(pair.key, result.position.position_id, z)
+                return {'ok': True, 'tt': result.tt,
                         'position_id': result.position.position_id}
             if self.store is not None and result.reason:
                 self.store.event('refused', pair.key, reason=result.reason,
-                                 side=side.value, level=level, algo=True,
-                                 naked=result.naked)
-            return {'ok': False, 'reason': result.reason or 'not filled'}
+                                 side=side.value, level=level, algo=True)
+            return {'ok': False, 'reason': result.reason or 'not recorded'}
+
+    def _tt_for(self, pair, side, quantity):
+        """The words an ENTRY alert puts in front of the trader: both
+        legs, sides and whole contracts, as they go into TT."""
+        from .recorder import tt_words
+        md = self.market.get(pair.key)
+        plan = self.recorder.size(pair, md, quantity)
+        if plan.get('reason'):
+            return plan['reason']
+        side = SpreadSide(getattr(side, 'value', side))
+        leg_a_side, leg_b_side = side.leg_sides()
+        return tt_words(pair, {'a': leg_a_side, 'b': leg_b_side},
+                        {'a': plan['leg_a_lots'], 'b': plan['leg_b_lots']},
+                        'place it').replace('Recorded — place it in TT',
+                                            'Place in TT')
+
+    def record_signal(self, pair_key, alert_id=None):
+        """The trader's one click on an entry alert: "Record it".
+
+        Records the trade the alert spelled out - its side and armed
+        quantity - at the touch NOW. A signal that is gone, or not an
+        entry, is refused in words."""
+        pair = self.config.pairs.get(pair_key)
+        if pair is None:
+            return {'ok': False, 'reason': f'no pair {pair_key}'}
+        block = self.algos.block(pair_key) or {}
+        alert = block.get('signal_alert') or {}
+        if not alert or alert.get('kind') != 'ENTRY':
+            return {'ok': False, 'reason': 'there is no entry signal on '
+                                           f'{pair_key} to record'}
+        if alert_id is not None and str(alert.get('id')) != str(alert_id):
+            return {'ok': False, 'reason': 'that signal has been replaced '
+                                           'by a newer one — nothing '
+                                           'recorded'}
+        if alert.get('recorded'):
+            return {'ok': False, 'reason': f"already recorded as "
+                                           f"{alert['recorded']}"}
+        quantity = alert.get('quantity')
+        if not quantity:
+            return {'ok': False, 'reason': 'the signal has no size — set '
+                                           'the Algo Qty'}
+        answer = self.algo_enter(pair, alert.get('side'), quantity,
+                                 z=alert.get('z'))
+        if answer.get('ok'):
+            self.algos.mark_recorded(pair_key, alert.get('id'),
+                                     answer.get('position_id'))
+        return answer
 
     #: The window the ACTUAL fee rate is measured over, how many fills
     #: it needs before it is believed, and how often it is read again.
@@ -1367,181 +983,22 @@ class Coordinator:
     ACTUAL_FEE_MIN_FILLS = 8
     ACTUAL_FEE_EVERY_SEC = 300.0
 
-    def _actual_fee_bps(self, pair, leg, contract):
-        """What this ladder's leg has really paid OKX, per side, in bp of
-        the notional traded: every fill of ours on it over the last
-        ACTUAL_FEE_DAYS - fees / (contracts x contract size x price).
-        {'bps', 'fills'}, or None with too few fills to say."""
-        cache = self.__dict__.setdefault('_fee_actual', {})
-        key = (pair.key, leg)
-        now = self.clock()
-        held = cache.get(key)
-        if held is not None and now - held[0] < self.ACTUAL_FEE_EVERY_SEC:
-            return held[1]
-        answer = None
-        if self.store is not None and contract:
-            try:
-                rows = self.store.fills(
-                    pair_key=pair.key, ours_only=True,
-                    since_ms=int((now - self.ACTUAL_FEE_DAYS * 86400.0)
-                                 * 1000), limit=20000)
-            except Exception as e:
-                logging.debug('actual fees of %s: %s', pair.key, e)
-                rows = []
-            mine = [r for r in rows if str(r.get('leg') or '').upper()
-                    == leg.upper() and r.get('price') and r.get('volume')]
-            notional = sum(float(r['volume']) * float(contract)
-                           * float(r['price']) for r in mine)
-            paid = sum(-float(r.get('fee') or 0.0) for r in mine)
-            if len(mine) >= self.ACTUAL_FEE_MIN_FILLS and notional > 0:
-                answer = {'bps': paid / notional * 1e4, 'fills': len(mine)}
-        cache[key] = (now, answer)
-        return answer
-
-    def _okx_fees(self, pair, md):
-        """Price this ladder's commission from the OKX account's own VIP
-        fees: per lot per side = rate x contract x price, `mark_fees`
-        counting both ends. Maker under the W3 fill (entries and profit
-        closes both rest), taker under Mirror's crossing."""
-        fees, basis = {}, {}
-        for leg in ('a', 'b'):
-            runner = self.legs.get(pair.account_a if leg == 'a'
-                                   else pair.account_b)
-            broker = getattr(runner, 'broker', None)
-            if broker is None or not hasattr(broker, 'fees_bps'):
-                return
-            symbol = pair.symbol_a if leg == 'a' else pair.symbol_b
-            try:
-                rates = broker.fees_bps(symbol)
-            except Exception as e:
-                logging.debug('fees for %s unreadable: %s', symbol, e)
-                rates = None
-            mid = (md or {}).get(f'leg_{leg}_mid')
-            contract = ((pair.meta_a if leg == 'a' else pair.meta_b)
-                        or {}).get('contract_size')
-            if not rates or not mid or not contract:
-                return
-            maker_bps, taker_bps = rates
-            # Both ends at the rate this ladder ACTUALLY pays: its own
-            # OKX fills over the last 30 days - a maker fill that ran out
-            # of time crosses at taker, and a TP priced on all-maker
-            # banked a loss on a take-profit (28 Nov: +$101.84 gross,
-            # -$112.45 fees). Held between the account's maker and taker
-            # rates. Until there are enough fills: the rate the desk's
-            # fill aims for - maker under the W3 fill, taker crossing.
-            actual = self._actual_fee_bps(pair, leg, contract)
-            aimed = maker_bps if self.maker.enabled(pair) else taker_bps
-            side_bps = aimed if actual is None else min(
-                max(actual['bps'], maker_bps), taker_bps)
-            basis[leg] = {'bps': round(side_bps, 3),
-                          'source': 'actual' if actual else
-                          ('maker' if aimed == maker_bps else 'taker'),
-                          'fills': (actual or {}).get('fills', 0)}
-            per_lot = side_bps / 1e4 * contract * mid
-            fees[f'COMMISSION_PER_LOT_{leg.upper()}'] = per_lot
-            fees[f'FEE_BPS_{leg.upper()}'] = {'maker': maker_bps,
-                                              'taker': taker_bps}
-        pair.fee_settings = {k: v for k, v in fees.items()
-                             if k.startswith('COMMISSION')}
-        pair.fee_basis = basis
-        pair.fee_bps = {k[-1].lower(): v for k, v in fees.items()
-                        if k.startswith('FEE_BPS')}
-
-    #: Algo exits that can wait for a maker close. Every stop crosses.
-    MAKER_EXITS = ('PROFIT_TARGET', 'MEAN_REVERSION')
 
     def close(self, pair, position, md, reason, maker=True, level=None):
-        """Close one position: as maker (W3) where it can wait, else at
-        market by ticket now. `level`: a maker close held to this closing
-        spread (an Algo take-profit)."""
-        if maker and self.maker.enabled(pair):
-            return self.maker_closes.start(pair, position, md, reason,
-                                           level=level)
-        return self.executor.close_position(pair, position, md,
-                                            reason=reason)
-
-    def _maker_close_done(self, job, answer):
-        with self.lock:
-            if answer.get('held'):
-                # Held to its take-profit and not filled: the position is
-                # still on. The Algo may close it again the next time the
-                # spread reaches the target.
-                self.algos.exit_retry(job.pair_key,
-                                      job.position.position_id)
-                if self.store is not None:
-                    self.store.event('algo_tp_held', job.pair_key,
-                                     position_id=job.position.position_id,
-                                     reason=answer.get('reason'))
-                return
-            self.remember(job.position)
-            if answer.get('ok') and answer.get('partial'):
-                # Some slices closed and the rest is still on (a take-
-                # profit slice not filled in time): the Algo works the
-                # target again for what is left.
-                self.algos.exit_retry(job.pair_key,
-                                      job.position.position_id)
-            if not answer.get('ok') and self.store is not None:
-                self.store.event('refused', job.pair_key,
-                                 reason=f'maker close of '
-                                        f'{job.position.position_id} did '
-                                        f'not complete',
-                                 side=job.position.side.value)
+        """RECORD the close of one position, both legs by ticket, at the
+        opposite side. Never refused for a guard; with no live price it
+        stands on the last prices seen and says so."""
+        return self.recorder.close_position(
+            pair, position, md, reason=reason,
+            last_md=self._last_md.get(pair.key))
 
     def enter(self, pair, side, md, quantity, level, source):
-        """Put a spread on. The W3 maker fill where it is on (the OKX
-        default: both legs rest, the position arrives in `_maker_done`),
-        otherwise Mirror's both-legs-at-market crossing."""
-        if self.maker.enabled(pair):
-            return self.maker.start(pair, side, md, quantity, level, source)
-        return self.executor.market_entry(pair, side, md, quantity, level)
-
-    def _maker_done(self, job, result):
-        """A maker fill ended: book it, or say why not."""
-        with self.lock:
-            if result.ok and result.position:
-                position = result.position
-                if job.source == 'algo':
-                    position.source = ALGO_SOURCE
-                if job.level is not None:
-                    position.entry_slippage = slippage(
-                        job.level, position.entry_spread, job.side)
-                position = self.book.add_position(position)
-                self.remember(position)
-                if job.source == 'algo':
-                    self.algos.adopt(job.pair_key, position.position_id)
-                return
-            if self.store is not None and result.reason:
-                self.store.event('refused', job.pair_key,
-                                 reason=f'maker fill: {result.reason}',
-                                 side=job.side.value, level=job.level,
-                                 algo=job.source == 'algo',
-                                 naked=result.naked)
-            if result.naked:
-                logging.critical('%s: maker fill left a leg ON: %s',
-                                 job.pair_key, result.naked)
-            elif job.source == 'algo':
-                # Nothing went on: the Algo's entry was not a trade. It
-                # gets its signal back rather than waiting for the spread
-                # to stretch all over again.
-                self.algos.entry_unfilled(
-                    job.pair_key, job.side.value,
-                    self.config.get('ALGO_RETRY_SEC', 30.0))
-            if getattr(job, 'rearm', False) and not result.naked:
-                # A click at a level that was not filled in time: it goes
-                # back to WORKING at that level, as if just clicked. The
-                # legs were held to the level, so the market moved away
-                # rather than the order chasing it.
-                answer = self.click(job.pair_key, job.side.value, job.level,
-                                    job.spreads)
-                logging.info('%s: %s %g at %s not filled as maker in time '
-                             '- working again at the level (%s)',
-                             job.pair_key, job.side.value, job.spreads,
-                             job.level, (answer or {}).get('reason')
-                             or ('ok' if (answer or {}).get('ok')
-                                 else 'refused'))
+        """RECORD a spread going on: both legs at the touch, now."""
+        return self.recorder.market_entry(pair, side, md, quantity, level)
 
     def algo_exit(self, pair, position_id, reason):
-        """A LIVE Algo exit: close one position, both legs, by TICKET."""
+        """An Algo exit: RECORD the close of one position, both legs, by
+        TICKET, and raise the exit alert."""
         with self.lock:
             position = self.book.position(position_id)
             if position is None or not position.is_open:
@@ -1569,26 +1026,26 @@ class Coordinator:
                     return {'ok': False, 'held': True,
                             'reason': unconfirmed}
                 md = fresh
-            # A profit exit's maker close is HELD to its level: the
-            # take-profit itself, or (back to the mean) the closing price
-            # the exit was decided at. Live, a close triggered at -8.85
-            # followed the spread back and went through at -10.03.
-            level = None
-            if reason in self.MAKER_EXITS and md:
-                if reason == 'PROFIT_TARGET':
-                    rows = {r['position_id']: r
-                            for r in self._algo_positions(pair, md)}
-                    level = (rows.get(position_id) or {}).get('tp')
-                if level is None:
-                    level = executable_spread(md, position.side,
-                                              closing=True)
             result = self.close(
                 pair, position, md,
-                f'Algo: {algo_module.EXIT_WORDS.get(reason, reason)}',
-                maker=reason in self.MAKER_EXITS, level=level)
+                f'Algo: {algo_module.EXIT_WORDS.get(reason, reason)}')
             self.remember(position)
-            return {'ok': bool(result.get('ok')),
+            return {'ok': bool(result.get('ok')), 'tt': result.get('tt'),
                     'reason': result.get('reason') or result.get('error')}
+
+    def signal_exit(self, pair, position_ids, reason):
+        """The Algo in SIGNALS says get out: RECORD the close of every
+        position behind the signal, each by its own ticket. No guard
+        withholds it."""
+        answers = []
+        for position_id in position_ids or ():
+            answers.append(self.algo_exit(pair, position_id, reason))
+        ok = bool(answers) and all(a.get('ok') for a in answers)
+        held = [a for a in answers if a.get('held')]
+        return {'ok': ok, 'held': bool(held),
+                'tt': '; '.join(a['tt'] for a in answers if a.get('tt')),
+                'reason': '; '.join(a['reason'] for a in answers
+                                    if a.get('reason')) or None}
 
     def _confirm_take_profit(self, pair, position, md):
         """(fresh market, None) when both legs, read again now, still
@@ -2263,14 +1720,11 @@ class Coordinator:
             return None
         try:
             rows = self._algo_positions(pair, md)
-            if self.algos.mode(pair.key) != algo_module.LIVE:
-                # SIGNALS: the trader's fills on one side are ONE
-                # position to read and to exit - one average, one
-                # target, one stop, one alert. LIVE is not folded into
-                # one row - it closes each fill by its own ticket - but
-                # its trade and add share the averaged levels
-                # (`_average_algo_adds`).
-                rows = combined.combine(rows, self._closes_working(pair))
+            # SIGNALS: the recorded fills on one side are ONE position
+            # to read and to exit - one average, one target, one stop,
+            # one alert - and an exit records the close of each of them
+            # by its own ticket.
+            rows = combined.combine(rows, self._closes_working(pair))
             return self.algos.observe(pair, md, rows,
                                       self._algo_gates(pair, md))
         except Exception as e:
@@ -2278,16 +1732,12 @@ class Coordinator:
             return None
 
     def _closes_working(self, pair):
-        """Position id -> quantity already working to CLOSE it."""
+        """Position id -> quantity already held to CLOSE it at a level."""
         out = {}
         for order in self.book.orders(pair.key):
             if order.position_id:
                 out[order.position_id] = out.get(order.position_id, 0.0) \
                     + float(order.remaining or 0.0)
-        # ...and a maker close resting at OKX closes all of its position.
-        for pid, job in self.maker_closes.jobs.items():
-            if job.pair_key == pair.key:
-                out[pid] = float(job.position.quantity or 0.0)
         return out
 
     def _position_levels(self, pair, md, position, ladder_params,
@@ -2595,11 +2045,9 @@ class Coordinator:
     #: The pair chart's candle sizes, each built from finer MT5 bars so a
     #: candle's high and low are the spread's own: (sub-bar minutes,
     #: sub-bars per candle).
-    CHART_FRAMES = {15: (1, 15), 60: (5, 12), 240: (15, 16)}
-    #: OKX serves 5m, 15m and 1H candles itself, and its history is
-    #: rate-limited (about 20 requests per 2 s): coarser sub-bars keep a
-    #: chart to a handful of requests instead of thirty-odd.
-    OKX_CHART_FRAMES = {15: (5, 3), 60: (15, 4), 240: (60, 4)}
+    #: IBKR's historical requests are PACED, so the sub-bars are coarse
+    #: enough to keep a chart to a few requests per leg.
+    CHART_FRAMES = {15: (5, 3), 60: (15, 4), 240: (60, 4)}
     #: Candles drawn, and kept for the bands to warm up on before them.
     #: Candles of history read for a chart: enough to zoom out to a
     #: few days on 15-minute candles.
@@ -2636,9 +2084,6 @@ class Coordinator:
         except (TypeError, ValueError):
             timeframe_min = 15
         frames = self.CHART_FRAMES
-        if all(type(getattr(self.legs.get(a), 'broker', None)).__name__
-               == 'OKXBroker' for a in (pair.account_a, pair.account_b)):
-            frames = self.OKX_CHART_FRAMES
         frame = frames.get(timeframe_min)
         if frame is None:
             return {'ok': False, 'reason': f'no {timeframe_min}-minute chart '
@@ -2661,11 +2106,11 @@ class Coordinator:
             bars_a = leg_a.rates(pair.symbol_a, sub_min, count)
             bars_b = leg_b.rates(pair.symbol_b, sub_min, count)
         except Exception as e:
-            return {'ok': False, 'reason': f'OKX history unavailable ({e})'}
+            return {'ok': False, 'reason': f'IBKR history unavailable ({e})'}
         if not bars_a or not bars_b:
             which = 'leg A' if not bars_a else 'leg B'
             return {'ok': False,
-                    'reason': f'OKX returned no {sub_min}-minute candles for '
+                    'reason': f'IBKR returned no {sub_min}-minute candles for '
                               f'{which} ({pair.symbol_a if not bars_a else pair.symbol_b})'}
         offset_a = self._offset_of(pair.account_a)
         offset_b = self._offset_of(pair.account_b)
@@ -2721,7 +2166,7 @@ class Coordinator:
             except OSError:
                 pass
             return {'ok': False,
-                    'reason': 'the candles were read from OKX but '
+                    'reason': 'the candles were read from IBKR but '
                               'chart_history.json could not be written '
                               '(held open by another program?)'}
         return self._history_summary(answer)
@@ -2750,7 +2195,7 @@ class Coordinator:
         params = algo_module.clean_params(pair.algo_params)
         rows, note = self.algos.history(pair, days)
         if not rows:
-            return {'ok': False, 'reason': note or 'no history from OKX'}
+            return {'ok': False, 'reason': note or 'no history from IBKR'}
         md = self.market.get(pair_key)
         if not md or md.get('long_spread') is None \
                 or md.get('short_spread') is None:
@@ -2797,27 +2242,10 @@ class Coordinator:
         return answer
 
     def stop_taker_points(self, pair, md, position):
-        """What a stop's market exit costs OVER the maker exit break-
-        even priced, in spread points: (taker - maker) bps on both legs'
-        closing value. 0 under the taker fill (break-even already has
-        taker) or where the fees are not known yet."""
-        if not self.maker.enabled(pair):
-            return 0.0
-        fees = getattr(pair, 'fee_bps', None) or {}
-        quantity = float(position.quantity or 1.0)
-        money = 0.0
-        for leg, lots, meta in (('a', pair.clip_lots_a, pair.meta_a),
-                                ('b', pair.clip_lots_b, pair.meta_b)):
-            rate = fees.get(leg) or {}
-            mid = (md or {}).get(f'leg_{leg}_mid')
-            contract = (meta or {}).get('contract_size')
-            if rate.get('taker') is None or rate.get('maker') is None \
-                    or not mid or not contract:
-                return 0.0
-            money += ((rate['taker'] - rate['maker']) / 1e4
-                      * float(lots or 1.0) * quantity * contract * mid)
-        return takeprofit.points(money, takeprofit.one_spread_units(position),
-                                 quantity) or 0.0
+        """W3 brought a stop in by the taker fee a maker break-even had
+        not counted. A future's commission is per contract whichever way
+        it goes, so there is no difference to add: 0."""
+        return 0.0
 
     def _algo_stop_points(self, pair, quantity, units, margin=None,
                           params=None):
@@ -2999,48 +2427,8 @@ class Coordinator:
         return out
 
     def borrow_cost(self, pair, direction, nights):
-        """Interest on the coin borrowed to SELL a spot leg, for one
-        spread, over `nights` days (an hour at the least: OKX charges
-        each hour begun). Buying the spread sells A; selling it sells B.
-        None when this direction sells no spot leg; {'money': None,
-        'reason'} when it does and the rate cannot be read."""
-        if str(direction).upper().endswith('BUY'):
-            account, symbol, lots, meta, leg = (pair.account_a,
-                                                pair.symbol_a,
-                                                pair.clip_lots_a,
-                                                pair.meta_a, 'a')
-        else:
-            account, symbol, lots, meta, leg = (pair.account_b,
-                                                pair.symbol_b,
-                                                pair.clip_lots_b,
-                                                pair.meta_b, 'b')
-        runner = self.legs.get(account)
-        broker = getattr(runner, 'broker', runner)
-        kind = getattr(broker, 'inst_type', None)
-        if kind is None or not symbol:
-            return None
-        try:
-            if kind(symbol) != 'SPOT':
-                return None
-        except Exception:
-            return None
-        ccy = symbol.split('-')[0]
-        try:
-            rate = broker.borrow_rate(ccy)
-        except Exception:
-            rate = None
-        mid = (self.market.get(pair.key) or {}).get(f'leg_{leg}_mid')
-        contract = (meta or {}).get('contract_size') or 1.0
-        hours = max(1.0, float(nights or 0.0) * 24.0)
-        if rate is None or not mid:
-            return {'money': None, 'ccy': ccy, 'hours': hours,
-                    'reason': f'the borrow rate for {ccy} could not be read '
-                              f'from OKX, so break-even for the side that '
-                              f'sells {symbol} cannot be quoted'}
-        units = float(lots or 1.0) * float(contract)
-        return {'money': units * float(mid) * rate * hours, 'ccy': ccy,
-                'rate_hourly': rate, 'hours': hours, 'symbol': symbol,
-                'reason': None}
+        """Two futures borrow nothing: None (no borrow line)."""
+        return None
 
     def leg_depth(self, account, symbol):
         """One leg's market depth, cached for a fraction of a second.
@@ -3188,41 +2576,39 @@ class Coordinator:
         return stats
 
     def _go_dark(self, key, pair, tick_a, tick_b):
-        """A leg has no price at all. Say it, try to fix it, WATCH it.
-
-        Missing is worse than stale and used to be treated as less: a
-        stale pair is logged, auto-refreshed and worked; a dark pair was
-        skipped in silence, orders and all. Whatever the cause - the
-        terminal dropping a subscription, the broker, the LP, the line,
-        the PC - the consequences here are identical and so is the
-        answer.
-
-        A close is never touched from here. `watch_dark` leaves closing
-        groups alone: they rest nothing at the broker, and a guard must
-        never prevent a close.
-        """
+        """A leg has no price at all. Say why in IBKR's own words, try
+        to fix it, and keep every exit alert standing."""
         dark = [name for name, tick in (('A', tick_a), ('B', tick_b))
                 if not tick]
-        symbols = {'A': pair.symbol_a, 'B': pair.symbol_b}
-        reason = ('no price for leg ' + ' and leg '.join(
-            f'{leg} ({symbols[leg]})' for leg in dark) +
-            ' — this pair is DARK: nothing is placed, and anything '
-            'already resting is pulled')
+        legs = {'A': (pair.account_a, pair.symbol_a, pair.meta_a),
+                'B': (pair.account_b, pair.symbol_b, pair.meta_b)}
+        said = []
+        for name in dark:
+            account, symbol, meta = legs[name]
+            runner = self.legs.get(account)
+            state = None
+            if runner is not None and hasattr(runner, 'feed_state'):
+                try:
+                    state = runner.feed_state(symbol)
+                except Exception:
+                    state = None
+            label = (meta or {}).get('local_symbol') or symbol
+            if runner is None:
+                why = 'IBKR is not connected'
+            elif state and state.get('text'):
+                why = state['text']
+            else:
+                why = 'no price'
+            said.append(f'leg {name} ({label}): {why}')
+        reason = ('; '.join(said) + ' — no spread: nothing is signalled, '
+                  'and exits stand on the last prices')
         self._dark[key] = reason
-
         every = float(self.config.get('STALE_LOG_EVERY_SEC', 60.0))
         now = self.clock()
         if now - self._dark_logged.get(key, 0.0) >= every:
             self._dark_logged[key] = now
-            logging.critical('%s: %s', key, reason)
-
-        # Same self-repair the stale path gets. A dropped subscription
-        # is the commonest cause and re-subscribing is what fixes it;
-        # withholding that from the WORSE case made no sense.
+            logging.warning('%s: %s', key, reason)
         self._auto_refresh(key, None)
-
-        # ...and the part that matters for money: a pending already at
-        # the broker is still live and still fillable.
         self.quoter.watch_dark(pair, reason)
 
     def _auto_refresh(self, key, md):
@@ -3247,9 +2633,10 @@ class Coordinator:
         self._auto_refreshed[key] = now
         answer = self.refresh_feed(key)
         logging.warning('%s: stale — re-read both legs automatically (%s). '
-                        'If this repeats, OKX is not answering for these '
-                        'instruments: check the connection, and that both '
-                        'are still listed on OKX.', key, answer.get('reason'))
+                        'If this repeats, IBKR is not streaming these '
+                        'contracts: check IB Gateway / TWS is logged in, '
+                        'and the market-data subscriptions.', key,
+                        answer.get('reason'))
 
     def _log_stale(self, key, pair, md):
         """Say what a frozen leg actually looks like, once a minute.
@@ -3331,19 +2718,20 @@ class Coordinator:
     # -- what a click does ---------------------------------------------------
 
     def click(self, pair_key, side, level, quantity=None):
-        """One click on one row. One click is ONE order.
-
-        MARKET crosses both legs now with the clicked price as the
-        slippage guard; LIMIT creates a synthetic working order at that
-        level, backed by a real pending on the quoting leg. Three clicks
-        at one price are three orders, individually cancellable, however
-        they are aggregated at the broker.
-
-        The Market Grid and the ladder both come through here, so a grid
-        click and a ladder click at the same price are the same order.
-        """
+        """One click on one row. One click is ONE trade RECORDED (or one
+        level held). The answer carries `tt`: exactly what to enter in
+        TT, for everything this click recorded."""
         with self.lock:
-            answer = self._click(pair_key, side, level, quantity)
+            self._click_records = []
+            try:
+                answer = self._click(pair_key, side, level, quantity)
+            finally:
+                records, self._click_records = self._click_records, None
+            if records:
+                answer = dict(answer)
+                answer['tt'] = '; '.join(r['tt'] for r in records
+                                         if r.get('tt'))
+                answer['recorded'] = [r.get('position_id') for r in records]
             self._log_click(pair_key, side, level, quantity, answer)
             return answer
 
@@ -3382,10 +2770,6 @@ class Coordinator:
                         if self.book.armed_by_hand(p.position_id) > 1e-9)
         openers = [o for o in self.book.orders(pair.key)
                    if not o.position_id]
-        # A W3 maker fill resting both legs at OKX is an opening order
-        # too: when it fills it is the next position.
-        if self.maker.busy(pair.key):
-            openers.append(self.maker.jobs[pair.key])
         held = len(same) + stays
         if held + len(openers) + 1 <= limit:
             return None
@@ -3434,30 +2818,11 @@ class Coordinator:
         pair = self.config.pairs.get(pair_key)
         if pair is None:
             return {'ok': False, 'reason': f'no pair {pair_key}'}
-        # Algo or Manual, never both: while this ladder's Algo is LIVE a
-        # NEW manual order is refused here, in words. Dry run and off
-        # refuse nothing. Closes do not come through this path.
-        refusal = self.algos.manual_order_refusal(pair_key)
-        if refusal:
-            return self._refuse(pair_key, side, level, refusal)
         refusal = self._over_position_limit(
             pair, side, pair.default_quantity if quantity is None
             else quantity)
         if refusal:
             return self._refuse(pair_key, side, level, refusal)
-        shared = self.legs_share_an_account(pair)
-        if shared and self.config.get('REFUSE_SHARED_ACCOUNT', False):
-            # OFF by default. Two accounts on one terminal is usually a
-            # misconfiguration, but "both legs on one account" is also
-            # an ordinary spread, and which of the two it is, is the
-            # trader's to say — so the screen says it loudly and this
-            # refuses only when the desk has asked it to.
-            return {'ok': False, 'refused': True,
-                    'reason': (
-                        f"'{pair.account_a}' and '{pair.account_b}' are "
-                        f"both on OKX account #{shared}, and "
-                        f"REFUSE_SHARED_ACCOUNT is on.")}
-
         md = self.market.get(pair_key)
         quantity = pair.default_quantity if quantity is None else quantity
 
@@ -3653,20 +3018,6 @@ class Coordinator:
             # What is left is not a spread any more, it is one naked
             # leg, and a naked leg cannot wait at a price. It is closed
             # BY TICKET, at market, now — and a close is never withheld.
-            if self._quoting_leg_is_gone(pair, position):
-                answer = self.executor.close_position(
-                    pair, position, self.market.get(pair.key),
-                    reason='the other leg was already gone')
-                if not answer.get('ok'):
-                    return (armed, max(left, 0.0), closed,
-                            book_module.close_failure(answer, position))
-                self.remember(position)
-                closed.append(position.position_id)
-                # The WHOLE position went: a naked leg cannot be
-                # part-closed at a level, so what came off is the
-                # ticket, not the slice the click reached.
-                left = sizing.tidy(left - float(position.quantity or 0.0))
-                continue
             # A target may already be armed here by AUTOMATION, at ITS
             # level. The trader has just named a different one, and a
             # click that silently rested at somebody else's price is a
@@ -3744,23 +3095,6 @@ class Coordinator:
         # Tidied all the way down: what is left here is the REMAINDER
         # the click still owes, and it goes on the screen.
         return armed, max(left, 0.0), closed, None
-
-    def _quoting_leg_is_gone(self, pair, position):
-        """Is the leg a closing order would REST on already flat?
-
-        False when it is still there, and false when the leg could not
-        be READ: None is "unknown", never "flat" (spec §7). Acting on an
-        unreadable leg would market-close a position on no evidence,
-        which is the opposite mistake and a worse one.
-        """
-        leg = quoting_leg(pair)
-        fill = position.leg_a if leg == 'a' else position.leg_b
-        if fill is None or not fill.position_tickets:
-            return False
-        volume = self.executor.leg_open_volume(pair, leg, fill)
-        if volume is None:
-            return False
-        return volume <= 1e-9
 
     def _away_from_the_market(self, pair, side, md, level):
         """Is this click at a price the market cannot fill right now?
@@ -3863,284 +3197,97 @@ class Coordinator:
         for key, pair in self.config.pairs.items():
             if pair_key in (None, key):
                 self.quoter.work(pair, self.market.get(key))
-                # A maker fill resting both legs is a working order too:
-                # CXL pulls it (a leg already on is recovered/unwound by
-                # the same rules as a timeout, never left alone).
-                job = self.maker.jobs.get(key)
-                wanted = getattr(side, 'value', side)
-                if job is not None and wanted in (None, job.side.value):
-                    self.maker.cancel(key, reason)
-                    self.maker.step(pair, self.market.get(key))
-                    pulled = list(pulled) + [job.id]
         return pulled
 
-    def close_unclaimed(self, account, ticket):
-        """Close one unexplained position at the broker, by ticket.
-
-        Only ever because a person asked. The volume comes from the
-        broker's own book, and a ticket MT5 no longer lists is already
-        gone rather than an error.
-        """
-        with self.lock:
-            row = self.reconciler.unclaimed.get((account, str(ticket)))
-            if row is None:
-                return {'ok': False, 'reason': f'{account}:{ticket} is not '
-                                               f'on the unclaimed list'}
-            # A TICKET THE BOOK HOLDS IS NOT UNEXPLAINED, whatever a
-            # stale notice says. This is the hedged leg of a live
-            # spread: closing it leaves the OTHER leg naked, which
-            # turns a cosmetic fault into an outright position the
-            # trader never asked for. The one button the screen offered
-            # for this position was this one.
-            #
-            # `close_position` on the pair is how a trader gets out of
-            # a spread; this is only ever for something nothing
-            # accounts for.
-            if (account, str(ticket)) in self.reconciler.known_tickets():
-                self.reconciler.unclaimed.pop((account, str(ticket)), None)
-                return {'ok': False, 'refused': True, 'reason': (
-                    f'{account}:{ticket} IS in the book — it is a leg of a '
-                    f'live position, not an unexplained one. Closing it '
-                    f'alone would leave the other leg naked. The notice '
-                    f'was stale and has been cleared; use Flatten on the '
-                    f'position itself.')}
-            leg = self.legs.get(account)
-            if leg is None:
-                return {'ok': False, 'reason': f"no leg runner for {account}"}
-            result = self.executor.close_tickets(
-                leg, row['symbol'], [ticket], row['side'],
-                comment='UNCLAIMED')
-            if result.get('ok'):
-                self.reconciler.unclaimed.pop((account, str(ticket)), None)
-                if self.store is not None:
-                    self.store.event('unclaimed_closed', None, account=account,
-                                     ticket=str(ticket), symbol=row['symbol'],
-                                     volume=row['volume'])
-            return result
-
-    def adopt_unclaimed(self, pair_key, ticket_a, ticket_b):
-        """Take two unexplained tickets into the book as one spread.
-
-        For the case the operator can see and we cannot: the two legs of
-        a pair that went on before the database existed, or under a
-        build that did not persist. Once adopted it is managed, marked
-        and closable like any other position.
-        """
-        with self.lock:
-            pair = self.config.pairs.get(pair_key)
-            if pair is None:
-                return {'ok': False, 'reason': f'no pair {pair_key}'}
-            rows = {}
-            for leg_key, ticket, account in (
-                    ('a', ticket_a, pair.account_a),
-                    ('b', ticket_b, pair.account_b)):
-                row = self.reconciler.unclaimed.get((account, str(ticket)))
-                if row is None:
-                    return {'ok': False,
-                            'reason': f'{account}:{ticket} is not on the '
-                                      f'unclaimed list'}
-                rows[leg_key] = row
-
-            # The SIDE of the spread comes from what leg B actually is:
-            # buying the spread is long B, and a position that says
-            # otherwise is not this pair's.
-            side = (SpreadSide.BUY if rows['b']['side'] == 'BUY'
-                    else SpreadSide.SELL)
-            leg_a_side, leg_b_side = side.leg_sides()
-            if rows['a']['side'] != leg_a_side.value:
-                return {'ok': False,
-                        'reason': (f"those two are not a hedge: leg B is "
-                                   f"{rows['b']['side']} so leg A must be "
-                                   f"{leg_a_side.value}, and it is "
-                                   f"{rows['a']['side']}")}
-
-            contract_a = (pair.meta_a or {}).get('contract_size')
-            contract_b = (pair.meta_b or {}).get('contract_size')
-            leg_a = LegFill(pair.account_a, rows['a']['symbol'], leg_a_side,
-                            rows['a']['volume'], rows['a']['price_open'],
-                            position_tickets=[rows['a']['ticket']],
-                            contract_size=contract_a, clock=self.clock)
-            leg_b = LegFill(pair.account_b, rows['b']['symbol'], leg_b_side,
-                            rows['b']['volume'], rows['b']['price_open'],
-                            position_tickets=[rows['b']['ticket']],
-                            contract_size=contract_b, clock=self.clock)
-            entry = (leg_b.price - float(pair.hedge_ratio) * leg_a.price
-                     if (leg_a.price and leg_b.price) else None)
-            quantity = (leg_b.volume / pair.clip_lots_b
-                        if pair.clip_lots_b else leg_b.volume)
-            position = SpreadPosition(
-                pair_key, side, quantity, leg_a, leg_b, entry,
-                OrderType.MARKET,
-                sizing.spread_units(leg_b.volume, contract_b),
-                clock=self.clock)
-            position.recovered = True
-            self.remember(self.book.add_position(position))
-            for leg_key, ticket, account in (
-                    ('a', ticket_a, pair.account_a),
-                    ('b', ticket_b, pair.account_b)):
-                self.reconciler.unclaimed.pop((account, str(ticket)), None)
-            if self.store is not None:
-                self.store.event('adopted', pair_key,
-                                 position_id=position.position_id,
-                                 tickets=[str(ticket_a), str(ticket_b)])
-            return {'ok': True, 'position': position.to_dict()}
-
     def remember(self, position):
-        """Write a position through to the database.
+        """Write a recorded position through to the database - and its
+        legs into the journal, so the Fills tab shows it.
 
-        On every change, not on a timer: the window between an order
-        filling and the state being safe is the window a crash turns
-        into an unrecoverable position.
-        """
+        On every change, not on a timer: a restart must find every
+        recorded trade exactly as it was."""
         if self.store is not None and position is not None:
             try:
                 self.store.save_position(position)
             except Exception as e:                   # never lose the trade
                 logging.critical('could not persist %s: %s — a restart will '
                                  'not recover it', position.position_id, e)
+                return position
+            try:
+                pair = self.config.pairs.get(position.pair_key)
+                settings = (pair.exit_settings(self.config.settings)
+                            if pair is not None else {})
+                self.store.record_position_fills(position, {
+                    'a': settings.get('COMMISSION_PER_LOT_A'),
+                    'b': settings.get('COMMISSION_PER_LOT_B')})
+            except Exception as e:                   # the journal only
+                logging.error('could not journal %s: %s',
+                              position.position_id, e)
         return position
 
     def remember_all(self):
         for position in self.book.positions(open_only=False):
             self.remember(position)
 
-    def okx_positions(self):
-        """OKX's own position rows on every OKX account: size, average,
-        mark, LIQUIDATION price and how far the mark is from it - the
-        number a crypto desk watches that MT5 never had."""
-        out = []
-        for name, leg in self.legs.items():
-            broker = getattr(leg, 'broker', None)
-            if broker is None or not hasattr(broker,
-                                             'exchange_position_details'):
-                continue
-            try:
-                rows = broker.exchange_position_details()
-            except Exception as e:
-                logging.debug('okx positions on %s unreadable: %s', name, e)
-                continue
-            for (inst, pos_side), r in sorted(rows.items()):
-                def num(key):
-                    try:
-                        return float(r.get(key))
-                    except (TypeError, ValueError):
-                        return None
-                mark, liq = num('markPx'), num('liqPx')
-                out.append({
-                    'account': name, 'inst': inst, 'pos_side': pos_side,
-                    'pos': num('pos'), 'avg': num('avgPx'), 'mark': mark,
-                    'liq': liq if liq else None,
-                    'liq_dist_pct': (abs(mark - liq) / mark * 100.0
-                                     if mark and liq else None),
-                    'lever': num('lever'), 'upl': num('upl'),
-                    'mgn_mode': r.get('mgnMode')})
-        return out
-
     def account_health(self):
-        """The margin picture, per account, and which one is weakest.
-
-        With two brokers there is no such thing as combined margin: each
-        posts its own, and a pair can only be carried by the WEAKER of
-        the two. A total would read comfortable while one side is at its
-        stop-out level.
-
-        Our own exposure is stated beside the broker's numbers in the
-        units the operator sized in — leg lots and units — because a
-        margin figure with nothing to compare it against is a number
-        nobody can act on.
-        """
-        warn_at = float(self.config.get('MARGIN_WARN_LEVEL', 200.0) or 0.0)
+        """The RECORDED book's margin, from each pair's entered figures,
+        and the day's recorded P&L. There is no broker account behind
+        it: no equity, no liquidation price - and a pair with no margin
+        entered is counted as UNKNOWN, never as zero."""
         rows = {}
-        for name in self.legs:
-            info = self.account_info(name) or {}
-            equity = info.get('equity')
-            margin = info.get('margin') or 0.0
-            level = info.get('margin_level')
-            if level is None and margin and equity is not None:
-                level = 100.0 * equity / margin
-            lots = units = 0.0
-            positions = 0
-            for position in self.book.positions():
-                for fill in (position.leg_a, position.leg_b):
-                    if not fill or fill.account != name:
-                        continue
-                    lots += fill.volume
-                    units += fill.volume * (fill.contract_size or 0.0)
-                    positions += 1
-            rows[name] = {
-                'account': name,
-                'known': bool(info),
-                'login': info.get('login'), 'server': info.get('server'),
-                'currency': info.get('currency'),
-                'leverage': info.get('leverage'),
-                'fee_level': info.get('fee_level'),
-                # OKX sets leverage PER INSTRUMENT, not per account:
-                # each instrument this desk trades on this account.
-                'leverage_by_symbol': self.account_leverage(name),
-                'balance': info.get('balance'),
-                'credit': info.get('credit'),
-                'equity': equity,
-                'profit': info.get('profit'),
-                'margin': margin,
-                'margin_free': info.get('margin_free'),
-                'margin_level': level,
-                'so_call': info.get('margin_so_call'),
-                'so_so': info.get('margin_so_so'),
-                'our_lots': lots, 'our_units': units,
-                'our_legs': positions,
-                # A level under the warn threshold, or under the
-                # broker's own margin-call level, whichever is higher.
-                'tight': bool(level is not None
-                              and level < max(warn_at,
-                                              info.get('margin_so_call') or 0)),
-            }
-        measured = [row for row in rows.values()
-                    if row['margin_level'] is not None]
-        weakest = min(measured, key=lambda row: row['margin_level']) \
-            if measured else None
-        return {
-            'accounts': rows,
-            'warn_level': warn_at,
-            # TWO LEGS, ONE ACCOUNT. Two runners can both attach to the
-            # same running terminal — a blank terminal path on both, or
-            # one terminal open — and then every "hedge" is two orders
-            # on one account: no spread, twice the exposure, and a
-            # screen that looks perfectly normal. The logins are read
-            # from the terminals themselves, so this catches it however
-            # the config was written.
-            'same_login': _same_login(rows),
-            # The weakest account governs. Named, not averaged.
-            'weakest': weakest['account'] if weakest else None,
-            'weakest_level': weakest['margin_level'] if weakest else None,
-            'unknown': [name for name, row in rows.items()
-                        if not row['known']],
-        }
+        total = 0.0
+        unknown = []
+        outright_total = 0.0
+        for key, pair in self.config.pairs.items():
+            positions = self.book.positions(key)
+            if not positions:
+                continue
+            detail = self.margin_detail(pair) or {}
+            held = sum(float(p.quantity or 0.0) for p in positions)
+            per = detail.get('money')
+            money = None if per is None else per * held
+            outright = (None if detail.get('outright') is None
+                        else detail['outright'] * held)
+            if money is None:
+                unknown.append(key)
+                total = None
+            elif total is not None:
+                total += money
+            if outright is not None and outright_total is not None:
+                outright_total += outright
+            else:
+                outright_total = None
+            rows[key] = {'pair': key, 'quantity': held, 'margin': money,
+                         'outright': outright,
+                         'benefit': (None if money is None or outright is None
+                                     else outright - money),
+                         'basis': detail.get('basis_used'),
+                         'source': detail.get('source'),
+                         'age_days': detail.get('age_days'),
+                         'stale': detail.get('stale'),
+                         'check_with_orient': detail.get('check_with_orient'),
+                         'note': detail.get('note')}
+        return {'pairs': rows, 'margin': total, 'outright': outright_total,
+                'unknown': unknown, 'day_pnl': self.day_pnl()}
 
-    def legs_share_an_account(self, pair):
-        """Two SEPARATE accounts that turned out to be one terminal.
+    def day_pnl(self):
+        """Today's RECORDED realized P&L (the broker's day), with the
+        unmeasured-is-not-zero rule: one close that could not be priced
+        makes the total unknown."""
+        day = self.broker_day()
+        total = 0.0
+        for position in self.book.positions(open_only=False):
+            if position.closed_at is None:
+                continue
+            if self._day_of(position.closed_at) != day:
+                continue
+            if position.realized_pnl is None:
+                return None
+            total += position.realized_pnl
+        return total
 
-        One account carrying both legs is perfectly ordinary — spot
-        silver and the silver future at the same broker is a spread, and
-        a hedging account holds both sides at once. That case is
-        configured deliberately, by pointing both legs at the SAME
-        account, and it trades here like any other.
-
-        What this catches is the other thing, which looks identical on
-        the screen and is not the same at all: two accounts configured
-        as two, both attaching to one running terminal — a blank
-        terminal path on both is enough. Then the config says "hedged
-        across two brokers" while every order lands on one login, the
-        margin is one pool nobody is watching, and two runners are
-        fighting over one terminal. Entries are refused on that; closes
-        and cancels are never touched.
-        """
-        if pair.account_a == pair.account_b:
-            return None                      # deliberate, and supported
-        first = (self.account_info(pair.account_a) or {}).get('login')
-        second = (self.account_info(pair.account_b) or {}).get('login')
-        if first and second and first == second:
-            return first
-        return None
+    def _day_of(self, at):
+        offset = self.broker_offset() or 0.0
+        return datetime.utcfromtimestamp(at + offset).strftime('%Y-%m-%d')
 
     def _anchor_for(self, key, pair, md):
         """This pair's ladder anchor, moved only when it must be."""
@@ -4231,104 +3378,6 @@ class Coordinator:
         block['accounts_disagree'] = bool(
             measured and max(measured) - min(measured) > 60)
         return block
-
-    def pnl_check(self, ours, accounts, started, ours_net=None):
-        """Our open P&L against MT5's own — BOTH AS OF ONE MOMENT, AND
-        BOTH THE SAME KIND OF NUMBER.
-
-        GROSS against GROSS. MT5's `profit` is the floating P&L on the
-        two prices and nothing else: it carries no commission and no
-        swap. Ours was the NET figure - commission for both ends of both
-        legs already taken off by `mark_fees` - so the difference
-        carried the whole round trip's commission as a permanent,
-        structural gap that no market could ever close. On a desk paying
-        $3.50 a lot a side that is a row sitting red all session over a
-        disagreement that does not exist.
-
-        It was invisible here only because these accounts are billed at
-        $0.00 a lot. A number that is right only while a setting is zero
-        is not right.
-
-        The NET total is still what the trader is shown everywhere else,
-        and it is carried here too (`ours_net`) so the panel can show
-        both and say which one was compared. Nothing about the P&L a
-        trader reads has changed - only what this row compares it to.
-
-        A disagreement here means one of us is wrong about real money,
-        so it has to be shown. But the two halves are read on different
-        clocks: our marks come off the tick this poll just read, while
-        `account_info` is cached for ~5s. Comparing them was comparing
-        a photo taken now against one taken five seconds ago, so on a
-        moving market they ALWAYS differed and the row sat red all
-        session. A light that is always on is a light nobody reads, and
-        the day it means something nobody looks.
-
-        So the comparison is only made on the passes where every
-        account's profit was actually read from the terminal — a cache
-        stamp at or after this pass began — and the answer is then HELD
-        until the next such pass, carrying the time it was taken. Both
-        halves therefore always describe the same instant, the row goes
-        red only on a real disagreement, and nobody has to pick a
-        tolerance for market noise that would be wrong the moment a
-        pair with a different `k` is added.
-
-        Costs nothing: no extra round trip, and the cache is untouched.
-        """
-        fresh = []
-        for name in self.legs:
-            stamped = self._account_cache.get(name)
-            if stamped is None or stamped[0] < started:
-                return self._pnl_check      # a cache hit: not this pass
-            fresh.append(accounts.get(name))
-        if not fresh:
-            return self._pnl_check
-        # UNMEASURED IS NOT ZERO, at either end. An account that could
-        # not be read makes MT5's side unknown, and an unmarkable
-        # position makes ours unknown; neither is a difference of zero.
-        theirs = 0.0
-        for info in fresh:
-            profit = (info or {}).get('profit')
-            if info is None or not isinstance(profit, (int, float)):
-                theirs = None
-                break
-            theirs += float(profit)
-        self._pnl_check = {
-            'at': started,
-            #: GROSS, because `theirs` is gross. The comparison is the
-            #: whole point of the row and it has to be like for like.
-            'ours': ours,
-            #: ...and the net figure beside it, which is the number on
-            #: every other panel. Shown, never compared.
-            'ours_net': ours_net,
-            'basis': 'gross',
-            'theirs': theirs,
-            'difference': (None if ours is None or theirs is None
-                           else ours - theirs),
-        }
-        return self._pnl_check
-
-    def leg_leverage(self, account, symbol):
-        """The leverage OKX has set for `symbol` on this account (cross
-        margin), or None where it cannot be read. OKX keeps one per
-        instrument; the broker caches it for five minutes."""
-        runner = self.legs.get(account)
-        broker = getattr(runner, 'broker', runner)
-        reader = getattr(broker, '_leverage', None)
-        if reader is None or not symbol:
-            return None
-        try:
-            return reader(symbol)
-        except Exception:
-            return None
-
-    def account_leverage(self, account):
-        out = {}
-        for pair in self.config.pairs.values():
-            for acct, symbol in ((pair.account_a, pair.symbol_a),
-                                 (pair.account_b, pair.symbol_b)):
-                if acct == account and symbol not in out:
-                    out[symbol] = self.leg_leverage(acct, symbol)
-        return out
 
     def account_info(self, name):
         """Cached ~5s. Fetching this three times a second is three IPC
@@ -4555,28 +3604,18 @@ class Coordinator:
                     if not o.is_working and o.reason
                     and self.clock() - o.created_at < DEAD_ORDER_MEMORY_SEC],
                 'quotes': self.quoter.snapshot(key),
-                # W3 maker fills working on this ladder: both legs
-                # resting at OKX, how far each has filled.
-                'maker_fills': (self.maker.snapshot(key) +
-                                self.maker_closes.snapshot(key)),
-                'fill_style': maker_module.fill_style(pair, self.config),
-                'fill_style_own': getattr(pair, 'fill_style', None),
-                # The OKX account's own VIP fees on each leg, in bps,
-                # and the commission per lot they price.
-                'fee_bps': getattr(pair, 'fee_bps', None),
-                'fee_commission': getattr(pair, 'fee_settings', None),
-                # The rate each leg's B/E and TP are priced at, and
-                # where it came from: 'actual' (its own fills) or the
-                # rate the fill aims for.
-                'fee_basis': getattr(pair, 'fee_basis', None),
-                # The VIP tier those fees are, and the leverage OKX has
-                # set on each leg - for the ladder's footer.
-                'fee_level': (self.account_info(pair.account_a)
-                              or {}).get('fee_level'),
-                'leverage_a': self.leg_leverage(pair.account_a,
-                                                pair.symbol_a),
-                'leverage_b': self.leg_leverage(pair.account_b,
-                                                pair.symbol_b),
+                # Each leg's feed, in IBKR's words: LIVE, EMPTY, REFUSED,
+                # NO_SUCH_CONTRACT or NO_SESSION.
+                'feed_a': self._feed_state(pair.account_a, pair.symbol_a),
+                'feed_b': self._feed_state(pair.account_b, pair.symbol_b),
+                # The contracts as IBKR described them: local symbol,
+                # trading class, multiplier, tick, currency, expiry.
+                'meta_a': _public_meta(pair.meta_a),
+                'meta_b': _public_meta(pair.meta_b),
+                # Margin as entered, with its basis and the benefit.
+                'margin': margin,
+                # Why this pair cannot be recorded at all, or None.
+                'unpriceable': self.recorder.unpriceable(pair),
                 # What ONE Qty is on each leg, in money at the mid: the
                 # Algo window's margin panel, and the plain check that
                 # the two legs are the hedge beta says they are.
@@ -4585,12 +3624,6 @@ class Coordinator:
                 # and the Qty that came to. None while sized by Qty.
                 'algo_sizing': (getattr(self, '_algo_sizing', None)
                                 or {}).get(key),
-                'quoting_leg': pair.quoting_leg,
-                # The leg that will ACTUALLY rest the pending — the
-                # setting when there is one, otherwise the wider book.
-                # A ladder must be able to say which broker will show
-                # an order, before the first click.
-                'quoting_leg_effective': quoting_leg(pair),
                 'leg_a_width': (pair.meta_a or {}).get('width'),
                 'leg_b_width': (pair.meta_b or {}).get('width'),
                 # WHICH ACCOUNT each leg trades. Published so the
@@ -4602,13 +3635,8 @@ class Coordinator:
                 'leg_a_account': pair.account_a,
                 'leg_b_account': pair.account_b,
                 'working_buys': buys, 'working_sells': sells,
-                # What is actually RESTING at the broker for this pair,
-                # beside what our book thinks is working. They should
-                # agree; when they do not, the ladder says so rather
-                # than showing our own number twice.
-                'broker_pendings': sum(
-                    1 for quote in self.quoter.snapshot(key)
-                    if quote.get('ticket')),
+                # Nothing ever rests at a broker from this desk.
+                'broker_pendings': 0,
                 # How many of the working orders are resting CLOSES. A
                 # closing order puts nothing at the broker by design,
                 # so counting it against `broker_pendings` made every
@@ -4622,8 +3650,7 @@ class Coordinator:
                     1 for quote in self.quoter.snapshot(key)
                     if quote.get('held')
                     for _ in quote.get('orders') or ()),
-                'working_orders': 'TRIGGER' if self.quoter.triggers(pair)
-                                  else 'QUOTE',
+                'working_orders': 'TRIGGER',
                 'positions': positions,
                 'net_position': net, 'avg_entry': avg_entry,
                 'open_pnl': open_pnl if positions else None,
@@ -4636,54 +3663,144 @@ class Coordinator:
         accounts = {name: self.account_info(name) for name in self.legs}
         return {
             'at': started,
-            #: Our open P&L against MT5's own, BOTH AS OF ONE MOMENT.
-            # GROSS goes in, because MT5's own profit is gross. The
-            # net total travels beside it for the panel to show.
-            'pnl_check': self.pnl_check(ours_gross, accounts, started,
-                                        ours_net=ours),
-            # What a click does, and how fast it is drained — the UI
-            # arms itself from the ENGINE's answer, never from its own
-            # idea of what the trader last selected.
+            'desk': 'NEXUS IB',
+            #: The words on the Algo switch. There is no third.
+            'algo_modes': ['OFF', algo_module.SIGNALS],
             'confirm_market_clicks': bool(
                 self.config.get('CONFIRM_MARKET_CLICKS', False)),
             'row_height_px': self.config.get('ROW_HEIGHT_PX', 17),
-            # Which column the screen should treat as a buy. UI
-            # only: the side reaches the engine already decided.
             'click_convention': self.config.get('CLICK_CONVENTION', 'TT'),
-            #: How often the ladder re-centres on the mid, and whether a
-            #: click away from the touch rests. Both are read from the
-            #: ENGINE, never from the screen's own idea of them.
             'recentre_sec': self.config.get('RECENTRE_SEC', 5.0),
             'click_away_rests': bool(self.config.get('CLICK_AWAY_RESTS',
                                                      True)),
             'command_poll_sec': self.config.get('COMMAND_POLL_SEC', 0.02),
-            # Published so a slow ladder can be blamed on the right
-            # process instead of argued about (spec §9).
             'loop_interval_sec': self._loop_interval,
             'poll_target_sec': self.config.get('POLL_INTERVAL_SEC'),
+            # The price source(s): which app answered, live or paper,
+            # CONNECTED or DISCONNECTED, and the streaming lines used.
             'accounts': accounts,
-            # Named, not omitted: an absent account looked exactly like
-            # a quiet one on the screen.
+            'feed': self.feed_status(),
             'dark_accounts': self.dark_accounts(),
-            'reconciler': self.reconciler.snapshot(),
             'broker_clock': self.broker_clock(),
             'account_health': self.account_health(),
-            'okx_positions': self.okx_positions(),
             'recovery': dict(self.recovery),
             'session_events': self.session_events[-50:],
-            'hedge_times_ms': list(self.quoter.hedge_times[-50:]),
-            'click_to_on_ms': list(self.executor.timings[-50:]),
+            # What was recorded lately (the toasts), and the EXIT ALERTS
+            # standing until the trader acknowledges them.
+            'records': list(self.records[-20:]),
+            'alerts': [dict(a) for a in self.alerts if not a.get('acked')],
             'pairs': pairs,
-            'btc_dominance': self._btc_dominance(),
             'calendar': self._economic_calendar(pairs),
-            # How the last read of OKX's account ledger went.
-            'ledger': dict(getattr(self, 'ledger_status', None) or {}),
-            # None unless the mirror is switched on in config.json.
-            'mirror': (self.mirror.snapshot()
-                       if getattr(self, 'mirror', None) is not None
-                       else None),
-            'magic': MAGIC_NUMBER,
         }
+
+    def _feed_state(self, account, symbol):
+        runner = self.legs.get(account)
+        if runner is None:
+            return {'state': 'NO_SESSION', 'code': None,
+                    'text': 'IBKR is not connected'}
+        reader = getattr(runner, 'feed_state', None)
+        if reader is None:
+            return None
+        try:
+            return reader(symbol)
+        except Exception:
+            return None
+
+    def feed_status(self):
+        """Each price source: CONNECTED or DISCONNECTED, and its lines."""
+        out = {}
+        for name in self.config.accounts:
+            runner = self.legs.get(name)
+            alive = False
+            lines = None
+            if runner is not None:
+                try:
+                    alive = bool(runner.ping())
+                except Exception:
+                    alive = False
+                try:
+                    lines = runner.line_count()
+                except Exception:
+                    lines = None
+            out[name] = {'connected': alive,
+                         'word': 'CONNECTED' if alive else 'DISCONNECTED',
+                         'lines': lines}
+        return out
+
+    # -- records and alerts -----------------------------------------------
+
+    def _on_record(self, record):
+        """Everything the recorder books comes through here: into the
+        click's answer, onto the toasts, and - for every close - an EXIT
+        ALERT kept until the trader acknowledges it."""
+        record = dict(record, at=self.clock())
+        if self._click_records is not None:
+            self._click_records.append(record)
+        self.records.append(record)
+        del self.records[:-50]
+        if self.store is not None:
+            try:
+                self.store.event('recorded', record.get('pair'),
+                                 **{('record_kind' if k == 'kind' else k): v
+                                    for k, v in record.items()
+                                    if k != 'pair'})
+            except Exception as e:
+                logging.error('could not journal a record: %s', e)
+        if record.get('kind') == 'EXIT':
+            self.raise_alert(record.get('pair'), 'EXIT', record.get('tt'),
+                             position_id=record.get('position_id'),
+                             reason=record.get('reason'),
+                             live=record.get('live', True))
+
+    def raise_alert(self, pair_key, kind, text, **extra):
+        """An alert said ONCE and kept until acknowledged."""
+        self._alert_seq += 1
+        alert = dict(extra, id=f'{self.clock():.3f}-{self._alert_seq}',
+                     pair=pair_key, kind=kind, text=text, at=self.clock(),
+                     acked=False)
+        if not alert.get('live', True):
+            alert['text'] = f"{text} — prices not live"
+        self.alerts.append(alert)
+        # Acknowledged alerts are kept a while for the record, then go.
+        acked = [a for a in self.alerts if a.get('acked')]
+        for old in acked[:-100]:
+            self.alerts.remove(old)
+        return alert
+
+    def ack_alert(self, alert_id=None):
+        """The trader acknowledged an alert (or all, with None)."""
+        hit = 0
+        for alert in self.alerts:
+            if not alert.get('acked') and alert_id in (None, alert['id']):
+                alert['acked'] = True
+                hit += 1
+        return {'ok': bool(hit), 'acknowledged': hit}
+
+    def amend_fill(self, position_id, leg, which, price):
+        """The trader's TT fill for one leg of a recorded trade."""
+        with self.lock:
+            position = self.book.position(position_id)
+            if position is None and self.store is not None:
+                row = self.store.position(position_id)
+                if row is not None:
+                    position = SpreadPosition.from_dict(row)
+                    position.recovered = False
+            if position is None:
+                return {'ok': False, 'reason': f'no recorded trade '
+                                               f'{position_id}'}
+            pair = self.config.pairs.get(position.pair_key)
+            if pair is None:
+                return {'ok': False, 'reason': f'no pair '
+                                               f'{position.pair_key}'}
+            answer = self.recorder.amend_fill(pair, position, leg, which,
+                                              price)
+            if answer.get('ok'):
+                self.remember(position)
+                if self.store is not None:
+                    self.store.event('tt_fill', position.pair_key,
+                                     position_id=position_id, leg=leg,
+                                     which=which, price=price)
+            return answer
 
     def _calendar_env(self):
         """The .env as it is NOW: a key saved from the Calendar window is
@@ -4722,19 +3839,6 @@ class Coordinator:
             return snap
         except Exception as e:                       # a reading only
             logging.info('calendar unavailable: %s', e)
-            return None
-
-    def _btc_dominance(self):
-        """The last BTC.D reading, starting the next read when it is
-        due (on a thread of its own: this never waits for CoinGecko)."""
-        dominance = getattr(self, 'dominance', None)
-        if dominance is None:
-            return None
-        try:
-            dominance.refresh_if_due()
-            return dominance.snapshot()
-        except Exception as e:                       # a reading only
-            logging.info('BTC.D unavailable: %s', e)
             return None
 
     def publish(self):
@@ -4793,18 +3897,12 @@ class Coordinator:
                 logging.exception("leg retry failed: %s", e)
             try:
                 if self.commands is not None:
-                    # Also here, so a single-threaded run (the tests, and
-                    # anything that does not start the command thread)
-                    # still executes clicks.
                     self.commands.drain()
                 self.poll_once()
                 self.publish()
             except Exception as e:                     # never die on one poll
                 logging.exception("poll failed: %s", e)
             self.run_session_cutoff()
-            self.reconcile_if_due()
-            self.journal_if_due()
-            self.bills_if_due(background=True)
             elapsed = self.clock() - began
             self.sleep(max(0.0, interval - elapsed))
 
@@ -4869,10 +3967,9 @@ class Coordinator:
                     self.session_clock.now(), *hours.cutoff)
                 if verdict is None:
                     continue
-                # Urgent: market, by ticket, never resting. And no guard
+                # Recorded now, by ticket, and an exit alert. No guard
                 # withholds it.
-                result = self.executor.close_position(pair, position, md,
-                                                      reason=verdict)
+                result = self.close(pair, position, md, verdict)
                 self.remember(position)
                 events.append({'pair': key, 'action': 'overnight_close',
                                'position': position.position_id,
@@ -4880,105 +3977,6 @@ class Coordinator:
                                'net_pnl': net_pnl, 'ok': result['ok']})
         self.session_events.extend(events)
         return events
-
-    def journal_if_due(self):
-        """Write what the BROKER says happened into the journal.
-
-        Read from MT5's own deal history rather than from our intentions,
-        so it also carries the trader's manual terminal clicks — `is_ours`
-        says which is which. Idempotent by deal id, and on its own slow
-        clock: a history query is not something to do three times a
-        second.
-        """
-        if self.store is None:
-            return None
-        every = float(self.config.get('JOURNAL_INTERVAL_SEC', 10.0) or 0.0)
-        if every <= 0:
-            return None
-        now = self.clock()
-        if self._last_journal is not None and now - self._last_journal < every:
-            return None
-        self._last_journal = now
-        written = 0
-        for name, leg in self.legs.items():
-            try:
-                rows = leg.order_log(
-                    int(self.config.get('JOURNAL_HOURS', 24)))
-            except Exception as e:
-                logging.error('journal: %s would not answer: %s', name, e)
-                continue
-            if rows is None:
-                # None is UNKNOWN, not "nothing traded".
-                logging.debug('journal: %s could not be read this pass', name)
-                continue
-            written += self.store.record_fills(name, rows, self.resolve_leg)
-        return written
-
-    def bills_if_due(self, background=False):
-        """OKX's account ledger into the journal, once a minute: the last
-        day each time, and - the first time - back to the start of the
-        record (OKX keeps three months), so a trade's account balance
-        and its fees tally with OKX to the cent."""
-        if self.store is None:
-            return None
-        every = float(self.config.get('BILLS_INTERVAL_SEC', 60.0) or 0.0)
-        if every <= 0:
-            return None
-        now = self.clock()
-        last = getattr(self, '_last_bills', None)
-        if last is not None and now - last < every:
-            return None
-        if getattr(self, '_bills_busy', False):
-            return None
-        self._last_bills = now
-        first = not getattr(self, '_bills_backfilled', False)
-        since = (now - (89 if first else 1) * 86400.0) * 1000
-        if background:
-            # On a thread of its own: three months of ledger is many pages,
-            # and the poll that moves the prices never waits for it.
-            self._bills_busy = True
-
-            def run():
-                try:
-                    self._read_bills(since)
-                except Exception as e:
-                    logging.warning('bills: %s', e)
-                finally:
-                    self._bills_busy = False
-            threading.Thread(target=run, daemon=True,
-                             name='okx-bills').start()
-            return None
-        return self._read_bills(since)
-
-    def _read_bills(self, since):
-        """One read of every OKX account's ledger. The long first read
-        counts as done only once EVERY account answered in full - a
-        refused one is read again, never left with a hole in it - and
-        how the read went is published, beside the balance check."""
-        written, complete, errors = 0, True, {}
-        for name, leg in self.legs.items():
-            broker = getattr(leg, 'broker', None)
-            if broker is None or not hasattr(broker, 'account_bills'):
-                continue
-            broker.last_error = None
-            try:
-                rows = broker.account_bills(since)
-            except Exception as e:
-                rows = None
-                broker.last_error = str(e)
-            if broker.last_error:
-                complete = False
-                errors[name] = str(broker.last_error)[:200]
-                logging.info('bills: %s: %s', name, broker.last_error)
-            if rows:
-                written += self.store.record_bills(name, rows)
-        if complete:
-            self._bills_backfilled = True
-        self.ledger_status = {'read_at': self.clock(), 'rows': written,
-                              'complete': complete, 'errors': errors,
-                              'backfilled': getattr(self, '_bills_backfilled',
-                                                    False)}
-        return written
 
     def resolve_leg(self, account, symbol, ticket=None):
         """(pair key, 'A'/'B') for a fill, where it belongs to a pair.
@@ -5029,46 +4027,15 @@ class Coordinator:
                    if leg_of(key)]
         return matches[0] if len(matches) == 1 else (None, None)
 
-    def reconcile_if_due(self):
-        """Every ~20s in LIVE. Assume you will lose track."""
-        every = float(self.config.get('RECONCILE_INTERVAL_SEC', 20.0) or 0.0)
-        if every <= 0:
-            return None
-        now = self.clock()
-        if self._last_reconcile is not None and now - self._last_reconcile < every:
-            return None
-        self._last_reconcile = now
-        try:
-            report = self.reconciler.run()
-            # A force-cleared ghost is a state change, and the database
-            # must not hand it back at the next restart.
-            if report and (report['ghosts'] or report['closed']):
-                self.remember_all()
-            if self.store is not None and report and (
-                    report['orphans'] or report['ghosts'] or report['closed']):
-                self.store.event('reconcile', **{
-                    'orphans': len(report['orphans']),
-                    'ghosts': len(report['ghosts']),
-                    'closed': report['closed'],
-                    'unknown_accounts': report['unknown_accounts']})
-            return report
-        except Exception as e:                      # never die on a pass
-            logging.exception("reconcile failed: %s", e)
-            return None
-
     def stop(self):
-        """Sweep before anything else, then stop.
-
-        Both DAY and GTC synthetics are cancelled here and do not resume
-        on restart: while this process is down nobody is watching the
-        spread, so an order that "survived" would be a promise nothing
-        could keep (spec §3.1).
-        """
+        """Stop. The held levels do not survive: while this process is
+        down nobody is watching the spread. Recorded positions stay in
+        the database and are recovered at the next start."""
         self._stop.set()
-        self.book.cancel_where(reason='the system stopped — synthetic orders '
+        self.book.cancel_where(reason='the system stopped — working levels '
                                       'do not survive a restart')
-        return self.sweep_pendings('shutdown')
-
+        return {'when': 'shutdown', 'cancelled': [], 'failed': [],
+                'unknown': []}
 
 def _offered(leg, symbol):
     """What this account actually has that resembles the symbol asked for.
@@ -5087,9 +4054,22 @@ def _offered(leg, symbol):
 
 
 def _meta_from_report(report):
-    """The subset of MT5's symbol facts the sizing and ladder math read."""
+    """The contract facts the sizing and ladder math read, as the feed
+    reported them (IBKR: conId, local symbol, trading class,
+    multiplier, tick, currency, hours, last trade date)."""
     bid, ask = report.get('bid'), report.get('ask')
     return {
+        'con_id': report.get('con_id'),
+        'local_symbol': report.get('local_symbol'),
+        'trading_class': report.get('trading_class'),
+        'exchange': report.get('exchange'),
+        'currency': report.get('currency'),
+        'multiplier': report.get('multiplier'),
+        'price_magnifier': report.get('price_magnifier'),
+        'last_trade_date': report.get('last_trade_date'),
+        'hours': report.get('hours'),
+        'liquid_hours': report.get('liquid_hours'),
+        'time_zone': report.get('time_zone'),
         'symbol': report.get('symbol'),
         'description': report.get('description'),
         'contract_size': report.get('contract_size'),
@@ -5119,6 +4099,16 @@ def _meta_from_report(report):
         'swap_mode': report.get('swap_mode'),
         'swap_rollover3days': report.get('swap_rollover3days'),
     }
+
+
+def _public_meta(meta):
+    """The contract as IBKR described it, for the screen."""
+    meta = meta or {}
+    keys = ('symbol', 'description', 'local_symbol', 'trading_class',
+            'exchange', 'currency', 'contract_size', 'multiplier',
+            'tick_size', 'tick_value', 'price_magnifier', 'last_trade_date',
+            'expiry', 'con_id', 'hours', 'liquid_hours', 'time_zone')
+    return {k: meta.get(k) for k in keys if meta.get(k) is not None}
 
 
 def _badge(md, stale, jumped):

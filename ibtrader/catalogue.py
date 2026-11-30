@@ -1,0 +1,182 @@
+"""The starting catalogue of CME Group futures this desk is likely to use.
+
+It SEEDS a search and nothing more. Every contract a pair is built on is
+read from IBKR (`reqContractDetails`): its conId, local symbol, trading
+class, multiplier, tick and hours. Nothing here is treated as the truth
+about a contract - an exchange listed here is only where the picker
+asks IBKR first, and the picker shows what IBKR answered.
+
+Traps this table exists to keep visible:
+
+- **IBKR's symbol is not always CME's code.** Currency futures use the
+  currency as the symbol (EUR) and CME's code (6E) is the TRADING
+  CLASS. `ib_symbol` is what to ask IBKR for; `code` is what the trader
+  knows it as.
+- **Full size and micro share a root.** GC / MGC, SI / SIL, CL / MCL,
+  ES / MES, NQ / MNQ differ by trading class and multiplier - a 10x
+  difference if confused. They are separate rows here, and the saved key
+  is always IBKR's conId.
+
+`SPREADS` is the starting table of spreads CME recognises for a margin
+benefit. EVERY entry is marked "check with Orient": the figure Orient
+charges is the one that counts, and a default is never the broker's
+number.
+"""
+
+#: Product groups, in the order the picker lists them.
+GROUPS = ('Metals', 'Energy', 'Grains', 'Rates', 'Equity indices', 'FX')
+
+#: code, ib_symbol, exchange (where to ask IBKR first), name, group,
+#: active months (letters; None = every month), searchable words.
+PRODUCTS = [
+    # --- metals (COMEX, NYMEX for PL / PA) -------------------------------
+    ('GC', 'GC', 'COMEX', 'Gold', 'Metals', 'GJMQVZ', 'gold xau'),
+    ('MGC', 'MGC', 'COMEX', 'Micro Gold', 'Metals', 'GJMQVZ',
+     'gold micro'),
+    ('SI', 'SI', 'COMEX', 'Silver', 'Metals', 'HKNUZ', 'silver xag'),
+    ('SIL', 'SIL', 'COMEX', 'Micro Silver (1,000 oz)', 'Metals', 'HKNUZ',
+     'silver micro'),
+    ('HG', 'HG', 'COMEX', 'Copper', 'Metals', 'HKNUZ', 'copper'),
+    ('PL', 'PL', 'NYMEX', 'Platinum', 'Metals', 'FJNV', 'platinum'),
+    ('PA', 'PA', 'NYMEX', 'Palladium', 'Metals', 'HMUZ', 'palladium'),
+    # --- energy (NYMEX) --------------------------------------------------
+    ('CL', 'CL', 'NYMEX', 'WTI Crude Oil', 'Energy', None,
+     'crude oil wti'),
+    ('MCL', 'MCL', 'NYMEX', 'Micro WTI Crude Oil', 'Energy', None,
+     'crude oil wti micro'),
+    ('BZ', 'BZ', 'NYMEX', 'Brent Crude Oil (last day)', 'Energy', None,
+     'brent crude oil'),
+    ('HO', 'HO', 'NYMEX', 'NY Harbor ULSD (heating oil)', 'Energy', None,
+     'heating oil diesel ulsd'),
+    ('RB', 'RB', 'NYMEX', 'RBOB Gasoline', 'Energy', None,
+     'gasoline rbob'),
+    ('NG', 'NG', 'NYMEX', 'Henry Hub Natural Gas', 'Energy', None,
+     'natural gas natgas'),
+    # --- grains (CBOT) ---------------------------------------------------
+    ('ZC', 'ZC', 'CBOT', 'Corn', 'Grains', 'HKNUZ', 'corn'),
+    ('ZW', 'ZW', 'CBOT', 'Chicago SRW Wheat', 'Grains', 'HKNUZ', 'wheat'),
+    ('ZS', 'ZS', 'CBOT', 'Soybeans', 'Grains', 'FHKNQUX', 'soybeans soy'),
+    ('ZM', 'ZM', 'CBOT', 'Soybean Meal', 'Grains', 'FHKNQUVZ',
+     'soybean meal soy'),
+    ('ZL', 'ZL', 'CBOT', 'Soybean Oil', 'Grains', 'FHKNQUVZ',
+     'soybean oil soy'),
+    # --- rates (CBOT) ----------------------------------------------------
+    ('ZT', 'ZT', 'CBOT', '2-Year T-Note', 'Rates', 'HMUZ',
+     'treasury 2y note'),
+    ('ZF', 'ZF', 'CBOT', '5-Year T-Note', 'Rates', 'HMUZ',
+     'treasury 5y note'),
+    ('ZN', 'ZN', 'CBOT', '10-Year T-Note', 'Rates', 'HMUZ',
+     'treasury 10y note'),
+    ('ZB', 'ZB', 'CBOT', 'U.S. Treasury Bond', 'Rates', 'HMUZ',
+     'treasury bond 30y'),
+    # --- equity indices (CME; YM on CBOT) ---------------------------------
+    ('ES', 'ES', 'CME', 'E-mini S&P 500', 'Equity indices', 'HMUZ',
+     'sp500 s&p spx'),
+    ('MES', 'MES', 'CME', 'Micro E-mini S&P 500', 'Equity indices', 'HMUZ',
+     'sp500 s&p spx micro'),
+    ('NQ', 'NQ', 'CME', 'E-mini Nasdaq-100', 'Equity indices', 'HMUZ',
+     'nasdaq ndx'),
+    ('MNQ', 'MNQ', 'CME', 'Micro E-mini Nasdaq-100', 'Equity indices',
+     'HMUZ', 'nasdaq ndx micro'),
+    ('RTY', 'RTY', 'CME', 'E-mini Russell 2000', 'Equity indices', 'HMUZ',
+     'russell 2000'),
+    ('YM', 'YM', 'CBOT', 'E-mini Dow ($5)', 'Equity indices', 'HMUZ',
+     'dow jones djia'),
+    # --- FX (CME): IBKR's symbol is the CURRENCY, CME's code the class ---
+    ('6E', 'EUR', 'CME', 'Euro FX', 'FX', 'HMUZ', 'euro eur 6e'),
+    ('6J', 'JPY', 'CME', 'Japanese Yen', 'FX', 'HMUZ', 'yen jpy 6j'),
+    ('6B', 'GBP', 'CME', 'British Pound', 'FX', 'HMUZ',
+     'pound sterling gbp 6b'),
+    ('6A', 'AUD', 'CME', 'Australian Dollar', 'FX', 'HMUZ',
+     'aussie aud 6a'),
+]
+
+#: Spreads CME recognises for a margin benefit - a STARTING table. kind:
+#: 'calendar' (intra-commodity spread rate) or 'inter' (SPAN credit %).
+#: `credit_pct` / `rate` are None: the trader enters Orient's figure.
+#: Every entry is "check with Orient" until confirmed.
+SPREADS = [
+    {'legs': ('GC', 'GC'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('SI', 'SI'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('CL', 'CL'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('NG', 'NG'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('HO', 'HO'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('RB', 'RB'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('ZC', 'ZC'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('ZW', 'ZW'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('ZS', 'ZS'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('ES', 'ES'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('GC', 'SI'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('CL', 'HO'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('CL', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('CL', 'BZ'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('HO', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('ZC', 'ZW'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('ZS', 'ZM'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('ZS', 'ZL'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('ES', 'NQ'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('ZN', 'ZB'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('ZF', 'ZN'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('ZT', 'ZF'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+]
+
+MONTH_CODES = 'FGHJKMNQUVXZ'
+
+
+def products():
+    """Every product as a dict, in the catalogue's order."""
+    return [{'code': code, 'ib_symbol': symbol, 'exchange': exchange,
+             'name': name, 'group': group, 'active_months': months,
+             'words': words}
+            for code, symbol, exchange, name, group, months, words
+            in PRODUCTS]
+
+
+def product(code):
+    code = str(code or '').upper()
+    for row in products():
+        if row['code'] == code or row['ib_symbol'] == code:
+            return row
+    return None
+
+
+def search(text, limit=20):
+    """Products matching "gold", "GC" or "COMEX", best first: an exact
+    code, then a code or symbol prefix, then a word in the name."""
+    needle = str(text or '').strip().lower()
+    rows = products()
+    if not needle:
+        return rows[:limit]
+    scored = []
+    for row in rows:
+        code = row['code'].lower()
+        hay = ' '.join((row['name'], row['words'], row['exchange'],
+                        row['ib_symbol'], row['group'])).lower()
+        if needle == code or needle == row['ib_symbol'].lower():
+            score = 0
+        elif code.startswith(needle):
+            score = 1
+        elif needle in hay.split() or needle == row['exchange'].lower():
+            score = 2
+        elif needle in hay:
+            score = 3
+        else:
+            continue
+        scored.append((score, rows.index(row), row))
+    return [row for _, _, row in sorted(scored)[:limit]]
+
+
+def active_month(month_code, product_row):
+    """Is this month letter one of the product's liquid (active) ones?"""
+    months = (product_row or {}).get('active_months')
+    return True if not months else month_code in months
+
+
+def recognised_spread(code_a, code_b):
+    """The catalogue's recognised-spread row for two product codes, or
+    None. Always marked check_with_orient."""
+    pair = (str(code_a).upper(), str(code_b).upper())
+    for row in SPREADS:
+        if row['legs'] == pair or row['legs'] == pair[::-1]:
+            return dict(row, check_with_orient=True)
+    return None

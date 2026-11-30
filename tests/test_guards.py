@@ -5,7 +5,7 @@ prove each guard is the thing doing the withholding.
 import pytest
 
 from ibtrader.coordinator import Coordinator
-from ibtrader.executor import PairExecutor
+from ibtrader.recorder import Recorder as PairExecutor
 from ibtrader.models import SpreadSide
 from ibtrader.spread import SpreadJumpTracker, compute_spread
 

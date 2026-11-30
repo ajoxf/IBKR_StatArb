@@ -3,24 +3,27 @@
 `algo.AlgoSignal` decides; `bands.SpreadCandles` measures; this module
 feeds them on every poll and hands what they decide to a SINK.
 
-**Two sinks, one seam.** Every intent — "enter, selling the spread",
-"exit POS-12, profit target" — goes to `RecordingSink`: written to the
-audit trail, kept for the screen, logged. In LIVE mode it ALSO goes to
-the live sink (`algoexec.LiveSink`), which sends it: MARKET both legs
-to enter, a close by TICKET to exit, through the same executor a
-manual click uses. Nothing in this module can reach an order itself;
-`tests/test_algo.py` reads it as code to keep it that way.
+**SIGNALS is the only mode.** Every intent — "enter, selling the
+spread", "exit REC-12, profit target" — goes to `RecordingSink`: written
+to the audit trail, kept for the screen, logged. Then:
+
+- an ENTRY becomes an alert spelling out the trade for TT, with its
+  armed quantity; the trader records it with one click ("Record it",
+  `Coordinator.record_signal`) or ignores it;
+- an EXIT RECORDS the close of the positions it is about, each by its
+  own ticket (`exits`, `Coordinator.signal_exit`), and is an alert kept
+  until acknowledged.
+
+Nothing in this module can reach an order: there is none to reach, and
+`tests/test_no_order_path.py` reads the whole package to keep it so.
 
 Rules this module keeps:
 
 - **The switch is per ladder, in memory, and OFF at every start.** It
   is never written to the config: an algo nobody turned on today is an
   algo nobody is watching.
-- **Algo or Manual, never both.** `manual_order_refusal` is what the
-  click path consults: while a ladder's Algo is LIVE, a NEW manual
-  order on it is refused in words. In DRY_RUN it refuses nothing. A
-  close is never refused here — CLOSE ALL, flatten and closing a
-  position by hand do not come through it.
+- **The trader keeps the ladder.** The Algo signals beside the
+  trader's own recorded trades and refuses nothing.
 - **The day's limits** — trades, a losing run, the money lost — stop
   ENTRIES for the rest of the broker's day and say which. Exits carry
   on whatever is hit.
@@ -73,18 +76,15 @@ class RecordingSink:
     def __init__(self, store=None):
         self.store = store
 
-    def handle(self, pair_key, intent, mode=algo_module.DRY_RUN):
+    def handle(self, pair_key, intent, mode=algo_module.SIGNALS):
         detail = dict(intent, mode=mode)
         z = intent.get('z')
-        # Said as it is: in LIVE the next line is what was SENT and what
-        # came of it; only a dry run sends nothing.
-        logging.info('[ALGO %s] %s %s %s z=%s spread=%s (%s)',
+        logging.info('[ALGO %s] %s %s %s z=%s spread=%s (signal - '
+                     'nothing is sent)',
                      pair_key, intent.get('action'), intent.get('side'),
                      intent.get('reason') or '',
                      '—' if z is None else f'{z:+.2f}',
-                     intent.get('spread'),
-                     'LIVE - sending' if mode == algo_module.LIVE
-                     else 'signal only, nothing sent')
+                     intent.get('spread'))
         if self.store is not None:
             try:
                 self.store.event('algo_signal', pair_key, **detail)
@@ -93,31 +93,33 @@ class RecordingSink:
         return detail
 
     def outcome(self, pair_key, intent, answer):
-        """What became of a LIVE intent, in the audit trail beside it."""
+        """What became of an EXIT (the close it recorded), in the audit
+        trail beside it."""
         logging.info('[ALGO %s] %s %s -> %s %s', pair_key,
                      intent.get('action'), intent.get('side'),
-                     'done' if answer.get('ok') else 'FAILED',
-                     answer.get('reason') or answer.get('position_id') or '')
+                     'recorded' if answer.get('ok') else 'NOT recorded',
+                     answer.get('tt') or answer.get('reason') or '')
         if self.store is not None:
             try:
-                self.store.event('algo_order', pair_key,
+                self.store.event('algo_exit_recorded', pair_key,
                                  action=intent.get('action'),
                                  side=intent.get('side'),
-                                 position_id=(answer.get('position_id')
-                                              or intent.get('position_id')),
+                                 position_id=intent.get('position_id'),
                                  ok=bool(answer.get('ok')),
-                                 reason=answer.get('reason'))
+                                 reason=answer.get('reason'),
+                                 tt=answer.get('tt'))
             except Exception as e:
-                logging.error('could not record an Algo order: %s', e)
+                logging.error('could not record an Algo exit: %s', e)
 
-
-def signal_alert(intent, positions, params, now, previous=None):
+def signal_alert(intent, positions, params, now, previous=None, tt=None):
     """What a trader in SIGNALS mode is told when the Algo signals.
 
-    An ENTER is the trade it would take: 'H to L — SELL 0.5 @ 13.805
-    (z +1.52)'. An EXIT is about THEIR position: 'Profit target — close
-    your SELL 0.5 at 12.727 (net +3.90)'. The id is unique - a restart
-    never re-uses one - so each is said once, wherever it is shown.
+    An ENTER is the trade to take, with the armed quantity and - in
+    `tt` - both legs spelled out as they go into TT: 'H to L — SELL 2 @
+    13.805 (z +1.52)'. An EXIT is about THEIR recorded position, and the
+    close is recorded with it: 'Profit target — closed your SELL 2 at
+    12.727 (net +3.90)'. The id is unique - a restart never re-uses one
+    - so each is said once, wherever it is shown.
     """
     side = intent.get('side')
     words = {'SELL': 'H to L', 'BUY': 'L to H'}.get(side, side)
@@ -127,11 +129,12 @@ def signal_alert(intent, positions, params, now, previous=None):
             return '—'
         return f'{float(value):+.{digits}f}' if signed \
             else f'{float(value):.{digits}f}'
+    quantity = None
     if intent['action'] == 'ENTER':
-        qty = (algo_module.add_quantity(params) if intent.get('add')
-               else params['algo_qty']) or 0.0
+        quantity = (algo_module.add_quantity(params) if intent.get('add')
+                    else params['algo_qty']) or 0.0
         text = (f"{'ADD ' if intent.get('add') else ''}{words} — {side} "
-                f"{qty:g} @ "
+                f"{quantity:g} @ "
                 f"{num(intent.get('spread'))} (z {num(intent.get('z'), 2, True)})")
         kind, reason = 'ENTRY', None
     else:
@@ -149,15 +152,16 @@ def signal_alert(intent, positions, params, now, previous=None):
     seq = int((previous or {}).get('seq') or 0) + 1
     return {'id': f'{now:.3f}-{seq}', 'seq': seq, 'kind': kind,
             'side': side, 'reason': reason, 'text': text, 'at': now,
+            'quantity': quantity, 'tt': tt, 'recorded': None,
+            'add': bool(intent.get('add')),
             'position_id': intent.get('position_id'),
             'spread': intent.get('spread'), 'z': intent.get('z')}
-
 
 class _Run:
     """One ladder's Algo while it is on."""
 
     def __init__(self, signature, params, anchor, started_at,
-                 mode=algo_module.DRY_RUN):
+                 mode=algo_module.SIGNALS):
         self.mode = mode
         #: Positions this Algo owns: opened by it, or ALGO-tagged and
         #: adopted when it was turned on. Watched so a close — by the
@@ -186,7 +190,7 @@ class _Run:
         #: The z of an entry still working as maker: `adopt` gives it to
         #: the position when that fills.
         self.pending_z = None
-        #: Seconds of LIVE prices watched since it was turned on, and
+        #: Seconds of live prices watched since it was turned on, and
         #: when the last one counted came in — the warm-up.
         self.live_sec = 0.0
         self.live_at = None
@@ -204,16 +208,21 @@ class AlgoDesk:
     """Every ladder's Algo switch, and the Algo on the ones that are on."""
 
     def __init__(self, legs, store=None, clock=None, offset_for=None,
-                 sink=None, live=None, result_of=None):
+                 sink=None, exits=None, result_of=None, tt_for=None):
         self.legs = legs
         self.store = store
         self.clock = clock
         #: account name -> the broker's measured offset from UTC, or None.
         self.offset_for = offset_for or (lambda name: None)
         self.sink = sink or RecordingSink(store)
-        #: The LIVE sink (`algoexec.LiveSink`), or None — then LIVE is
-        #: refused, because there is nothing to send with.
-        self.live = live
+        #: Called with (pair, position ids, reason) when the Algo signals
+        #: an EXIT: it RECORDS the close of those positions and answers
+        #: {'ok', 'tt', 'held', 'reason'}. None: exits are said, not
+        #: recorded (the tests that do not care).
+        self.exits = exits
+        #: Called with (pair, side, quantity) for the words an ENTRY
+        #: alert puts in front of the trader for TT.
+        self.tt_for = tt_for
         #: position id -> its realized P&L once closed, or None.
         self.result_of = result_of or (lambda position_id: None)
         self._runs = {}
@@ -246,35 +255,22 @@ class AlgoDesk:
         run = self._runs.get(key)
         return run.candles if run else None
 
-    def turn_on(self, pair, mode=algo_module.DRY_RUN, confirmed=False,
+    def turn_on(self, pair, mode=algo_module.SIGNALS, confirmed=False,
                 adopt=()):
-        """Switch one ladder's Algo on, or change its mode. Refused, in
-        words, if it cannot be.
-
-        LIVE sends real orders, so it is never a default and never
-        implied: it needs `confirmed`, every time. `adopt` is the ladder's
-        ALGO-tagged positions, which this Algo manages from now on.
-        """
-        mode = str(mode or algo_module.DRY_RUN).upper()
-        if mode not in algo_module.MODES:
+        """Switch one ladder's Algo on (SIGNALS). Refused, in words, for
+        any other mode: this desk never trades."""
+        mode = algo_module.clean_mode(mode)
+        if mode is None:
             return {'ok': False, 'pair': pair.key,
-                    'reason': f'{mode} is not a mode — DRY_RUN or LIVE'}
-        if mode == algo_module.LIVE:
-            if self.live is None:
-                return {'ok': False, 'pair': pair.key,
-                        'reason': 'LIVE is not available on this engine'}
-            if not confirmed:
-                return {'ok': False, 'pair': pair.key, 'confirm': True,
-                        'reason': 'LIVE sends real orders to both accounts '
-                                  '— it has to be confirmed'}
+                    'reason': 'the Algo switch is OFF or SIGNALS — this desk '
+                              'never trades'}
         run = self._runs.get(pair.key)
         if run is None:
             run = self._runs[pair.key] = self._new_run(pair)
             self._carry_warmup(pair, run)
         run.mode = mode
         run.mine.update(adopt or ())
-        logging.info('[ALGO %s] ON (%s)%s', pair.key, mode,
-                     f' — adopted {len(adopt)} position(s)' if adopt else '')
+        logging.info('[ALGO %s] ON (%s)', pair.key, mode)
         return {'ok': True, 'pair': pair.key, 'on': True, 'mode': mode,
                 'adopted': list(adopt or ())}
 
@@ -292,31 +288,30 @@ class AlgoDesk:
         return {'ok': True, 'pair': key, 'on': False}
 
     def manual_order_refusal(self, key):
-        """Why a NEW manual order on this ladder is refused, or None.
+        """The Algo refuses no manual record: the trader keeps the
+        ladder in SIGNALS. Always None."""
+        return None
 
-        "Algo or Manual, never both", enforced on the ORDER PATH — not
-        only on the screen, where a keyboard shortcut or a second
-        browser would walk round it. Only LIVE refuses: in DRY_RUN the
-        Algo sends nothing and the trader keeps the ladder.
-        """
-        run = self._runs.get(key)
-        if run is None or run.mode != algo_module.LIVE:
-            return None
-        return ('the Algo is trading this ladder (LIVE) — manual orders are '
-                'off. CLOSE ALL and the positions list still close; turn the '
-                'Algo off to trade by hand.')
-
-    def adopt(self, key, position_id):
-        """A LIVE entry that filled later (the W3 maker fill) is this
-        ladder's Algo's position, exactly as one booked on the spot -
-        with the z its entry signal was taken at."""
+    def adopt(self, key, position_id, z=None):
+        """A recorded entry the trader took on this ladder's signal is
+        the Algo's position, with the z its signal was taken at."""
         run = self._runs.get(key)
         if run is not None:
             run.mine.add(position_id)
-            z = getattr(run, 'pending_z', None)
+            z = z if z is not None else getattr(run, 'pending_z', None)
             if z is not None and position_id not in run.entry_z:
                 run.entry_z[position_id] = z
             run.pending_z = None
+
+    def mark_recorded(self, key, alert_id, position_id):
+        """The entry alert was recorded: say so on it, once."""
+        run = self._runs.get(key)
+        if run is None or not run.signal_alert:
+            return False
+        if str(run.signal_alert.get('id')) != str(alert_id):
+            return False
+        run.signal_alert = dict(run.signal_alert, recorded=position_id)
+        return True
 
     def entry_unfilled(self, key, side, pause_sec):
         """This ladder's Algo entry was accepted as maker and ended with
@@ -360,9 +355,9 @@ class AlgoDesk:
             # start it again from what is saved and what MT5 has.
             was = run
             run = self._runs[pair.key] = self._new_run(pair)
-            # A new series, the SAME Algo: it is still LIVE or dry, still
+            # A new series, the SAME Algo: it is still on, still
             # owns its positions and still has today's count. Starting
-            # those over dropped a LIVE ladder to a dry run, and forgot
+            # those over dropped its state, and forgot
             # the positions it had to close. The live tape it has
             # watched has still been watched: the warm-up carries too.
             for name in ('mode', 'mine', 'day', 'retry', 'entry_z',
@@ -436,18 +431,27 @@ class AlgoDesk:
             self._journal_blocked(pair, run, now)
         for intent in body['intents']:
             recorded = self.sink.handle(pair.key, intent, run.mode)
-            if run.mode == algo_module.LIVE:
-                answer = self._send(pair, run, intent, now)
+            tt = None
+            if intent['action'] == 'ENTER':
+                run.day['trades'] += 1         # a signal counts one
+                run.pending_z = intent.get('z')
+                qty = (algo_module.add_quantity(params) if intent.get('add')
+                       else params['algo_qty'])
+                if self.tt_for is not None and qty:
+                    try:
+                        tt = self.tt_for(pair, intent.get('side'), qty)
+                    except Exception as e:     # a reading only
+                        logging.debug('tt words: %s', e)
+            else:
+                # SIGNALS: an exit RECORDS the close of the positions it
+                # is about, by ticket, now. No guard withholds it.
+                answer = self._record_exit(pair, run, intent, positions, now)
                 self.sink.outcome(pair.key, intent, answer)
+                tt = answer.get('tt') or answer.get('reason')
                 recorded = dict(recorded, done=bool(answer.get('ok')),
                                 result=answer.get('reason'))
-            else:
-                if intent['action'] == 'ENTER':
-                    run.day['trades'] += 1     # a signals run counts one
-                # SIGNALS: the Algo signals, the trader trades. Nothing is
-                # sent; this is what they are told to do.
-                run.signal_alert = signal_alert(intent, positions, params,
-                                                now, run.signal_alert)
+            run.signal_alert = signal_alert(intent, positions, params,
+                                            now, run.signal_alert, tt=tt)
             run.recent.appendleft(dict(recorded, at=now))
         body['halt'] = halt
         run.body = body
@@ -544,39 +548,21 @@ class AlgoDesk:
         return judge_filters(run.params, md, stats, run.candles.closes(),
                              cost_in, calm)
 
-    def _send(self, pair, run, intent, now):
-        """Hand a LIVE intent to the live sink, and keep score."""
+    def _record_exit(self, pair, run, intent, positions, now):
+        """Hand an EXIT to `exits`, which records the close of every
+        position behind the (combined) row it is about."""
+        if self.exits is None:
+            return {'ok': False, 'reason': 'exits are not recorded here'}
+        row = next((p for p in positions or ()
+                    if p.get('position_id') == intent.get('position_id')),
+                   {})
+        ids = list(row.get('position_ids') or [intent.get('position_id')])
         try:
-            if intent['action'] == 'ENTER':
-                # An ADD goes on at its own size, where it has one.
-                qty = (algo_module.add_quantity(run.params)
-                       if intent.get('add') else run.params['algo_qty'])
-                if not qty:
-                    answer = {'ok': False,
-                              'reason': 'the add size is not set - give it '
-                                        'a Qty or a total margin, or '
-                                        'size it the same as the trade'}
-                else:
-                    answer = self.live.enter(pair, intent['side'], qty)
-            else:
-                answer = self.live.leave(pair, intent['position_id'],
-                                         intent.get('reason'))
+            answer = self.exits(pair, ids, intent.get('reason'))
         except Exception as e:                   # never stop the poll
-            logging.exception('[ALGO %s] send failed: %s', pair.key, e)
+            logging.exception('[ALGO %s] exit not recorded: %s', pair.key, e)
             answer = {'ok': False, 'reason': f'the engine raised: {e}'}
-        if intent['action'] == 'ENTER':
-            if answer.get('ok'):
-                run.day['trades'] += 1
-                if answer.get('position_id'):
-                    run.mine.add(answer['position_id'])
-                    run.entry_z[answer['position_id']] = intent.get('z')
-                else:
-                    # Working as maker: the position arrives later
-                    # (`adopt`), and takes this z with it.
-                    run.pending_z = intent.get('z')
-            else:
-                run.signal.entry_failed(now)
-        elif not answer.get('ok'):
+        if not answer.get('ok'):
             run.retry[intent['position_id']] = now
         return answer
 

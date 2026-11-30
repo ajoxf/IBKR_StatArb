@@ -35,6 +35,12 @@ import sqlite3
 import time
 
 SCHEMA = """
+-- Counters that must survive a restart: the REC-n ticket numbers.
+CREATE TABLE IF NOT EXISTS counters (
+    name            TEXT PRIMARY KEY,
+    value           INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS positions (
     position_id     TEXT PRIMARY KEY,
     pair_key        TEXT NOT NULL,
@@ -476,6 +482,8 @@ class Store:
         # tab says a trade's exit "was not recorded" rather than
         # inventing a level for it.
         ('positions', 'exit_levels', 'TEXT'),
+        # RECORDED trades: the realized P&L before the last piece closed.
+        ('positions', 'realized_before_last', 'REAL'),
         # JSON: which sides the live Algo was ARMED on when its warm-up
         # was last saved - carried over a restart with the warm-up, so an
         # update does not lose a stretch that is coming back. NULL on a
@@ -542,9 +550,9 @@ class Store:
                     closed_at, close_reason, realized_pnl, entry_slippage,
                     exit_slippage, click_to_on_ms, naked_ms, leg_a, leg_b,
                     source, entry_margin, peak_pnl, peak_min, trough_pnl,
-                    trough_min, entry_atr, exit_levels)
+                    trough_min, entry_atr, exit_levels, realized_before_last)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
-                           ?)""",
+                           ?,?)""",
                 (row['position_id'], row['pair_key'], row['side'],
                  row['quantity'], row['entry_spread'], row['exit_spread'],
                  row['spread_units'], row['order_type'], row['opened_at'],
@@ -557,8 +565,29 @@ class Store:
                  row.get('trough_pnl'), row.get('trough_min'),
                  row.get('entry_atr'),
                  json.dumps(row['exit_levels'])
-                 if row.get('exit_levels') else None))
+                 if row.get('exit_levels') else None,
+                 row.get('realized_before_last')))
         return position
+
+    def next_rec_number(self):
+        """The next RECORDED ticket number, never re-used: one past the
+        larger of the counter and every REC-n already in positions."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM counters WHERE name = 'rec'").fetchone()
+            last = int(row['value']) if row else 0
+            for found in connection.execute(
+                    "SELECT position_id FROM positions WHERE position_id "
+                    "LIKE 'REC-%'").fetchall():
+                try:
+                    last = max(last, int(str(found['position_id'])[4:]))
+                except ValueError:
+                    continue
+            last += 1
+            connection.execute(
+                "INSERT OR REPLACE INTO counters (name, value) "
+                "VALUES ('rec', ?)", (last,))
+        return last
 
     def remember_tickets(self, rows):
         """Stamp (account, ticket, pair_key) as ours. Idempotent.
@@ -731,6 +760,52 @@ class Store:
                      row.get('comment'), pair_key, leg))
                 written += 1
         return written
+
+    def record_position_fills(self, position, commission=None):
+        """A RECORDED position's legs as rows in the journal, so the
+        Fills and Slippage tabs read recorded trades exactly as they
+        read broker deals. Idempotent by (position, leg, open/close):
+        a corrected TT fill rewrites its row. `commission` is
+        {'a': per contract per side, 'b': ...}; None leaves the fee
+        unmeasured."""
+        row = position.to_dict()
+        rows = []
+        for leg in ('a', 'b'):
+            fill = row.get(f'leg_{leg}')
+            if not fill:
+                continue
+            per = (commission or {}).get(leg)
+            fee = None if per is None else -float(per) * float(
+                fill['volume'] or 0.0)
+            close_side = 'sell' if fill['side'] == 'BUY' else 'buy'
+            ends = [('open', fill['side'].lower(), fill.get('price'),
+                     fill.get('at') or row.get('opened_at'),
+                     fill.get('tt'))]
+            if row.get('closed_at') is not None:
+                ends.append(('close', close_side, fill.get('exit_price'),
+                             row['closed_at'], fill.get('exit_tt')))
+            for entry, side, price, at, tt in ends:
+                rows.append((
+                    f"{row['position_id']}/{leg.upper()}/{entry}",
+                    fill['account'], row['position_id'],
+                    (fill.get('position_tickets') or [None])[0],
+                    fill['symbol'], side, entry, 'recorded',
+                    fill['volume'], price, fee, 0.0, None, fee,
+                    int(float(at or 0.0) * 1000), 0, at, None, 1,
+                    'RECORDED · TT fill' if tt else 'RECORDED · touch',
+                    row['pair_key'], leg.upper()))
+        if not rows:
+            return 0
+        with self._connect() as connection:
+            connection.executemany(
+                """INSERT OR REPLACE INTO fills
+                   (deal_id, account, order_id, position_ticket, symbol,
+                    side, entry, order_type, volume, price, commission,
+                    swap, profit, fee, broker_time_ms, server_offset_s,
+                    seen_at, magic, is_ours, comment, pair_key, leg)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                rows)
+        return len(rows)
 
     def set_note(self, position_id, note):
         """The trader's note on a trade; an empty note deletes it."""

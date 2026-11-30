@@ -1,7 +1,8 @@
 """The web process: it renders, and it asks. It never trades.
 
-The browser talks to this Flask app; the orders are placed by the
-coordinator, which is the only process holding the legs. Everything the
+The browser talks to this Flask app; trades are RECORDED by the
+coordinator, which is the only process holding the price feed. Nothing
+on this desk sends an order: the trader places every one in TT. Everything the
 UI shows comes from the coordinator's status snapshot, and everything
 it does goes out as a command through `commands.py` — which is executed
 once and never replayed.
@@ -11,7 +12,8 @@ Two rules from the spec shape the endpoints here:
 - **Symbol setup must work with the coordinator DOWN.** Otherwise the
   system deadlocks: the coordinator will not start until the symbols
   are right, and these are the tools for finding out. So the account
-  and symbol endpoints open a short-lived connection straight to OKX.
+  and contract endpoints open a short-lived connection of their own to
+  IB Gateway / TWS (with a different client ID from the engine's).
 - **Never send the operator to a log for a decision already made.** A
   refusal carries the broker's — or the config's — own words, in the
   response body, for the panel to print.
@@ -224,9 +226,9 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         return ('the engine is waiting — open Exchanges to fix its setup; '
                 'it starts by itself once that is right. ' + held[0])
 
-    def okx_fills(db, positions, now):
-        """OKX's own fills over the positions' lives (a day either side).
-        [] when the journal cannot be read: the desk's estimate stands."""
+    def recorded_fills(db, positions, now):
+        """The recorded legs over the positions' lives (a day either
+        side). [] when the journal cannot be read."""
         try:
             first = min((p.get('opened_at') or now for p in positions),
                         default=now)
@@ -237,60 +239,25 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             logging.error('the fills could not be read: %s', e)
             return []
 
-    def okx_bills(db, positions, now):
-        """OKX's account ledger over the positions' window, or None when
-        it cannot be read."""
-        try:
-            first = min((p.get('opened_at') or now for p in positions),
-                        default=now)
-            return db.bills(since_ms=int((first - 60.0) * 1000))
-        except Exception as e:
-            logging.error('the account ledger could not be read: %s', e)
-            return None
-
     def okx_net(db, positions, now):
-        """(positions with each trade's net on the fees OKX actually
-        charged - its LEDGER first, then its fills - the fills, the
-        ledger)."""
-        fills = okx_fills(db, positions, now)
-        bills = okx_bills(db, positions, now)
-        try:
-            return (analysis.with_okx_fees(positions, fills, bills), fills,
-                    bills)
-        except Exception as e:
-            logging.error('OKX fees could not be applied: %s', e)
-            return positions, fills, bills
+        """(positions, their recorded fills, no ledger). A recorded trade
+        is net of the commission and fees ENTERED for its pair; there is
+        no broker ledger to re-price it from."""
+        return positions, recorded_fills(db, positions, now), None
 
     def attach_fees(db, body, positions, now, fills=None, bills=None):
-        """MAKER OR TAKER and THE FEES, per trade, from OKX's own fills -
-        the Analysis tab and the trader report alike."""
+        """The fees per trade, from the recorded legs. No broker ledger
+        and no balance: the account section is None."""
         try:
             if fills is None:
-                fills = okx_fills(db, positions, now)
-            if bills is None:
-                bills = okx_bills(db, positions, now)
+                fills = recorded_fills(db, positions, now)
             body['fee_tally'] = analysis.attach_fills(
-                body.get('journal'), positions, fills, bills)
-            body['fee_tally']['expected_bp'] = expected_fee_bp()
+                body.get('journal'), positions, fills, None)
+            body['fee_tally']['expected_bp'] = None
         except Exception as e:
             logging.error('the fills could not be matched: %s', e)
             body['fee_tally'] = None
-        # OKX's own ledger: each trade's fees as its bills charged them,
-        # and the account's balance after it - from the start of the
-        # window, so the first row's opening balance is the account's.
-        try:
-            if bills is None:
-                bills = okx_bills(db, positions, now)
-            body['account'] = analysis.attach_bills(body.get('journal'),
-                                                    bills or [])
-            # ...and the ledger's last balance against OKX's live one.
-            snap = status() or {}
-            body['account']['reconcile'] = analysis.reconcile_balance(
-                body['account'], snap.get('accounts') or {},
-                snap.get('ledger'))
-        except Exception as e:
-            logging.error('the account ledger could not be read: %s', e)
-            body['account'] = None
+        body['account'] = None
 
     def start_capital(balance, closed):
         """The capital at the START of a period, from the balance now:
@@ -306,28 +273,6 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                 continue
         start = balance - made - open_pnl
         return round(start, 2) if start > 0 else balance
-
-    def expected_fee_bp():
-        """What a round trip SHOULD cost, in bp of both legs' notional,
-        at this account's OKX rates: every fill maker, and every fill
-        taker. Both ends, so twice each rate. None before the engine has
-        read the rates."""
-        rates = [leg for pair in ((status() or {}).get('pairs') or {})
-                 .values() for leg in ((pair or {}).get('fee_bps') or {})
-                 .values() if leg]
-        try:
-            maker = sum(float(r['maker']) for r in rates) / len(rates)
-            taker = sum(float(r['taker']) for r in rates) / len(rates)
-        except (KeyError, TypeError, ValueError, ZeroDivisionError):
-            return None
-        return {'maker': round(2 * maker, 2), 'taker': round(2 * taker, 2)}
-
-    def make_okx_client(key, secret, passphrase, demo):
-        from .okx_api import OKXClient
-        maker = app.config.get('OKX_CLIENT_FACTORY')
-        if maker:
-            return maker(key, secret, passphrase, demo)
-        return OKXClient(key, secret, passphrase, demo=demo)
 
     def attach_notes(db, body):
         """Each journal row's note from the trader, where there is one."""
@@ -377,9 +322,8 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
 
     def desk_capital(raw):
         """THE CAPITAL returns are read against: the CAPITAL_MANAGED
-        setting when one is set, otherwise the BALANCE OKX holds now -
-        the equity of the accounts the ladders trade, added up.
-        (capital, 'set' | 'balance' | None)."""
+        setting. There is no broker balance behind this desk, so without
+        it returns are not priced (capital, 'set' | None)."""
         try:
             typed = max(0.0, float((raw.get('settings') or {}).get(
                 'CAPITAL_MANAGED') or 0.0))
@@ -387,6 +331,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             typed = 0.0
         if typed:
             return typed, 'set'
+        return 0.0, None
         snapshot = status() or {}
         accounts = snapshot.get('accounts') or {}
         names = set()
@@ -721,7 +666,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         settings.update(raw.get('settings') or {})
         snapshot = status()
         offset = ((snapshot.get('broker_clock') or {}).get('offset_sec'))
-        if str(settings.get('MARKET_HOURS', '24/7')).upper() == '24/7':
+        if str(settings.get('MARKET_HOURS', 'SESSION')).upper() == '24/7':
             # Round the clock: the last 24 hours, not a session cut at
             # an MT5 desk's 16:55.
             window = slippage.rolling_window(time.time())
@@ -743,11 +688,11 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         names = {key: (pair or {}).get('name') or key
                  for key, pair in (raw.get('pairs') or {}).items()}
         body = slippage.report(positions, window=window, names=names)
-        # Which MT5 account, at which broker: the terminal's own word.
+        # Where the prices came from: IBKR, and which app answered.
         body['account_info'] = {
-            name: {'login': (info or {}).get('login'),
-                   'broker': ((info or {}).get('company')
-                              or (info or {}).get('server'))}
+            name: {'login': None,
+                   'broker': ('IBKR ' + str((info or {}).get('app') or ''))
+                   .strip()}
             for name, info in (snapshot.get('accounts') or {}).items()}
         # The journal over the SAME window, on the broker's stamps, as
         # the check on coverage: positions we know about against deals
@@ -761,20 +706,8 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         except Exception as e:                    # a journal mid-write
             logging.error('the journal could not be counted: %s', e)
             body['journal'] = None
-        # Maker or taker, and the gap between the legs: from OKX's own
-        # fills over the same window, with this account's VIP rates.
-        try:
-            to_ms = window['to'] * 1000.0 + shift
-            fills = [f for f in db.fills(ours_only=True, since_ms=from_ms,
-                                         limit=5000)
-                     if (f.get('broker_time_ms') or 0) <= to_ms]
-            fee_bps = {key: (pair or {}).get('fee_bps')
-                       for key, pair in (snapshot.get('pairs') or {}).items()}
-            body['fill_quality'] = slippage.fill_quality(fills, positions,
-                                                         fee_bps)
-        except Exception as e:
-            logging.error('fill quality could not be read: %s', e)
-            body['fill_quality'] = None
+        # Maker or taker is a broker's answer; a recorded trade has none.
+        body['fill_quality'] = None
         return body, None
 
     # -- the Analysis tab ------------------------------------------------------
@@ -882,257 +815,6 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         response.headers['Cache-Control'] = 'no-store'
         return response
 
-    # -- MANAGED ACCOUNTS: the mirror's followers, set up from the screen --
-
-    MIRROR_NUMBERS = ('multiple', 'capital', 'max_margin',
-                      'daily_loss_limit', 'max_trades_day',
-                      'maker_timeout_sec', 'profit_share_pct')
-
-    def mirror_section(raw):
-        section = raw.setdefault('mirror', {})
-        section.setdefault('enabled', False)
-        section.setdefault('open_window_sec', 60)
-        section.setdefault('followers', [])
-        return section
-
-    def follower_keys(name):
-        """The .env names a follower's key is kept under - the ones the
-        engine's mirror reads (OKX_API_KEY_MIRROR_<NAME> and so on)."""
-        return cfg.okx_env_keys(f'mirror_{name}')
-
-    def follower_row(row):
-        """A follower for the screen: its settings, and only WHETHER each
-        part of its key is saved - never a value."""
-        keys = follower_keys(row.get('name'))
-        return dict({k: row.get(k) for k in (
-            'name', 'demo', 'enabled', 'execution', 'pairs', 'base_url')
-            + MIRROR_NUMBERS},
-            key_set=bool(os.environ.get(keys[0])),
-            secret_set=bool(os.environ.get(keys[1])),
-            passphrase_set=bool(os.environ.get(keys[2])),
-            key_env=keys[0])
-
-    @app.get('/api/mirror/accounts')
-    def api_mirror_accounts():
-        raw = cfg.load_raw(config_path)
-        section = raw.get('mirror') or {}
-        from . import client_portal
-        mirror_now = (status() or {}).get('mirror') or {}
-        live = {f.get('name'): f for f in mirror_now.get('followers') or ()}
-        holding = {name: f.get('holding') or 0 for name, f in live.items()}
-        logins = client_portal.read_logins(config_path)
-        return jsonify({
-            'ok': True, 'enabled': bool(section.get('enabled')),
-            'open_window_sec': section.get('open_window_sec', 60),
-            'followers': [dict(
-                follower_row(r), holding=holding.get(r.get('name'), 0),
-                # OKX's own figures, as the engine last read them.
-                balance=(live.get(r.get('name')) or {}).get('balance'),
-                cash=(live.get(r.get('name')) or {}).get('cash'),
-                login=(logins.get(r.get('name')) or {}).get('username'))
-                for r in section.get('followers') or ()],
-            'pairs': [{'key': key, 'name': (pair or {}).get('name') or key}
-                      for key, pair in (raw.get('pairs') or {}).items()]})
-
-    @app.post('/api/mirror/settings')
-    def api_mirror_settings():
-        payload = request.get_json(silent=True) or {}
-        raw = cfg.load_raw(config_path)
-        section = mirror_section(raw)
-        if 'enabled' in payload:
-            section['enabled'] = bool(payload['enabled'])
-        if 'open_window_sec' in payload:
-            try:
-                window = float(payload['open_window_sec'])
-            except (TypeError, ValueError):
-                window = -1
-            if window <= 0:
-                return jsonify({'ok': False, 'error': 'the copy window must '
-                                'be a number of seconds above 0'}), 400
-            section['open_window_sec'] = window
-        cfg.save_raw(config_path, raw)
-        return jsonify({'ok': True, 'enabled': section['enabled'],
-                        'open_window_sec': section['open_window_sec']})
-
-    @app.post('/api/mirror/discover')
-    def api_discover_mirror_account():
-        """CONNECT A MANAGED ACCOUNT FROM ITS KEY ALONE.
-
-        Tries the key on OKX live and on demo (a key works on one only),
-        and reads the account itself: its UID, the key's label and
-        permissions, what kind of account it is, and its equity. From
-        that: a name, whether it is demo, its capital, and the multiple -
-        CAPITAL-PROPORTIONAL, its equity over the master's, so a client
-        twice your size copies twice your size. Nothing is saved here;
-        the screen shows what was found and the trader adds it.
-        """
-        payload = request.get_json(silent=True) or {}
-        key, secret, phrase = (str(payload.get(f) or '').strip() for f in
-                               ('api_key', 'secret', 'passphrase'))
-        if not (key and secret and phrase):
-            return jsonify({'ok': False, 'error': 'the API key, secret and '
-                            'passphrase are all needed'}), 400
-        found = None
-        problems = []
-        for demo in (False, True):
-            client = make_okx_client(key, secret, phrase, demo)
-            try:
-                config = (client.get('/api/v5/account/config',
-                                     private=True) or [{}])[0]
-            except Exception as e:
-                problems.append(f"{'demo' if demo else 'live'}: {e}")
-                continue
-            try:
-                balance = (client.get('/api/v5/account/balance',
-                                      private=True) or [{}])[0]
-            except Exception as e:
-                balance = {}
-                problems.append(f'balance not read: {e}')
-            found = (demo, config, balance)
-            break
-        if found is None:
-            return jsonify({'ok': False, 'error': 'OKX did not accept this '
-                            'key on live or demo - check all three parts '
-                            'were copied in full', 'details': problems}), 400
-        demo, config, balance = found
-        kinds = {'0': 'main account', '1': 'standard sub-account',
-                 '2': 'managed trading sub-account',
-                 '5': 'custody trading sub-account'}
-        kind = str(config.get('type') if config.get('type') is not None
-                   else '')
-        perm = str(config.get('perm') or '')
-        try:
-            equity = float(balance.get('totalEq'))
-        except (TypeError, ValueError):
-            equity = None
-        master = master_equity()
-        multiple = (round(equity / master, 2)
-                    if equity and master else None)
-        uid = str(config.get('uid') or '')
-        label = str(config.get('label') or '')
-        name = re.sub(r'[^A-Za-z0-9 _-]', '', label).strip()[:40] or \
-            (f'client_{uid[-4:]}' if uid else 'client')
-        if not re.match(r'[A-Za-z0-9]', name):
-            name = 'client_' + name
-        taken = {str(r.get('name')) for r in (cfg.load_raw(config_path).get(
-            'mirror') or {}).get('followers') or ()}
-        base, n = name, 2
-        while name in taken:
-            name, n = f'{base}_{n}', n + 1
-        warnings = []
-        if 'trade' not in perm:
-            warnings.append('this key cannot TRADE: create it with the '
-                            'Trade permission')
-        if kind and kind != '2':
-            warnings.append(f'this is a {kinds.get(kind, "type " + kind)}, '
-                            f'not a managed trading sub-account')
-        if multiple is None:
-            warnings.append('the multiple could not be worked out (' + (
-                'no equity on this account' if not equity else
-                'your own balance is not read yet') + ') - set it by hand')
-        return jsonify({
-            'ok': True, 'demo': demo, 'uid': uid, 'label': label,
-            'name': name, 'kind': kinds.get(kind, kind or None),
-            'managed': kind == '2', 'can_trade': 'trade' in perm,
-            'permissions': perm, 'position_mode': config.get('posMode'),
-            'equity': equity, 'master_equity': master,
-            'multiple': multiple, 'warnings': warnings})
-
-    def master_equity():
-        """Your own equity, as the engine last read it: the accounts the
-        ladders trade, added up. None while it is not read."""
-        snapshot = status() or {}
-        accounts = snapshot.get('accounts') or {}
-        names = set()
-        for pair in (snapshot.get('pairs') or {}).values():
-            for leg in ('leg_a_account', 'leg_b_account'):
-                if (pair or {}).get(leg):
-                    names.add(pair[leg])
-        total = 0.0
-        for name in names or set(accounts):
-            try:
-                total += float((accounts.get(name) or {}).get('equity')
-                               or 0.0)
-            except (TypeError, ValueError):
-                continue
-        return round(total, 2) if total > 0 else None
-
-    @app.post('/api/mirror/accounts/<path:name>')
-    def api_save_mirror_account(name):
-        """Add or change one managed account: its settings to config.json,
-        the three parts of its API key to .env - never to the config, a
-        log line or an answer. The engine picks it up within seconds,
-        without a restart (a restart would switch the Algo off)."""
-        payload = request.get_json(silent=True) or {}
-        name = (name or '').strip()
-        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _-]{0,39}', name):
-            return jsonify({'ok': False, 'error': 'a name is letters, digits, '
-                            'spaces, - or _ (40 at most)'}), 400
-        raw = cfg.load_raw(config_path)
-        section = mirror_section(raw)
-        rows = section['followers']
-        row = next((r for r in rows if str(r.get('name')) == name), None)
-        if payload.get('new') and row is not None:
-            return jsonify({'ok': False, 'error': f'there is already a managed '
-                            f'account called {name}'}), 409
-        if row is None:
-            row = {'name': name, 'enabled': True, 'demo': True,
-                   'execution': 'MIRROR'}
-            rows.append(row)
-        problems = []
-        for field in MIRROR_NUMBERS:
-            if field not in payload:
-                continue
-            value = payload[field]
-            if value in (None, ''):
-                row.pop(field, None)
-                continue
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                problems.append(f'{field.replace("_", " ")}: not a number')
-                continue
-            if number < 0 or (field == 'multiple' and number <= 0):
-                problems.append(f'{field.replace("_", " ")} must be above 0'
-                                if field == 'multiple' else
-                                f'{field.replace("_", " ")} cannot be negative')
-                continue
-            row[field] = int(number) if field == 'max_trades_day' else number
-        if not row.get('multiple'):
-            problems.append('multiple: how much of each trade this account '
-                            'takes, above 0 (0.5 = half)')
-        for field in ('demo', 'enabled'):
-            if field in payload:
-                row[field] = bool(payload[field])
-        if 'execution' in payload:
-            execution = str(payload['execution'] or 'MIRROR').upper()
-            if execution not in ('MIRROR', 'TAKER'):
-                problems.append('execution: MIRROR or TAKER')
-            else:
-                row['execution'] = execution
-        if 'pairs' in payload:
-            pairs = payload['pairs']
-            if isinstance(pairs, str):
-                pairs = [p.strip() for p in pairs.split(',') if p.strip()]
-            row['pairs'] = list(pairs or []) or None
-            if not row['pairs']:
-                row.pop('pairs')
-        if problems:
-            return jsonify({'ok': False, 'error': '; '.join(problems)}), 400
-        env_path = os.path.join(os.path.dirname(
-            os.path.abspath(config_path)) or '.', '.env')
-        for field, env in zip(('api_key', 'secret', 'passphrase'),
-                              follower_keys(name)):
-            value = (payload.get(field) or '').strip()
-            if value:
-                cfg.write_env_value(env_path, env, value)
-        cfg.save_raw(config_path, raw)
-        return jsonify({'ok': True, 'account': follower_row(row),
-                        'note': 'saved - the engine picks it up in a few '
-                                'seconds, no restart'})
-
-    # -- the economic calendar ------------------------------------------------
-
     CALENDAR_KEYS = ('BLS_API_KEY', 'EIA_API_KEY')
 
     @app.get('/api/calendar/keys')
@@ -1168,216 +850,6 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             os.environ[key] = value
             saved.append(key)
         return jsonify({'ok': True, 'saved': saved})
-
-    @app.delete('/api/mirror/accounts/<path:name>')
-    def api_delete_mirror_account(name):
-        """Remove a managed account - never while it holds a copy: its
-        copies must close first (Close copies on the Mirror tab), or a
-        position would be left with nobody watching it."""
-        raw = cfg.load_raw(config_path)
-        section = mirror_section(raw)
-        rows = section['followers']
-        if not any(str(r.get('name')) == name for r in rows):
-            return jsonify({'ok': False,
-                            'error': f'no managed account {name}'}), 404
-        mirror_now = (status() or {}).get('mirror') or {}
-        held = next((f.get('holding') or 0 for f in mirror_now.get(
-            'followers') or () if f.get('name') == name), 0)
-        if held:
-            return jsonify({'ok': False, 'error': f'{name} still holds '
-                            f'{held} copy(ies) - close them first (Close '
-                            f'copies on the Mirror tab), then remove it'}), 409
-        section['followers'] = [r for r in rows if str(r.get('name')) != name]
-        cfg.save_raw(config_path, raw)
-        from . import client_portal
-        client_portal.remove_login(config_path, name)
-        env_path = os.path.join(os.path.dirname(
-            os.path.abspath(config_path)) or '.', '.env')
-        for env in follower_keys(name):
-            if os.environ.get(env):
-                cfg.write_env_value(env_path, env, '')
-        return jsonify({'ok': True, 'removed': name})
-
-    @app.post('/api/mirror/accounts/<path:name>/login')
-    def api_mirror_login(name):
-        """The client's own sign-in to their dashboard: a username and a
-        password, kept only as a salted hash. Blank password: remove it."""
-        from . import client_portal
-        raw = cfg.load_raw(config_path)
-        if not any(str(r.get('name')) == name for r in
-                   (raw.get('mirror') or {}).get('followers') or ()):
-            return jsonify({'ok': False,
-                            'error': f'no managed account {name}'}), 404
-        payload = request.get_json(silent=True) or {}
-        if payload.get('remove'):
-            client_portal.remove_login(config_path, name)
-            return jsonify({'ok': True, 'login': None})
-        try:
-            client_portal.set_login(config_path, name, payload.get('username'),
-                                    payload.get('password'))
-        except ValueError as e:
-            return jsonify({'ok': False, 'error': str(e)}), 400
-        return jsonify({'ok': True, 'login': (payload.get('username') or '')
-                        .strip().lower()})
-
-    def payout_state():
-        return os.path.join(os.path.dirname(os.path.abspath(status_path)),
-                            'mirror_state.json')
-
-    @app.get('/api/mirror/accounts/<path:name>/payouts')
-    def api_mirror_payouts(name):
-        """This client's profit payouts, month by month: the payout, and
-        whether it is accruing, due or paid (and when)."""
-        from . import clientdash
-        data = clientdash.gather(name, config_path, payout_state())
-        if data is None:
-            return jsonify({'ok': False,
-                            'error': f'no managed account {name}'}), 404
-        s = data['summary']
-        return jsonify({'ok': True, 'account': name,
-                        'share_pct': data['share_pct'],
-                        'paid': s.get('share_paid'), 'due': s['share_due'],
-                        'accruing': s['share_accruing'],
-                        'months': [{k: m.get(k) for k in (
-                            'month', 'label', 'pnl', 'share', 'status',
-                            'paid')} for m in reversed(data['months'])]})
-
-    @app.post('/api/mirror/accounts/<path:name>/payouts/<month>')
-    def api_mark_payout_paid(name, month):
-        """MARK A MONTH'S PAYOUT PAID: the amount as it stands now, the
-        date, and the manager's note (a transfer reference). Only a month
-        that has ENDED and owes a payout can be marked."""
-        from . import clientdash
-        data = clientdash.gather(name, config_path, payout_state())
-        if data is None:
-            return jsonify({'ok': False,
-                            'error': f'no managed account {name}'}), 404
-        row = next((m for m in data['months'] if m['month'] == month), None)
-        if row is None:
-            return jsonify({'ok': False,
-                            'error': f'no month {month} for {name}'}), 404
-        if row['status'] == 'accruing':
-            return jsonify({'ok': False, 'error': f'{row["label"]} has not '
-                            f'ended - its payout is still accruing'}), 409
-        if not row['share']:
-            return jsonify({'ok': False, 'error': f'{row["label"]} owes no '
-                            f'payout'}), 409
-        payload = request.get_json(silent=True) or {}
-        path = clientdash.payouts_path(config_path)
-        book = clientdash.read_json(path, {})
-        book.setdefault(name, {})[month] = {
-            'at': time.time(), 'amount': row['share'],
-            'note': str(payload.get('note') or '').strip()[:200]}
-        tmp = f'{path}.{os.getpid()}.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(book, f)
-        os.replace(tmp, path)
-        return jsonify({'ok': True, 'account': name, 'month': month,
-                        'paid': book[name][month]})
-
-    @app.delete('/api/mirror/accounts/<path:name>/payouts/<month>')
-    def api_unmark_payout(name, month):
-        from . import clientdash
-        path = clientdash.payouts_path(config_path)
-        book = clientdash.read_json(path, {})
-        if (book.get(name) or {}).pop(month, None) is None:
-            return jsonify({'ok': False, 'error': f'{month} is not marked '
-                            f'paid for {name}'}), 404
-        tmp = f'{path}.{os.getpid()}.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(book, f)
-        os.replace(tmp, path)
-        return jsonify({'ok': True, 'account': name, 'month': month})
-
-    @app.get('/mirror/client/<path:name>')
-    def mirror_client_preview(name):
-        """The client's dashboard as THEY see it, for the manager - the
-        same page the client portal serves after their login."""
-        from . import clientdash
-        state = os.path.join(os.path.dirname(os.path.abspath(status_path)),
-                             'mirror_state.json')
-        data = clientdash.gather(name, config_path, state)
-        if data is None:
-            return f'no managed account {name!r}', 404
-        response = app.make_response(clientdash.render(
-            data, preview=True, logout=False))
-        response.headers['Content-Type'] = 'text/html; charset=utf-8'
-        response.headers['Cache-Control'] = 'no-store'
-        return response
-
-    @app.get('/api/mirror/accounts/<path:name>/test')
-    def api_test_mirror_account(name):
-        """Can this managed account TRADE? The same checks as an
-        Exchanges account: OKX reachable, the key accepted and allowed to
-        trade, the account set up the way the desk trades."""
-        raw = cfg.load_raw(config_path)
-        row = next((r for r in (raw.get('mirror') or {}).get('followers')
-                    or () if str(r.get('name')) == name), None)
-        if row is None:
-            return jsonify({'ok': False,
-                            'error': f'no managed account {name}'}), 404
-        okx = cfg.AccountConfig(f'mirror_{name}', demo=row.get('demo', True),
-                                base_url=row.get('base_url'))
-        if not okx.has_api_key and not okx.base_url:
-            return jsonify({'ok': False, 'account': name, 'checks': [],
-                            'problems': ['no API key saved for this account '
-                                         'yet'], 'connected': False})
-        result = okx_checklist(name, okx).result()
-        return jsonify(dict(result, account=name, connected=result['ok'],
-                            problems=[c['message'] for c in result['checks']
-                                      if c['status'] == 'FAIL']))
-
-    @app.get('/mirror/report')
-    def mirror_report():
-        """ONE FOLLOWER's report: the Trader's (its copies, closed, with
-        their net P&L) or the Client's (returns on its capital, by day or
-        month - nothing about what was traded). From the mirror's own
-        record; the desk's positions are not read."""
-        from . import mirror as mirror_module
-        name = (request.args.get('follower') or '').strip()
-        raw = cfg.load_raw(config_path)
-        section = raw.get('mirror') or {}
-        row = next((f for f in section.get('followers') or ()
-                    if str(f.get('name')) == name), None)
-        if row is None:
-            return f'no follower {name!r} in config.json', 404
-        try:
-            days = float(request.args.get('days', 30))
-        except ValueError:
-            days = 30.0
-        now = time.time()
-        since = None if days <= 0 else now - days * 86400.0
-        state = os.path.join(os.path.dirname(os.path.abspath(status_path)),
-                             'mirror_state.json')
-        rows = mirror_module.report_positions(
-            mirror_module.load_closed(state), name, since)
-        try:
-            capital = max(0.0, float(row.get('capital') or 0.0))
-        except (TypeError, ValueError):
-            capital = 0.0
-        body = analysis.report(rows, now=now, capital=capital)
-        names = {key: (pair or {}).get('name') or key
-                 for key, pair in (raw.get('pairs') or {}).items()}
-        folder = os.path.dirname(os.path.abspath(config_path))
-        pnl = request.args.get('pnl') or 'show'
-
-        def link(mode):
-            query = dict(request.args.items(), pnl=mode)
-            return '/mirror/report?' + urlencode(query)
-        title = f'NEXUS IB \u00b7 {name}'
-        if request.args.get('view') == 'client':
-            page = trade_report.render_client(
-                body, days, now, logo=trade_report.logo_html(folder),
-                desk_name=title, pnl=pnl, link=link)
-        else:
-            page = trade_report.render(
-                body, names, days, None, now,
-                logo=trade_report.logo_html(folder), desk_name=title,
-                pnl=pnl, link=link)
-        response = app.make_response(page)
-        response.headers['Content-Type'] = 'text/html; charset=utf-8'
-        response.headers['Cache-Control'] = 'no-store'
-        return response
 
     @app.get('/api/analysis')
     def api_analysis():
@@ -1669,285 +1141,151 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                                             int(request.args.get('limit',
                                                                  200)))})
 
-    # -- account and symbol setup, which must work with the engine down ----
+    # -- the price source, which must work with the engine down ----------
+
+    def ib_rows(raw):
+        out = []
+        for name, account in (raw.get('accounts') or {}).items():
+            parsed = cfg.AccountConfig.from_dict(name, account or {})
+            out.append(dict(parsed.describe(), name=name))
+        return out
 
     @app.get('/api/accounts')
     def api_accounts():
-        """The OKX accounts: only WHETHER each part of a key is saved,
-        and under which .env name - never a value."""
+        """The price source(s): IBKR's app, host, port and client ID
+        (from .env), or the simulator. No password exists to show."""
         raw = cfg.load_raw(config_path)
-        accounts = []
-        for name, account in (raw.get('accounts') or {}).items():
-            account = account or {}
-            okx = cfg.AccountConfig.from_dict(name, account)
-            accounts.append({
-                'name': name, 'exchange': 'okx', 'demo': okx.demo,
-                'base_url': account.get('base_url') or '',
-                'key_env': okx.api_key_env,
-                'secret_env': okx.secret_env,
-                'passphrase_env': okx.passphrase_env,
-                'key_set': bool(okx.api_key),
-                'secret_set': bool(okx.api_secret),
-                'passphrase_set': bool(okx.api_passphrase)})
-        return jsonify({'accounts': accounts})
+        return jsonify({'accounts': ib_rows(raw),
+                        'defaults': {'GATEWAY': {'live': 4001, 'paper': 4002},
+                                     'TWS': {'live': 7496, 'paper': 7497}}})
 
     @app.post('/api/accounts/<path:name>')
     def api_save_account(name):
-        """An OKX account: demo or live, an optional base URL, and the
-        three parts of its API key - which go to .env (and this
-        process's environment, so Test works at once), never to the
-        config and never to a log line."""
+        """IBKR's connection: IB_APP, IB_HOST, IB_PORT (blank = the app's
+        default), IB_CLIENT_ID, IB_PAPER - into .env, never a password.
+        `exchange` SIM adds the simulator instead."""
         payload = request.get_json(silent=True) or {}
         raw = cfg.load_raw(config_path)
         raw.setdefault('accounts', {})
         account = raw['accounts'].setdefault(name, {})
-        account['exchange'] = 'okx'
-        if 'demo' in payload:
-            account['demo'] = bool(payload.get('demo'))
-        account.setdefault('demo', True)
-        url = (payload.get('base_url') or '').strip()
-        if url and not re.match(r'^https?://', url):
-            return jsonify({'ok': False,
-                            'error': 'the base URL must start with https:// '
-                                     '- leave it blank for www.okx.com'}), 400
-        account['base_url'] = url or None
-        keys = cfg.okx_env_keys(name)
-        fields = (('api_key', 'api_key_env'), ('secret', 'secret_env'),
-                  ('passphrase', 'passphrase_env'))
-        for env, (_field, key_field) in zip(keys, fields):
-            account[key_field] = account.get(key_field) or env
+        exchange = str(payload.get('exchange') or account.get('exchange')
+                       or 'IBKR').upper()
+        account['exchange'] = 'SIM' if exchange == 'SIM' else 'IBKR'
         env_path = os.path.join(os.path.dirname(
             os.path.abspath(config_path)) or '.', '.env')
-        for field, key_field in fields:
-            value = (payload.get(field) or '').strip()
-            if value:
-                cfg.write_env_value(env_path, account[key_field], value)
-                os.environ[account[key_field]] = value
+        if account['exchange'] == 'IBKR':
+            app_name = str(payload.get('app') or '').strip().upper()
+            if app_name and app_name not in ('GATEWAY', 'TWS'):
+                return jsonify({'ok': False, 'error': 'the app is GATEWAY or '
+                                                      'TWS'}), 400
+            port = str(payload.get('port') or '').strip()
+            if port and not port.isdigit():
+                return jsonify({'ok': False, 'error': 'the port is a number '
+                                                      '- or blank for the '
+                                                      'app\'s default'}), 400
+            client = str(payload.get('client_id') or '').strip()
+            if client and not client.isdigit():
+                return jsonify({'ok': False, 'error': 'the client ID is a '
+                                                      'whole number'}), 400
+            host = str(payload.get('host') or '').strip()
+            if host and not re.match(r'^[A-Za-z0-9.\-:]+$', host):
+                return jsonify({'ok': False, 'error': 'the host is a name or '
+                                                      'an address, like '
+                                                      '127.0.0.1'}), 400
+            for key, value in (('IB_APP', app_name), ('IB_HOST', host),
+                               ('IB_PORT', port), ('IB_CLIENT_ID', client)):
+                if key in ('IB_APP', 'IB_CLIENT_ID') and not value:
+                    continue
+                if key in ('IB_HOST', 'IB_PORT') and key.lower()[3:] \
+                        not in payload:
+                    continue
+                cfg.write_env_value(env_path, key, value)
+            if 'paper' in payload:
+                cfg.write_env_value(env_path, 'IB_PAPER',
+                                    'true' if payload.get('paper')
+                                    else 'false')
         cfg.save_raw(config_path, raw)
-        return jsonify({'ok': True, 'account': name, 'exchange': 'okx',
+        return jsonify({'ok': True, 'account': name,
+                        'exchange': account['exchange'],
                         'restart_required': True,
                         'note': 'saved — the engine restarts by itself to '
                                 'pick it up'})
 
-    def okx_config(name):
-        """This account as an AccountConfig, or None."""
+    def account_config(name):
         raw = cfg.load_raw(config_path)
         row = (raw.get('accounts') or {}).get(name)
         return None if row is None else cfg.AccountConfig.from_dict(name, row)
 
-    def open_okx_leg(account):
-        """A short-lived direct connection to OKX for this account.
-
-        Its ticket ledger is a scratch copy, so nothing the web process
-        does can overwrite the engine's own record of its tickets."""
-        import tempfile
-        from .okx_broker import OKXBroker
-        broker = OKXBroker(account, ledger_path=tempfile.mkdtemp(
-            prefix='okxweb-'))
-        broker.initialize()
-        return LocalLeg(broker)
-
-    _okx_orders_cache = {}
-
-    def desk_ledger(name):
-        """The ENGINE's own ticket ledger for this account, read only:
-        which OKX order is which desk ticket. The web process never
-        writes it."""
-        base = os.environ.get('OKX_LEDGER_DIR', 'data')
-        path = os.path.join(base, f'okx_ledger_{name}.json')
-        try:
-            with open(path, encoding='utf-8') as handle:
-                return (json.load(handle) or {}).get('ords') or {}
-        except (OSError, ValueError):
-            return {}
-
-    @app.get('/api/okx_orders')
-    def api_okx_orders():
-        """Every OKX account's orders as OKX holds them: working ones,
-        and the last week's finished ones. Read live, cached ten
-        seconds - for reconciling what the desk sent with what OKX did."""
-        now = time.time()
-        cached = _okx_orders_cache.get('body')
-        if cached and now - cached[0] < 10 and not request.args.get('fresh'):
-            return jsonify(cached[1])
-        raw = cfg.load_raw(config_path)
-        accounts, rows, errors = (raw.get('accounts') or {}), [], {}
-        for name in sorted(accounts):
-            account = okx_config(name)
-            if account is None:
-                continue
-            leg = None
-            try:
-                leg = open_okx_leg(account)
-                ledger = desk_ledger(name)
-                for row in leg.broker.okx_orders():
-                    meta = ledger.get(row['ord_id']) or {}
-                    row.update({
-                        'account': name,
-                        'desk_ticket': meta.get('ticket'),
-                        'position_ticket': meta.get('position_ticket'),
-                        'entry': meta.get('entry'),
-                        'comment': meta.get('comment') or ''})
-                    rows.append(row)
-            except Exception as e:
-                errors[name] = str(e)
-            finally:
-                if leg is not None:
-                    try:
-                        leg.close()
-                    except Exception:
-                        pass
-        rows.sort(key=lambda o: -o['updated_ms'])
-        body = {'ok': True, 'at': now, 'orders': rows, 'errors': errors}
-        _okx_orders_cache['body'] = (now, body)
-        return jsonify(body)
-
-    def okx_checklist(name, account):
-        leg = open_okx_leg(account)
-        checklist = diagnostics.Checklist()
-        try:
-            diagnostics.check_okx_account(
-                checklist, name, leg.broker,
-                has_keys=account.has_api_key or bool(account.base_url))
-        finally:
-            leg.close()
-        return checklist
+    def open_feed(account):
+        """A short-lived connection of the WEB process's own: the
+        simulator, or IB Gateway / TWS under the engine's client ID + 1,
+        so the two never collide. The caller closes it."""
+        factory = app.config.get('FEED_FACTORY')
+        if factory is not None:
+            return LocalLeg(factory(account))
+        if account.is_sim:
+            from .simfeed import SimFeed
+            feed = SimFeed(account)
+        else:
+            from .ib_feed import IBFeed
+            feed = IBFeed(account, client_id_offset=1)
+        leg = LocalLeg(feed)
+        leg.connect()
+        return leg
 
     def no_account(name):
         return jsonify({'ok': False,
-                        'error': f"no account '{name}' - add it on the "
-                                 f"Exchanges page"}), 404
-
-    @app.get('/api/accounts/<path:name>/symbols')
-    def api_find_symbols(name):
-        """Every SPOT, SWAP and FUTURES instrument OKX lists, searched by
-        name: BTC, ETH-USDT, -SWAP, 2612... Works with the engine down,
-        and needs no key."""
-        okx = okx_config(name)
-        if okx is None:
-            return no_account(name)
-        leg = open_okx_leg(okx)
-        try:
-            found = leg.find_symbols(request.args.get('q', ''), 60)
-        finally:
-            leg.close()
-        return jsonify({'ok': True, 'symbols': found or [],
-                        'terminal': {'server': 'OKX demo' if okx.demo
-                                     else 'OKX live'}})
+                        'error': f"no price source '{name}' - add IBKR on "
+                                 f"the Exchanges page"}), 404
 
     @app.get('/api/accounts/<path:name>/test')
     @app.get('/api/accounts/<path:name>/connect')
     def api_test_account(name):
-        """Can this account TRADE? OKX reachable, the key accepted and
-        allowed to trade, the account set up the way the desk trades -
-        in OKX's own words and codes."""
-        okx = okx_config(name)
-        if okx is None:
+        """What answered: which app, its server version, live or paper,
+        the market-data farms. Nothing on the configured port: tries the
+        other app's defaults and SAYS what it found - never switches."""
+        account = account_config(name)
+        if account is None:
             return no_account(name)
-        result = okx_checklist(name, okx).result()
+        checklist = diagnostics.Checklist()
+        found = diagnostics.check_ibkr(checklist, name, account,
+                                       open_feed=open_feed,
+                                       probe=app.config.get('IB_PROBE'))
+        result = checklist.result()
         return jsonify(dict(result, account=name, connected=result['ok'],
+                            found=found,
                             problems=[c['message'] for c in result['checks']
                                       if c['status'] == 'FAIL']))
 
-    @app.get('/api/accounts/<path:name>/diagnose')
-    def api_diagnose_account(name):
-        """Everything Test checks, plus every instrument on this account
-        and every pair that routes through it. The one to run before the
-        first trade of the day."""
-        raw = cfg.load_raw(config_path)
-        okx = okx_config(name)
-        if okx is None:
-            return no_account(name)
-        leg = open_okx_leg(okx)
-        checklist = diagnostics.Checklist()
-        pairs = {key: cfg.PairConfig.from_dict(key, row)
-                 for key, row in (raw.get('pairs') or {}).items()}
-        reports = {}
-        try:
-            diagnostics.check_okx_account(
-                checklist, name, leg.broker,
-                has_keys=okx.has_api_key or bool(okx.base_url))
-            account_info = leg.account_info()
-            for key, pair in pairs.items():
-                for symbol, role in ((pair.symbol_a, 'leg A'),
-                                     (pair.symbol_b, 'leg B')):
-                    account = (pair.account_a if role == 'leg A'
-                               else pair.account_b)
-                    if account != name or not symbol:
-                        continue
-                    if symbol not in reports:
-                        reports[symbol] = leg.symbol_report(symbol)
-                    diagnostics.check_symbol(checklist, name,
-                                             reports[symbol], role)
-            for key, pair in pairs.items():
-                if name not in (pair.account_a, pair.account_b):
-                    continue
-                report_a = reports.get(pair.symbol_a) or \
-                    leg.symbol_report(pair.symbol_a)
-                report_b = reports.get(pair.symbol_b) or \
-                    leg.symbol_report(pair.symbol_b)
-                diagnostics.check_pair(checklist, pair, report_a or {},
-                                       report_b or {},
-                                       account_currency=(account_info or {})
-                                       .get('currency'))
-        finally:
-            leg.close()
-        result = checklist.result()
-        return jsonify(dict(result, account=name, connected=result['ok']))
-
     @app.get('/api/connection')
     def api_connection():
-        """Is the SYSTEM connected — plainly, in one answer.
-
-        The operator's real question is never "did a request go out";
-        it is "can I trade right now". This answers that, and when the
-        answer is no it names the one thing to fix.
-        """
+        """Is the SYSTEM connected - plainly, in one answer: IBKR
+        answering, the engine up, and prices arriving."""
         raw = cfg.load_raw(config_path)
         snapshot = status()
-        accounts = []
         blockers = []
+        feeds_up = snapshot.get('feed') or {}
+        accounts = []
         for name in (raw.get('accounts') or {}):
-            leg, error, _code = open_leg(name)
-            row = {'account': name, 'connected': False, 'trading': False,
-                   'error': error}
-            if leg is not None:
-                try:
-                    terminal = leg.terminal_report()
-                finally:
-                    leg.close()
-                row.update({
-                    'connected': bool(terminal.get('logged_in')),
-                    'trading': bool(terminal.get('algo_trading')),
-                    'login': terminal.get('login'),
-                    'server': terminal.get('server'),
-                    'error': None})
-                if not row['connected']:
-                    blockers.append(f'{name}: OKX refused the key - '
-                                    f'{terminal.get("error") or "press Test"}')
-                elif not row['trading']:
-                    blockers.append(f'{name}: {terminal.get("error") or "the key cannot trade"}')
-            else:
-                blockers.append(f'{name}: {error}')
-            accounts.append(row)
-
+            row = feeds_up.get(name) or {}
+            accounts.append({'account': name,
+                             'connected': bool(row.get('connected')),
+                             'word': row.get('word') or 'DISCONNECTED',
+                             'lines': row.get('lines')})
+            if not row.get('connected'):
+                blockers.append(f'{name}: DISCONNECTED - is IB Gateway / '
+                                f'TWS running and logged in?')
         if not accounts:
-            blockers.append('no accounts are configured yet')
+            blockers.append('no price source is configured yet')
         if snapshot.get('engine') != 'up':
             blockers.append(snapshot.get('engine_note') or
                             'the coordinator is not running')
-
-        # "Everything passed" and "there was nothing to check" are not
-        # the same answer. With no pair configured the feed loop below
-        # never runs, so nothing objects — and the banner then reports a
-        # system ready to trade instruments it does not have.
         configured = raw.get('pairs') or {}
         if not configured:
             blockers.append('no pairs are configured yet')
         elif not [key for key, pair in configured.items()
                   if (pair or {}).get('enabled', True)]:
             blockers.append('every pair is disabled')
-
         feeds = []
         for key, pair in (snapshot.get('pairs') or {}).items():
             if not pair.get('enabled'):
@@ -1956,41 +1294,30 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             feeds.append({'pair': key, 'name': pair.get('name'),
                           'priced': market.get('spread') is not None,
                           'badge': market.get('feed_badge'),
+                          'dark_reason': pair.get('dark_reason'),
                           'errors': pair.get('errors') or []})
             if market.get('spread') is None:
-                blockers.append(f'{key}: no price yet')
-
+                blockers.append(f'{key}: ' + (pair.get('dark_reason')
+                                              or 'no price yet'))
         return jsonify({
-            'ok': not blockers,
-            'connected': not blockers,
-            'accounts': accounts,
-            'feeds': feeds,
+            'ok': not blockers, 'connected': not blockers,
+            'accounts': accounts, 'feeds': feeds,
             'engine': snapshot.get('engine'),
             'broker_clock': snapshot.get('broker_clock'),
             'blockers': blockers,
-            # Count them. "both" was hard coded, so ONE account with no
-            # pairs at all still read "both accounts logged in ... You
-            # can trade" — the screen asserting a second leg that was
-            # never configured.
-            'summary': (f'Connected — {len(accounts)} account'
-                        f'{"" if len(accounts) == 1 else "s"} connected, '
-                        f'trading allowed, and prices arriving. '
-                        f'You can trade.'
+            'summary': ('Connected — IBKR answering and prices arriving. '
+                        'Signals are live; every trade is placed in TT.'
                         if not blockers else
-                        'Not ready to trade: ' + blockers[0]),
+                        'Not ready: ' + blockers[0]),
         })
 
     @app.get('/api/accounts/<path:name>/symbol/<path:symbol>')
     def api_symbol(name, symbol):
-        """One instrument's contract specs, read from OKX — never typed in.
-
-        Contract size, volume minimum and step and tick size are what the
-        hedge arithmetic is built on; a typed-in contract size is a hedge
-        error waiting for a different instrument.
-        """
-        leg, error, code = open_leg(name)
-        if leg is None:
-            return jsonify({'ok': False, 'error': error}), code
+        """One contract's specs, read from IBKR - never typed in."""
+        account = account_config(name)
+        if account is None:
+            return no_account(name)
+        leg = open_feed(account)
         try:
             report = leg.symbol_report(symbol)
         finally:
@@ -2000,26 +1327,9 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                             'report': report}), 404
         return jsonify({'ok': True, 'report': report})
 
-    def open_leg(name):
-        """A short-lived direct connection to one OKX account, or why
-        there is none: (leg, error, status) - the caller closes it."""
-        okx = okx_config(name)
-        if okx is None:
-            return None, f"no account '{name}'", 404
-        leg = open_okx_leg(okx)
-        if not leg.broker.connected:
-            error = leg.broker.last_error
-            leg.close()
-            return None, f'OKX did not answer for {name}: {error}', 503
-        return leg, None, 200
-
     @app.delete('/api/accounts/<path:name>')
     def api_delete_account(name):
-        """Remove an account — but never one a pair is still routing to.
-
-        A pair pointing at an account that no longer exists is a ladder
-        that cannot trade and cannot say why.
-        """
+        """Remove a price source - never one a pair still reads."""
         raw = cfg.load_raw(config_path)
         if name not in (raw.get('accounts') or {}):
             return jsonify({'ok': False, 'error': f'no account {name}'}), 404
@@ -2034,9 +1344,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                                      f"first."}), 409
         del raw['accounts'][name]
         cfg.save_raw(config_path, raw, allow_shrink=True)
-        return jsonify({'ok': True, 'deleted': name,
-                        'note': 'the password stays in .env until you clear '
-                                'it there'})
+        return jsonify({'ok': True, 'deleted': name})
 
     # -- pairs --------------------------------------------------------------
 
@@ -2068,9 +1376,10 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                 return jsonify({'ok': False,
                                 'error': f'leg {side.upper()} needs an '
                                          f'account and a symbol'}), 400
-            leg, error, code = open_leg(name)
-            if leg is None:
-                return jsonify({'ok': False, 'error': error}), code
+            account = account_config(name)
+            if account is None:
+                return no_account(name)
+            leg = open_feed(account)
             legs[side] = leg
             try:
                 specs[side] = leg.symbol_report(symbol)
@@ -2081,9 +1390,9 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                                 'error': specs[side].get('error')}), 404
 
         price_a, price_b = _mid(specs['a']), _mid(specs['b'])
-        okx_type, okx_type_why = okx_pair_type(specs['a'], specs['b'])
+        kind, kind_why = futures_pair_type(specs['a'], specs['b'])
         suggested, why = hedgeratio.suggest(
-            pair.get('pair_type') or okx_type or 'SPOT_FUTURE',
+            pair.get('pair_type') or kind or 'RELATED',
             price_a, price_b)
         beta = float(pair.get('hedge_ratio') or suggested or 1.0)
         # What one Qty means on each leg. BOTH are the trader's, and a
@@ -2104,28 +1413,21 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             'specs': specs,
             'suggested_beta': suggested,
             'beta_reason': why,
-            # OKX: what the two instruments ARE decides the pair type -
-            # spot or perp against a perp or future of the same coin is a
-            # basis; two coins are two different instruments.
-            'pair_type_suggestion': okx_type,
-            'pair_type_reason': okx_type_why,
-            'fees_bps': {side: {'maker': specs[side].get('maker_bps'),
-                                'taker': specs[side].get('taker_bps')}
-                         for side in ('a', 'b')},
-            'funding': {side: specs[side].get('funding_rate')
-                        for side in ('a', 'b')},
+            # Two months of one product are a CALENDAR; two products
+            # are two instruments priced by a hedge ratio.
+            'pair_type_suggestion': kind,
+            'pair_type_reason': kind_why,
             'stamped_for': hedgeratio.pair_signature(
                 (pair.get('leg_a') or {}).get('symbol'),
                 (pair.get('leg_b') or {}).get('symbol')),
             'increment': increment,
             'increment_derivation': (
                 f'max(tick B {tick_b:g}, beta {beta:g} x tick A {tick_a:g})'
-                if increment else 'both legs need a tick size from OKX'),
+                if increment else 'both legs need a tick size from IBKR'),
             'clip_lots_a': clip_a, 'clip_lots_b': clip_b,
             'clip_derivation': (
-                f'1 Qty = {clip_a:g} lots A / {clip_b:g} lots B. This '
-                f"broker's minimums are {specs['a'].get('volume_min')} and "
-                f"{specs['b'].get('volume_min')} lots"),
+                f'1 Qty = {clip_a:g} contracts A / {clip_b:g} contracts B '
+                f'- futures trade in whole contracts'),
             'spread_units': sizing.spread_units(
                 clip_b, specs['b'].get('contract_size')),
             'min_notional_usd': floor,
@@ -2288,23 +1590,19 @@ def _tidy_key(key):
     return re.sub(r'\s*\|\s*', '|', str(key or '').strip())
 
 
-def okx_pair_type(spec_a, spec_b):
-    """(pair type, why) for two OKX instruments, or (None, None) when
-    either is not one. BTC-USDT / BTC-USDT-SWAP / BTC-USD_UM-261225: the
-    coin is the first part of the instrument id."""
-    kind_a, kind_b = spec_a.get('inst_type'), spec_b.get('inst_type')
-    if not kind_a or not kind_b:
+def futures_pair_type(spec_a, spec_b):
+    """(pair type, why) for two futures: two months of one product (one
+    trading class) are a calendar, decided when the near one expires;
+    two products are two instruments priced by a hedge ratio."""
+    class_a = spec_a.get('trading_class') or spec_a.get('local_symbol')
+    class_b = spec_b.get('trading_class') or spec_b.get('local_symbol')
+    if not class_a or not class_b:
         return None, None
-    coin_a = str(spec_a.get('symbol') or '').split('-')[0]
-    coin_b = str(spec_b.get('symbol') or '').split('-')[0]
-    if coin_a != coin_b:
-        return 'RELATED', (f'{coin_a} against {coin_b}: two different '
-                           f'coins, priced by a hedge ratio, no carry')
-    if kind_a == 'FUTURES' and kind_b == 'FUTURES':
-        return 'FUTURE_FUTURE', (f'two {coin_a} futures: a calendar, decided '
-                                 f'when the near one expires')
-    return 'SPOT_FUTURE', (f'{coin_a} {kind_a.lower()} against '
-                           f'{kind_b.lower()}: a basis, beta 1')
+    if class_a == class_b:
+        return 'FUTURE_FUTURE', (f'two {class_a} months: a calendar, front '
+                                 f'minus back, beta 1')
+    return 'RELATED', (f'{class_a} against {class_b}: two products, priced '
+                       f'by a hedge ratio')
 
 
 def _mid(report):
@@ -2350,7 +1648,7 @@ def _open_position(snapshot, key):
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description='OKX spread desk web UI')
+    parser = argparse.ArgumentParser(description='NEXUS IB web UI')
     parser.add_argument('--config', default='config.json')
     parser.add_argument('--status', default='status.json')
     parser.add_argument('--commands', default='commands.jsonl')

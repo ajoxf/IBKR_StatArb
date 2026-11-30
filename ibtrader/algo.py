@@ -3,16 +3,15 @@
 This system is a MANUAL ladder with an Algo beside it. The rule this
 module is where it would be lost:
 
-    Nothing places an order by itself — except a ladder's Algo in LIVE,
-    which a person switched on and confirmed, today, and which then has
-    that ladder to itself.
+    Nothing places an order, ever. The Algo SIGNALS; the trader trades
+    in TT, and the desk records what they did.
 
 What follows DECIDES and says what it would do. **It does not place,
 modify or cancel an order itself** — a test reads this file as code and
 fails the build if it can reach a broker. What it decides leaves as an
 INTENT — "enter, selling the spread", "exit position POS-12, profit
-target" — handed to `algodesk`, which records it, and in LIVE hands it
-to `algoexec`, the one module that sends.
+target" — handed to `algodesk`, which shows it as an alert: an entry the trader
+may record with one click, an exit that records the close.
 
 One algo per ladder, and NONE by default:
 
@@ -63,13 +62,23 @@ FAIR_SPREAD = 'FAIR_SPREAD'
 ALGO = 'ALGO'
 ALGOS = (NONE, FAIR_SPREAD, ALGO)
 
-#: How the Algo's intents are handled. DRY_RUN records and shows them
-#: and sends nothing. LIVE also sends them: MARKET both legs to enter,
-#: closes by TICKET to exit. LIVE is confirmed every time it is switched
-#: on, and while it is on the ladder takes no new MANUAL orders.
-DRY_RUN = 'DRY_RUN'
-LIVE = 'LIVE'
-MODES = (DRY_RUN, LIVE)
+#: The Algo switch reads OFF or SIGNALS, and there is no third word.
+#: SIGNALS shows every intent as an alert and sends nothing: an entry is
+#: the trade spelled out for TT (with "Record it"), an exit RECORDS the
+#: close of the positions it is about. `DRY_RUN` is the name W3 gave the
+#: same mode; a saved row or an old page saying it still means SIGNALS.
+SIGNALS = 'SIGNALS'
+DRY_RUN = SIGNALS
+MODES = (SIGNALS,)
+
+
+def clean_mode(mode):
+    """SIGNALS for SIGNALS, DRY_RUN or blank; None for anything else -
+    a mode that would trade is not a mode on this desk."""
+    word = str(mode or SIGNALS).strip().upper()
+    if word in (SIGNALS, 'DRY_RUN', 'DRYRUN', 'SIGNAL'):
+        return SIGNALS
+    return None
 
 #: What kind of pair this is, which decides the fair-value arithmetic.
 SPOT_FUTURE = 'SPOT_FUTURE'
