@@ -1,5 +1,7 @@
 @echo off
-REM  OKX spread desk (Nexus) - double-click this to start trading.
+REM  NEXUS IB - futures spread signals. Double-click this to start the desk.
+REM  It reads prices from IB Gateway / TWS and never sends an order:
+REM  every trade is placed by hand in TT and RECORDED here.
 REM
 REM  It does the whole start: finds a Python, brings the dependencies up
 REM  to date, checks the machine can actually connect, runs the safety
@@ -133,7 +135,7 @@ REM  the internet, it is whether the imports the engine needs are HERE.
 echo   Checking dependencies...
 %PY% -m pip install --quiet --disable-pip-version-check --no-warn-script-location -r requirements.txt >nul 2>&1
 if errorlevel 1 (
-  %PY% -c "import flask, dotenv, requests" >nul 2>&1
+  %PY% -c "import flask, dotenv, requests, ib_async" >nul 2>&1
   if errorlevel 1 (
     echo   [X] The dependencies are not installed and could not be
     echo       fetched. Check this machine's internet connection and
@@ -145,10 +147,11 @@ if errorlevel 1 (
   echo       installed are complete, so carrying on.
 )
 
-REM --- 4. OKX -------------------------------------------------------------
-REM  There is no terminal to open: the engine talks to OKX's API itself.
-REM  The keys are entered on the Exchanges page, and its Test button
-REM  checks the key, the permissions and the account mode.
+REM --- 4. IBKR ------------------------------------------------------------
+REM  IB Gateway (or TWS) must be running and logged in on this PC, with
+REM  the API enabled, "Read-Only API" ticked and 127.0.0.1 trusted. The
+REM  connection is set on the Exchanges page (it goes to .env), and its
+REM  Test button says what answered. No IBKR password is kept here.
 goto :tests
 
 :tests
@@ -188,6 +191,6 @@ echo.
 %PY% start.py --config config.json
 
 echo.
-echo   The engine has stopped. Any positions you had are still on OKX;
-echo   open the OKX app or website to see them.
+echo   The engine has stopped. Nothing was ever sent from this desk: your
+echo   positions are in TT, and the recorded book comes back next start.
 pause

@@ -27,6 +27,7 @@ import os
 import re
 import secrets
 import threading
+import sys
 import time
 from datetime import date
 from urllib.parse import urlencode
@@ -1206,7 +1207,10 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         so the two never collide. The caller closes it."""
         factory = app.config.get('FEED_FACTORY')
         if factory is not None:
-            return LocalLeg(factory(account))
+            leg = LocalLeg(factory(account))
+            if not leg.ping():
+                leg.connect()
+            return leg
         if account.is_sim:
             from .simfeed import SimFeed
             feed = SimFeed(account)
@@ -1294,6 +1298,226 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                         if not blockers else
                         'Not ready: ' + blockers[0]),
         })
+
+    # -- the pair picker: contracts picked from IBKR, never typed ----------
+
+    _feeds = {}
+    _feeds_lock = threading.Lock()
+
+    def shared_feed():
+        """The web process's own connection to the price source, kept
+        open between requests (a picker asks many questions). The first
+        configured source; under the engine's client ID + 1."""
+        raw = cfg.load_raw(config_path)
+        names = list((raw.get('accounts') or {}))
+        if not names:
+            return None, 'no price source - add IBKR on the Exchanges page'
+        name = names[0]
+        with _feeds_lock:
+            leg = _feeds.get(name)
+            if leg is not None and leg.ping():
+                return leg, None
+            if leg is not None:
+                try:
+                    leg.close()
+                except Exception:
+                    pass
+            account = account_config(name)
+            leg = open_feed(account)
+            if not leg.ping():
+                error = getattr(leg.broker, 'last_error', None)
+                try:
+                    leg.close()
+                except Exception:
+                    pass
+                _feeds.pop(name, None)
+                return None, (f'IBKR did not answer ({error}) - is IB '
+                              f'Gateway / TWS running and logged in?')
+            _feeds[name] = leg
+            return leg, None
+
+    @app.get('/api/catalogue')
+    def api_catalogue():
+        from . import catalogue
+        return jsonify({'ok': True,
+                        'products': catalogue.search(request.args.get('q'))})
+
+    @app.get('/api/contracts')
+    def api_contracts():
+        """Every listed month of one product, from IBKR, sorted by
+        expiry, with today's volume and open interest where IBKR gives
+        them and the liquid month marked."""
+        from . import catalogue, pairbuild
+        symbol = (request.args.get('symbol') or '').strip()
+        if not symbol:
+            return jsonify({'ok': False, 'error': 'which product?'}), 400
+        product = catalogue.product(symbol) or {}
+        leg, error = shared_feed()
+        if leg is None:
+            return jsonify({'ok': False, 'error': error}), 503
+        rows, why = leg.broker.contract_months(
+            product.get('ib_symbol') or symbol,
+            request.args.get('exchange') or product.get('exchange'),
+            request.args.get('trading_class') or None)
+        if why:
+            return jsonify({'ok': False, 'error': why}), 404
+        reader = getattr(leg.broker, 'liquidity', None)
+        if reader is not None:
+            try:
+                hints = reader([r['con_id'] for r in rows])
+            except Exception as e:
+                logging.info('liquidity hint: %s', e)
+                hints = {}
+            for row in rows:
+                row.update(hints.get(row['con_id']) or {})
+        liquid = pairbuild.liquid_month(rows)
+        for i, row in enumerate(rows):
+            row['liquid'] = i == liquid
+            row.pop('_base', None)
+            row.pop('_vol', None)
+        return jsonify({'ok': True, 'product': product, 'months': rows})
+
+    def _desk_fees():
+        raw = cfg.load_raw(config_path)
+        settings = dict(cfg.DEFAULT_SETTINGS)
+        settings.update(raw.get('settings') or {})
+        return (settings.get('COMMISSION_PER_LOT_A'),
+                settings.get('COMMISSION_PER_LOT_B'))
+
+    @app.post('/api/pair_check')
+    def api_pair_check():
+        """The Pair check for two contracts, before the pair exists."""
+        from . import pairbuild
+        payload = request.get_json(silent=True) or {}
+        try:
+            con_a, con_b = int(payload.get('a')), int(payload.get('b'))
+        except (TypeError, ValueError):
+            return jsonify({'ok': False, 'error': 'pick both legs from '
+                                                  'IBKR first'}), 400
+        leg, error = shared_feed()
+        if leg is None:
+            return jsonify({'ok': False, 'error': error}), 503
+        fee_a, fee_b = _desk_fees()
+
+        def number(key, default):
+            try:
+                return float(payload.get(key) or default)
+            except (TypeError, ValueError):
+                return default
+        result = pairbuild.check(
+            leg, con_a, con_b,
+            window_days=int(number('window_days', 30)),
+            bar_min=int(number('bar_min', 15)), cap=int(number('cap', 5)),
+            fee_a=payload.get('fee_a', fee_a),
+            fee_b=payload.get('fee_b', fee_b),
+            lots_a=payload.get('lots_a'), lots_b=payload.get('lots_b'))
+        return jsonify(dict(result, ok=True, passes=result['ok']))
+
+    @app.post('/api/pairs/build')
+    def api_build_pair():
+        """Save a pair from the picker: the check runs again, and the
+        save is refused - with the reason - while anything that prices
+        the pair fails. Beta is the chosen ratio's effective beta."""
+        from . import pairbuild
+        payload = request.get_json(silent=True) or {}
+        try:
+            con_a, con_b = int(payload.get('a')), int(payload.get('b'))
+            lots_a, lots_b = int(payload.get('lots_a')), \
+                int(payload.get('lots_b'))
+        except (TypeError, ValueError):
+            return jsonify({'ok': False, 'error': 'both legs and a whole-'
+                                                  'contract ratio are '
+                                                  'needed'}), 400
+        leg, error = shared_feed()
+        if leg is None:
+            return jsonify({'ok': False, 'error': error}), 503
+        fee_a, fee_b = _desk_fees()
+        result = pairbuild.check(leg, con_a, con_b, fee_a=fee_a,
+                                 fee_b=fee_b, lots_a=lots_a, lots_b=lots_b,
+                                 wait_sec=1.0)
+        raw = cfg.load_raw(config_path)
+        account = next(iter(raw.get('accounts') or {}), 'ibkr')
+        config, why = pairbuild.pair_config(
+            result, name=payload.get('name') or None, account=account,
+            lots_a=lots_a, lots_b=lots_b, margin=payload.get('margin'))
+        if config is None:
+            return jsonify({'ok': False, 'error': why,
+                            'check': result}), 409
+        key = config.pop('key')
+        if key in (raw.get('pairs') or {}):
+            return jsonify({'ok': False, 'error': f'{key} is already a '
+                                                  f'pair'}), 409
+        rolled = None
+        old_key = payload.get('roll_from')
+        if old_key:
+            # ROLL: a new pair on the new months, carrying the old one's
+            # settings. Its history starts afresh - candles are kept by
+            # pair, and this is a new pair - so one pair's band never
+            # mixes two contract months. The old pair is switched off,
+            # never silently, and never while it holds a recorded trade.
+            old = (raw.get('pairs') or {}).get(old_key)
+            if old is None:
+                return jsonify({'ok': False, 'error': f'no pair {old_key} '
+                                                      f'to roll'}), 404
+            held = (((status() or {}).get('pairs') or {}).get(old_key)
+                    or {}).get('positions') or []
+            if held:
+                return jsonify({'ok': False, 'error': (
+                    f'{old_key} still holds {len(held)} recorded '
+                    f'position(s) - close them (and in TT) first; a roll '
+                    f'never carries a position across months')}), 409
+            for field in ('margin', 'algo_params', 'overnight',
+                          'time_in_force', 'order_type', 'exit_type',
+                          'commission_per_lot_a', 'commission_per_lot_b',
+                          'slippage_allowance', 'tp_target_pct_of_margin',
+                          'break_even_nights', 'max_positions',
+                          'max_quote_age_sec', 'default_quantity', 'rows',
+                          'roll_warn_days', 'algo_window'):
+                if field in old:
+                    config[field] = old[field]
+            config['name'] = payload.get('name') or old.get('name') or \
+                config['name']
+            old['enabled'] = False
+            old['rolled_to'] = key
+            rolled = old_key
+        raw.setdefault('pairs', {})[key] = config
+        cfg.save_raw(config_path, raw)
+        if rolled:
+            return jsonify({'ok': True, 'pair': key, 'config': config,
+                            'rolled_from': rolled,
+                            'note': f'rolled from {rolled}, which is now '
+                                    f'off - the band starts afresh'})
+        return jsonify({'ok': True, 'pair': key, 'config': config,
+                        'note': 'saved — the engine restarts by itself to '
+                                'pick it up'})
+
+    @app.post('/api/find_pairs')
+    def api_find_pairs():
+        """Analysis -> Find pairs: every two of a basket, ranked."""
+        from . import pairfinder
+        payload = request.get_json(silent=True) or {}
+        try:
+            con_ids = [int(c) for c in payload.get('con_ids') or ()]
+        except (TypeError, ValueError):
+            return jsonify({'ok': False, 'error': 'the basket is IBKR '
+                                                  'conIds'}), 400
+        if len(con_ids) < 2:
+            return jsonify({'ok': False, 'error': 'put at least two '
+                                                  'contracts in the '
+                                                  'basket'}), 400
+        leg, error = shared_feed()
+        if leg is None:
+            return jsonify({'ok': False, 'error': error}), 503
+        fee_a, _fee_b = _desk_fees()
+        folder = os.path.join(os.path.dirname(os.path.abspath(config_path)),
+                              'data', 'history')
+        body = pairfinder.find(
+            leg, con_ids, days=int(payload.get('days') or 30),
+            bar_min=int(payload.get('bar_min') or 15),
+            cap=int(payload.get('cap') or 5),
+            fees=payload.get('fee', fee_a),
+            cache=pairfinder.HistoryCache(folder))
+        return jsonify(dict(body, ok=True))
 
     @app.get('/api/accounts/<path:name>/symbol/<path:symbol>')
     def api_symbol(name, symbol):
@@ -1517,9 +1741,14 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                       'carry_rate_pct',
                       'show_fair_window', 'algo_window', 'algo_params',
                       'session_open', 'session_close',
-                      'break_start', 'break_end'):
+                      'break_start', 'break_end', 'roll_warn_days'):
             if field in payload:
                 pair[field] = payload[field]
+        if 'margin' in payload:
+            # Orient's figures as the trader entered them: cleaned, never
+            # a 0 for a blank, and dated when they say it was checked.
+            from . import margin as margin_module
+            pair['margin'] = margin_module.clean(payload['margin'])
         # A date that will not parse is REPORTED and the old value kept:
         # silently dropping it leaves the operator looking at a blank
         # field with no way to tell whether it was rejected or ignored.
@@ -1648,7 +1877,7 @@ def main():
     logging.basicConfig(level=logging.INFO,
                         format='%(asctime)s - %(levelname)s - [web] '
                                '%(message)s',
-                        handlers=[logging.StreamHandler()])
+                        handlers=[logging.StreamHandler(sys.stdout)])
     logsetup.setup('web')
     # The screen polls three times a second; a line for each poll buried
     # every error in web.log. Button presses and failures still log.

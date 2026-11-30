@@ -1,13 +1,13 @@
-/* Market sessions: when to expect the market to move.
+/* Market sessions: when CME Group's futures trade, and when they move.
  *
- * Crypto never closes, but it does not move evenly: volume and
- * volatility come with the big equity centres' opens - New York's
- * above all - and every perpetual on OKX settles FUNDING at 00:00,
- * 08:00 and 16:00 UTC, every day including weekends, when the basis
- * between a perp and its spot or future visibly snaps. The strip on
- * the top bar counts down to each, coloured by how close it is;
- * "Sessions" opens a 24-hour timeline; ten minutes before each event a
- * chime and a pop-up say so.
+ * CME Globex keeps the EXCHANGE's clock (US Central): it opens Sunday
+ * 17:00 and closes Friday 16:00 CT, with a daily maintenance BREAK from
+ * 16:00 to 17:00 CT. Volume comes with the day session (08:30 CT) and
+ * New York's cash open; US economic releases (the Calendar) move them
+ * too. The strip on the top bar counts down to each, coloured by how
+ * close it is; "Sessions" opens a 24-hour timeline; ten minutes before
+ * each event a chime and a pop-up say so. A PAIR's own hours - the
+ * overlap of both legs' IBKR trading hours - are on its ladder.
  *
  * DISPLAY ONLY. Nothing here reads the engine or sends anything. The
  * hours are each exchange's own, in its own city's time zone, so a
@@ -19,17 +19,21 @@
   'use strict';
 
   //: [name, time zone, open, close, which ends to alert on]
-  //: An `events` entry has no session: instants, every day, in UTC.
+  //: An `events` entry has no session: instants, on the days in
+  //: `eventDays`, in the market's own time zone.
   var MARKETS = [
-    {name: 'Tokyo', zone: 'Asia/Tokyo', open: '09:00', close: '15:30',
-     alert: ['open']},
-    {name: 'Hong Kong', zone: 'Asia/Hong_Kong', open: '09:30',
-     close: '16:00', alert: ['open']},
+    {name: 'CME day', zone: 'America/Chicago', open: '08:30',
+     close: '13:30', alert: ['open']},
     {name: 'London', zone: 'Europe/London', open: '08:00', close: '16:30',
      alert: ['open']},
     {name: 'New York', zone: 'America/New_York', open: '09:30',
      close: '16:00', alert: ['open', 'close']},
-    {name: 'OKX funding', zone: 'UTC', events: ['00:00', '08:00', '16:00'],
+    // Globex itself: the daily break and the reopen, on the exchange's
+    // clock - 16:00 Monday to Friday, 17:00 Sunday to Thursday.
+    {name: 'Globex', zone: 'America/Chicago', events: ['16:00', '17:00'],
+     eventDays: {'16:00': [1, 2, 3, 4, 5], '17:00': [0, 1, 2, 3, 4]},
+     eventWords: {'16:00': 'closes (daily break; Friday: the weekend)',
+                  '17:00': 'reopens'},
      alert: ['event']}
   ];
   var SOON_MIN = 30;        // amber: opens or closes within this
@@ -74,9 +78,17 @@
     var at = wall(now, market.zone);
     var best = null;
     market.events.forEach(function (hhmm) {
-      var delta = minutes(hhmm) - at.min;
-      if (delta <= 0) { delta += 1440; }
-      if (best === null || delta < best.at) { best = {at: delta, hhmm: hhmm}; }
+      var days = (market.eventDays || {})[hhmm];
+      for (var off = 0; off < 8; off++) {
+        var day = (at.day + off) % 7;
+        if (days && days.indexOf(day) < 0) { continue; }
+        var delta = off * 1440 + minutes(hhmm) - at.min;
+        if (delta <= 0) { continue; }
+        if (best === null || delta < best.at) {
+          best = {at: delta, hhmm: hhmm};
+        }
+        break;
+      }
     });
     return best;
   }
@@ -85,8 +97,9 @@
     /* One market, now: open or not, and what comes next, in words. */
     if (market.events) {
       var next = nextEvent(market, now);
-      return {name: market.name, local: next.hhmm + ' UTC', open: false,
+      return {name: market.name, local: next.hhmm + ' CT', open: false,
               event: true, toOpen: next.at, at: next.hhmm,
+              what: (market.eventWords || {})[next.hhmm] || '',
               tone: next.at <= SOON_MIN ? 'soon' : 'off'};
     }
     var at = wall(now, market.zone);
@@ -116,7 +129,10 @@
   }
 
   function words(row, market) {
-    if (row.event) { return 'in ' + span(row.toOpen); }
+    if (row.event) {
+      return (row.what ? row.what.split(' (')[0] + ' ' : '') + 'in ' +
+        span(row.toOpen) + ' (' + row.at + ' CT)';
+    }
     if (!row.open) { return 'opens in ' + span(row.toOpen); }
     if (row.tone === 'hot') {
       return 'JUST OPENED · ' + (market.closeWord || 'closes') + ' in ' +
@@ -137,8 +153,9 @@
     var events = [];
     rows.forEach(function (r, i) {
       if (r.event) {
-        events.push({at: r.toOpen, text: r.name + ' (' + r.at + ' UTC) in ' +
-                     span(r.toOpen)});
+        events.push({at: r.toOpen, text: r.name + ' ' +
+                     (r.what || '').split(' (')[0] + ' in ' +
+                     span(r.toOpen) + ' (' + r.at + ' CT)'});
       } else if (!r.open) {
         events.push({at: r.toOpen, text: r.name + ' opens in ' +
                      span(r.toOpen)});
@@ -186,9 +203,9 @@
       if (row.event) {
         if (row.toOpen <= ALERT_MIN) {
           out.push({key: alertKey(market.name, row.at, now),
-                    text: market.name + ' in ' + span(row.toOpen) + ' (' +
-                      row.at + ' UTC) — perps pay or receive funding, and ' +
-                      'the basis can snap'});
+                    text: market.name + ' ' + row.what + ' in ' +
+                      span(row.toOpen) + ' (' + row.at + ' CT) — a pair ' +
+                      'is quoted only while both legs trade'});
         }
         return;
       }
@@ -226,7 +243,8 @@
     var local = new Intl.DateTimeFormat('en-GB', {
       hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
       weekday: 'short'}).format(now);
-    return 'This PC ' + local + ' · UTC ' + hm(now, 'UTC');
+    return 'This PC ' + local + ' · exchange (CT) ' +
+      hm(now, 'America/Chicago') + ' · UTC ' + hm(now, 'UTC');
   }
 
   function renderStrip(now) {
@@ -241,8 +259,9 @@
       snap.rows.map(function (r, i) {
         return '<span class="mkt-chip ' + r.tone + '" title="' +
           esc(MARKETS[i].events
-            ? MARKETS[i].name + ': ' + MARKETS[i].events.join(', ') +
-              ' UTC, every day'
+            ? MARKETS[i].name + ': daily break ' +
+              MARKETS[i].events.join('–') + ' CT; shut Friday 16:00 to ' +
+              'Sunday 17:00 CT'
             : MARKETS[i].name + ': ' + MARKETS[i].open + '–' +
               MARKETS[i].close + ' local, weekdays') + '"><b>' +
           esc(r.name) + '</b> ' + esc(r.local) + ' · ' +
@@ -258,12 +277,16 @@
     var rows = MARKETS.map(function (market) {
       if (market.events) {
         var marks = market.events.map(function (hhmm) {
+          var at = wall(now, market.zone);
+          var shift = ((at.min - utcMin) % 1440 + 1440 + 720) % 1440 - 720;
+          var left = ((minutes(hhmm) - shift) % 1440 + 1440) % 1440;
           return '<div class="mkt-bar" style="left:' +
-            (minutes(hhmm) / 14.4) + '%;width:0.6%"></div>';
+            (left / 14.4) + '%;width:0.6%"></div>';
         }).join('');
         return '<div class="mkt-row"><div class="mkt-name"><b>' +
-          esc(market.name) + '</b><br><small>' +
-          market.events.join(' · ') + ' UTC, daily</small></div>' +
+          esc(market.name) + '</b><br><small>break ' +
+          market.events.join('–') + ' CT; Fri 16:00 – Sun 17:00 shut' +
+          '</small></div>' +
           '<div class="mkt-track">' + marks + '</div></div>';
       }
       // Where the session sits on TODAY's UTC clock: the local hours,
@@ -297,9 +320,9 @@
         (utcMin / 1440) + ')"><span>NOW</span></div></div>' +
       '<div class="mkt-note">Alerts: a chime and a pop-up ' + ALERT_MIN +
         ' minutes before each open, before New York’s 16:00 close, and ' +
-        'before every OKX funding settlement (00:00, 08:00, 16:00 UTC, ' +
-        'every day). The centres are weekdays only - exchange holidays ' +
-        'are not known here.</div>';
+        'before Globex’s daily break and reopen (16:00 / 17:00 CT). ' +
+        'Exchange holidays are not known here: each pair’s own hours ' +
+        'come from IBKR and are on its ladder.</div>';
   }
 
   function tick() {

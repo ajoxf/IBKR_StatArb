@@ -163,19 +163,16 @@ def test_a_stale_beta_names_the_beta_to_take_and_the_button():
     assert '0.028' in spread['fix'][0]
 
 
-def test_the_example_eth_btc_beta_is_derived_from_live_prices():
-    """config.example.json ships the ETH/BTC beta UNSTAMPED, so the
-    engine re-derives it on first start instead of trusting a number
-    from another year's prices."""
+def test_the_example_config_is_an_ibkr_source_and_no_typed_pair():
+    """config.example.json ships IBKR as the price source and NO pair:
+    contracts are picked from IBKR, never typed - a pair in the example
+    would be a conId nobody checked. Its fees are a placeholder, not 0."""
     import json, os
-    from ibtrader import hedgeratio
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    pairs = json.load(open(os.path.join(here, 'config.example.json')))['pairs']
-    pair = pairs['BTC-USDT-SWAP|ETH-USDT-SWAP']
-    beta, _ = hedgeratio.resolve(pair['hedge_ratio'], pair['hedge_ratio_for'],
-                                 pair['pair_type'], 'BTC-USDT-SWAP',
-                                 'ETH-USDT-SWAP', 62551.0, 1774.0)
-    assert beta is not None and abs(beta - 1774.0 / 62551.0) < 0.002
+    raw = json.load(open(os.path.join(here, 'config.example.json')))
+    assert raw['accounts'] == {'ibkr': {'exchange': 'IBKR'}}
+    assert raw['pairs'] == {}
+    assert raw['settings']['COMMISSION_PER_LOT_A'] > 0
 
 
 def test_two_leverages_on_one_hedge_are_warned_about():

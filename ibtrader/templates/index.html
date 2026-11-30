@@ -32,6 +32,8 @@
   <!-- When to expect the market to move: each big centre's open, and
        New York's settlement. Filled by sessions.js; display only. -->
   <span id="mkt-strip"></span>
+  <!-- IBKR: CONNECTED / DISCONNECTED, and the streaming lines used. -->
+  <span id="ib-badge" class="ib-badge off" title="Interactive Brokers (IB Gateway / TWS): prices only">IBKR —</span>
   <!-- The padlock, in the one place that is always on screen. TT puts
        it in the corner of the workspace for the same reason: a lock
        you have to go and find is a lock nobody uses on the way out.
@@ -652,9 +654,9 @@
           <label class="lsf" title="When the daily break ends, HH:MM broker time.">
             <span>Break end</span>
             <input class="ls-break-end" type="text" inputmode="numeric" placeholder="none" maxlength="5"></label>
-          <label class="lsf"><span>Comm/lot A</span>
+          <label class="lsf" title="What Orient charges per contract per side on leg A: commission plus exchange and clearing fees. Paid both ways."><span>Fees/contract A</span>
             <input class="ls-comm-a" type="number" min="0" step="0.01" placeholder="default"></label>
-          <label class="lsf"><span>Comm/lot B</span>
+          <label class="lsf" title="What Orient charges per contract per side on leg B: commission plus exchange and clearing fees. Paid both ways."><span>Fees/contract B</span>
             <input class="ls-comm-b" type="number" min="0" step="0.01" placeholder="default"></label>
           <!-- HOW LONG THIS PAIR MAY BE QUIET. The desk-wide number is
                15s, tuned on a leg that ticks several times a second. A
@@ -920,7 +922,28 @@
             restart.</div>
         </div>
       </div>
+      <div class="lsf-group ls-margin">
+        <div class="lsf-head">Margin <small>Orient's figures, per contract
+          - TP and SL are a % of this. Blank is "not entered": no levels,
+          never 0</small></div>
+        <label class="lsf">Leg A initial <input class="ls-m-a" type="number" min="0" step="any"></label>
+        <label class="lsf">Leg A maint. <input class="ls-m-a-maint" type="number" min="0" step="any"></label>
+        <label class="lsf">Leg B initial <input class="ls-m-b" type="number" min="0" step="any"></label>
+        <label class="lsf">Leg B maint. <input class="ls-m-b-maint" type="number" min="0" step="any"></label>
+        <label class="lsf" title="Outright: both legs' margins added, no benefit. Spread rate: the broker's margin per spread unit (calendars). Credit %: CME's inter-commodity credit off the two outright margins.">Basis
+          <select class="ls-m-basis"><option value="OUTRIGHT">Outright</option>
+          <option value="SPREAD_RATE">Spread rate</option>
+          <option value="CREDIT_PCT">Credit %</option></select></label>
+        <label class="lsf">Spread rate (per 1:1) <input class="ls-m-rate" type="number" min="0" step="any"></label>
+        <label class="lsf">Credit % <input class="ls-m-credit" type="number" min="0" max="99" step="any"></label>
+        <label class="lsf">Source <select class="ls-m-source"><option value="">—</option>
+          <option>Orient</option><option>CME</option><option>IBKR</option></select></label>
+        <label class="lsf">Checked on <input class="ls-m-checked" type="date"></label>
+        <label class="lsf"><input class="ls-m-confirmed" type="checkbox"> confirmed with Orient</label>
+        <label class="lsf" title="Warn this many days before a leg's last trade date. Blank: the desk's.">Roll warning (days) <input class="ls-roll-days" type="number" min="0" step="1"></label>
+      </div>
       <div class="ls-actions">
+        <button type="button" class="btn ls-roll" title="Roll to new contract months: a new pair with this one's settings, picked from IBKR; this one is switched off and the band starts afresh. Refused while a recorded position is open.">Roll…</button>
         <button type="button" class="btn ls-save">Apply</button>
         <span class="ls-note hint">Applies at once — blank means the
           system default, and 0 is a real number.</span>
@@ -951,6 +974,7 @@
 </div>
 <script src="{{ url_for('static', filename='app.js') }}?v={{ asset_version }}"></script>
 <script src="{{ url_for('static', filename='settings.js') }}?v={{ asset_version }}"></script>
+<script src="{{ url_for('static', filename='picker.js') }}?v={{ asset_version }}"></script>
 <script src="{{ url_for('static', filename='calendar.js') }}?v={{ asset_version }}"></script>
 <script src="{{ url_for('static', filename='sessions.js') }}?v={{ asset_version }}"></script>
 </body>

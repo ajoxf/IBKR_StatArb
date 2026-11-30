@@ -1,14 +1,15 @@
-# The OKX spread desk. Runs on Windows, macOS and Linux.
+# NEXUS IB - futures spread signals. Runs on Windows (and macOS / Linux).
 Flask>=3.0.0
 python-dotenv>=1.0.0
 requests>=2.31.0
-# OKX's WebSocket price feed (REST is the fallback without it).
-websocket-client>=1.6.0
+# Interactive Brokers: PRICES ONLY, through IB Gateway or TWS on this PC.
+# The maintained successor to ib_insync. Pinned: it is the one module
+# that talks to IBKR (ibtrader/ib_feed.py).
+ib_async==2.1.0
+# The exchange's clock (US Central) on Windows, which ships no tz database.
+tzdata>=2024.1
 
 # Tests. Playwright drives a real Chromium for the browser tests, which
 # skip cleanly where no browser is installed.
 pytest>=8.0.0
 playwright>=1.40.0
-
-# Only for a desk that also keeps MetaTrader 5 accounts (Windows):
-# MetaTrader5>=5.0.45 ; sys_platform == "win32"

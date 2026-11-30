@@ -22,6 +22,13 @@ class LocalLeg:
         self.broker = broker
         self.name = broker.account.name
 
+    @property
+    def bars_utc(self):
+        """True when this feed's history bars are stamped in true UTC
+        epoch seconds (IBKR, the simulator) - no broker-clock offset to
+        take off them."""
+        return bool(getattr(self.broker, 'bars_utc', False))
+
     def connect(self):
         return self.broker.initialize()
 

@@ -328,6 +328,8 @@ class CommandRunner:
         'MARKET_PROTECTION_TICKS': float,
         'CLICK_AWAY_RESTS': lambda v: bool(v),
         'TP_TARGET_PCT_OF_MARGIN': lambda v: max(0.0, float(v)),
+        'COMMISSION_PER_LOT_A': lambda v: max(0.0, float(v)),
+        'COMMISSION_PER_LOT_B': lambda v: max(0.0, float(v)),
         'CAPITAL_MANAGED': lambda v: max(0.0, float(v or 0.0)),
         'TRACK_RECORD_FROM': _track_record_date,
         'RECENTRE_SEC': lambda v: max(0.0, min(300.0, float(v))),

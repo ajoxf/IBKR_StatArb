@@ -53,6 +53,9 @@ def _sources(root):
     for name in ('start.py', 'run_coordinator.py'):
         if (root / name).exists():
             yield root / name
+    # The scripts the trader runs against their own IB Gateway too.
+    for path in sorted((root / 'tools').glob('*.py')):
+        yield path
 
 
 def order_paths(root=ROOT):

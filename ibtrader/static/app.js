@@ -360,6 +360,33 @@
     el('toasts').appendChild(box);
   }
 
+  function renderIbBadge() {
+    /* IBKR, in the one place that is always on screen: CONNECTED or
+     * DISCONNECTED, and the market-data lines in use against the limit. */
+    var badge = el('ib-badge');
+    if (!badge) { return; }
+    var feeds = (state.snapshot || {}).feed || {};
+    var names = Object.keys(feeds);
+    if (!names.length) {
+      badge.textContent = 'IBKR —';
+      badge.className = 'ib-badge off';
+      return;
+    }
+    var down = names.filter(function (n) { return !feeds[n].connected; });
+    var lines = feeds[names[0]].lines;
+    var warn = names.map(function (n) { return feeds[n].lines_warning; })
+      .filter(Boolean)[0];
+    badge.textContent = 'IBKR ' + (down.length ? 'DISCONNECTED'
+      : 'CONNECTED') + (lines ? ' · ' + lines[0] + '/' + lines[1] + ' lines'
+      : '');
+    badge.className = 'ib-badge ' + (down.length ? 'down'
+      : (warn ? 'warn' : 'up'));
+    badge.title = warn || (down.length
+      ? 'IBKR is not connected — is IB Gateway / TWS running and logged ' +
+        'in? Exit alerts stand on the last prices.'
+      : 'Interactive Brokers: prices only. Every trade is placed in TT.');
+  }
+
   function renderAlerts() {
     /* EXIT ALERTS: every recorded close the trader must now make in TT -
      * an Algo exit, a level reached, CLOSE ALL, the overnight rule.
@@ -2290,7 +2317,7 @@
           '<td class="l"><b>' + escapeHtml(f.name) + '</b></td>' +
           '<td>×' + fmt(f.multiple, 2) + '</td><td>' + status +
           '</td><td>' + (f.demo ? 'demo'
-            : '<span class="mr-pill alarm">LIVE</span>') + '</td>' +
+            : '<span class="mr-pill alarm">ON</span>') + '</td>' +
           '<td>' + (f.execution === 'TAKER' ? 'always taker'
             : 'as the trade') + '</td>' +
           '<td>' + (f.capital ? usd0(f.capital) : DASH) + '</td>' +
@@ -2744,12 +2771,20 @@
       return value === null || value === undefined || !lever ? null
         : value * qty / lever;
     }
-    return '<div class="aw-head">Margin &amp; leverage</div>' +
+    var m = row.margin || {};
+    var basisWords = {OUTRIGHT: 'Outright', SPREAD_RATE: 'Spread rate',
+                      CREDIT_PCT: 'Credit %'};
+    return '<div class="aw-head">Margin</div>' +
       '<div class="aw-grid aw-margin">' +
-      kv('Leverage', 'A ' + lev(la) + ' · B ' + lev(lb), levCls,
-         'the leverage OKX holds on each leg (cross). ' +
-         (levCls ? 'The two legs differ: the lower one ties up more ' +
-           'margin - set both in the OKX app.' : ''), true) +
+      kv('Basis', m.money === null || m.money === undefined
+         ? DASH + ' not entered' : (basisWords[m.basis_used] || m.basis_used) +
+           (m.benefit ? ' · benefit ' + money(m.benefit) + ' (' +
+             fmt(m.benefit_pct, 0) + '% off ' + money(m.outright) + ')' : '') +
+           (m.check_with_orient ? ' · check with Orient' : ''),
+         m.money === null || m.money === undefined || m.stale ? 'down' : '',
+         (m.note || '') + (m.age_days === null || m.age_days === undefined
+           ? '' : ' · last checked ' + m.age_days + ' days ago') +
+         ' - the TP and SL are a % of this, entered from Orient', true) +
       (sizing ? kv('Sized by', 'Total margin ' + money(sizing.margin),
          sizing.note ? 'down' : '',
          sizing.note ? sizing.note : 'the Algo’s Qty is worked out ' +
@@ -2766,8 +2801,8 @@
          (legMargin('a') === null || legMargin('b') === null ? ''
            : ' · A ' + money(legMargin('a')) + ' · B ' +
              money(legMargin('b'))), '',
-         'what one Algo trade ties up at OKX, both legs, and each leg’s ' +
-         'share (its value over its leverage)' +
+         'what one Algo trade ties up at Orient, from the margins you ' +
+         'entered' +
          (exit.margin_source ? ' (' + exit.margin_source + ')' : ''), true) +
       kv('Of equity', share === null ? DASH : fmt(share, 1) + '%',
          share !== null && share > 50 ? 'down' : '',
@@ -3423,6 +3458,13 @@
     node.querySelector('.ls-save').addEventListener('click', function () {
       saveLadderSettings(node, key);
     });
+    var roll = node.querySelector('.ls-roll');
+    if (roll) {
+      roll.addEventListener('click', function () {
+        node.querySelector('.ladder-settings').hidden = true;
+        if (window.NexusPicker) { window.NexusPicker.open({roll_from: key}); }
+      });
+    }
     // The pair type decides which legs have an expiry, so the form
     // follows it as it is changed.
     ['input', 'change'].forEach(function (event) {
@@ -4107,6 +4149,7 @@
     ]).then(function (answers) {
       var saved = ((answers[0] || {}).pairs || {})[key] || {};
       var settings = (answers[1] || {}).settings || {};
+      fillMargin(pane, saved.margin || {}, saved.roll_warn_days);
       var live = (state.snapshot.pairs || {})[key] || {};
       LADDER_FIELDS.forEach(function (entry) {
         var input = pane.querySelector(entry[0]);
@@ -4199,9 +4242,7 @@
       var algoState = pane.querySelector('.ls-algo-state');
       if (algoState) {
         algoState.textContent = !live.algo_on ? ''
-          : (live.algo_mode === 'LIVE' ? 'LIVE — trading this ladder'
-                                       : 'on — Signals: the Algo signals, '
-                                         + 'you trade');
+          : 'on — SIGNALS: the Algo signals, you trade in TT';
       }
       var typeBox = pane.querySelector('.ls-pair-type');
       fairKindFields(pane, {pair_type:
@@ -4343,6 +4384,49 @@
       }).catch(function () { /* no engine: the row says nothing extra */ });
   }
 
+  function fillMargin(pane, margin, rollDays) {
+    /* Orient's margins as entered. Blank stays blank - "not entered" -
+     * and never becomes a 0 the levels would be priced from. */
+    function set(cls, value) {
+      var input = pane.querySelector(cls);
+      if (!input || input.dataset.touched) { return; }
+      if (input.type === 'checkbox') { input.checked = !!value; return; }
+      input.value = value === null || value === undefined ? '' : value;
+    }
+    var a = margin.a || {}, b = margin.b || {};
+    set('.ls-m-a', a.initial);
+    set('.ls-m-a-maint', a.maintenance);
+    set('.ls-m-b', b.initial);
+    set('.ls-m-b-maint', b.maintenance);
+    set('.ls-m-basis', margin.basis || 'OUTRIGHT');
+    set('.ls-m-rate', margin.spread_rate);
+    set('.ls-m-credit', margin.credit_pct);
+    set('.ls-m-source', margin.source || '');
+    set('.ls-m-checked', margin.checked || '');
+    set('.ls-m-confirmed', margin.confirmed);
+    set('.ls-roll-days', rollDays);
+  }
+
+  function readMargin(pane) {
+    function val(cls) {
+      var input = pane.querySelector(cls);
+      if (!input) { return null; }
+      if (input.type === 'checkbox') { return input.checked; }
+      var raw = (input.value || '').trim();
+      return raw === '' ? null : raw;
+    }
+    function num(cls) {
+      var raw = val(cls);
+      return raw === null ? null : Number(raw);
+    }
+    return {a: {initial: num('.ls-m-a'), maintenance: num('.ls-m-a-maint')},
+            b: {initial: num('.ls-m-b'), maintenance: num('.ls-m-b-maint')},
+            basis: val('.ls-m-basis') || 'OUTRIGHT',
+            spread_rate: num('.ls-m-rate'), credit_pct: num('.ls-m-credit'),
+            source: val('.ls-m-source'), checked: val('.ls-m-checked'),
+            confirmed: !!val('.ls-m-confirmed')};
+  }
+
   function saveLadderSettings(node, key) {
     /* What the form sends, and what it must never send.
      *
@@ -4412,6 +4496,10 @@
     });
     payload.algo_params = params;
     live.algo_params = params;
+    payload.margin = readMargin(pane);
+    var rollDays = (pane.querySelector('.ls-roll-days') || {}).value;
+    payload.roll_warn_days = rollDays === '' || rollDays === undefined
+      ? null : Number(rollDays);
     fetch('/api/pairs/' + encodeURIComponent(key), {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -4907,7 +4995,9 @@
     //   '1 spread = ' + fmt(row.clip_lots_a, 2) + ' A / ' +
     //   fmt(row.clip_lots_b, 2) + ' B, ' + money(row.spread_units) +
     //   ' per 1.00';
-    node.querySelector('.errors').textContent = (row.errors || []).join(' ');
+    node.querySelector('.errors').textContent = (row.errors || [])
+      .concat(((row.expiry || {}).warning) ? [row.expiry.warning] : [])
+      .concat(row.unpriceable ? [row.unpriceable] : []).join(' ');
     renderLegBook(node, row, market);
     // After the books are in: the floor includes them, and they are the
     // part whose height depends on the symbols' names.
@@ -5767,7 +5857,7 @@
      * every time. The refusal is shown in its own words. */
     var last = (block.recent || [])[0];
     var html = '<div class="aw-blocked aw-last-order"><div class="aw-head2">'
-      + 'Last order</div>';
+      + 'Last signal</div>';
     if (!last) { return html + '<div class="hint">none yet</div></div>'; }
     var what = escapeHtml(last.action || '') + ' ' +
       escapeHtml(sideWords(last.side)) +
@@ -5776,12 +5866,14 @@
       (last.z === null || last.z === undefined ? '' : ' z ' + signed(last.z)) +
       ' · ' + new Date(last.at * 1000).toLocaleTimeString();
     var outcome;
-    if (last.mode !== 'LIVE') {
-      outcome = '<div class="hint">signal — nothing sent</div>';
+    if (last.action !== 'EXIT') {
+      outcome = '<div class="hint">signal — nothing sent; Record it once ' +
+        'you have placed it in TT</div>';
     } else if (last.done) {
-      outcome = '<div class="up">sent — done</div>';
+      outcome = '<div class="up">exit — the close was RECORDED; close it ' +
+        'in TT</div>';
     } else {
-      outcome = '<div class="down">REFUSED — ' +
+      outcome = '<div class="down">exit NOT recorded — ' +
         escapeHtml(last.result || 'no reason given') + '</div>';
     }
     return html + '<div><b>' + what + '</b></div>' + outcome + '</div>';
@@ -7087,7 +7179,7 @@
     });
     if (!any) { html += '<tr><td colspan="16">nothing open</td></tr>'; }
     html += '</tbody></table>';
-    html += accountReconciliation();
+    // No broker P&L to reconcile against: the book is the RECORD.
     return html;
   }
 
@@ -9266,6 +9358,11 @@ function anHeld(seconds) {
     var a = state.analysis;
     var pairs = state.snapshot.pairs || {};
     var html = '<div class="analysis">';
+    html += '<div class="an-bar"><button type="button" class="btn ' +
+      'find-pairs" title="Every two of a basket of contracts, from IBKR ' +
+      'history: correlation, beta, cointegration, half-life, sigma ' +
+      'against the round trip. A screen on past prices, not a ' +
+      'promise.">Find pairs\u2026</button></div>';
     html += '<div class="an-bar">Trades opened in the ' +
       '<select class="an-days">' +
       [[1, 'last day'], [7, 'last 7 days'], [30, 'last 30 days'],
@@ -10150,6 +10247,10 @@ function anHeld(seconds) {
                         });
                  });
     }
+    if (button.classList.contains('find-pairs')) {
+      if (window.NexusFinder) { window.NexusFinder.open(); }
+      return;
+    }
     if (button.classList.contains('tt-fill')) {
       openTtFills(row.dataset.position, button.dataset.which || 'entry');
     } else if (button.classList.contains('close-position')) {
@@ -10189,19 +10290,18 @@ function anHeld(seconds) {
                   : 'ENGINE DOWN'),
               detail: snapshot.engine_note || 'the coordinator is not running'};
     }
-    var health = (snapshot.account_health || {}).accounts || {};
-    var names = Object.keys(health);
-    var known = names.filter(function (name) { return health[name].known; });
+    var feeds = snapshot.feed || {};
+    var names = Object.keys(feeds);
+    var known = names.filter(function (name) { return feeds[name].connected; });
     if (!names.length) {
-      return {state: 'bad', text: 'NO ACCOUNTS',
-              detail: 'no account is configured — open Exchanges'};
+      return {state: 'bad', text: 'NO PRICE SOURCE',
+              detail: 'no price source is configured — add IBKR on the ' +
+                      'Exchanges page'};
     }
     if (known.length < names.length) {
-      var dark = names.filter(function (name) { return !health[name].known; });
-      return {state: 'bad', text: known.length + '/' + names.length +
-              ' ACCOUNTS',
-              detail: dark.join(', ') + ' could not be read — check that ' +
-                      'terminal is open and logged in'};
+      return {state: 'bad', text: 'IBKR DISCONNECTED',
+              detail: 'IBKR is not connected — is IB Gateway / TWS running ' +
+                      'and logged in? Exit alerts stand on the last prices.'};
     }
     var pairs = snapshot.pairs || {};
     var enabled = Object.keys(pairs).filter(function (key) {
@@ -10235,10 +10335,9 @@ function anHeld(seconds) {
                       'on OKX too.'};
     }
     return {state: 'ok',
-            text: 'LIVE · ' + known.length + '/' + names.length +
-                  ' accounts',
-            detail: 'both terminals attached and every enabled ladder is ' +
-                    'quoting'};
+            text: 'CONNECTED · prices arriving',
+            detail: 'IBKR is connected and every enabled ladder is quoting. ' +
+                    'Nothing is ever sent: you trade in TT.'};
   }
 
   function renderLink() {
@@ -10383,6 +10482,7 @@ function anHeld(seconds) {
     renderSameLogin();
     announceSignals();
     renderAlerts();
+    renderIbBadge();
 
     var wanted = {};
     state.open.forEach(function (id) { wanted[id] = true; });
@@ -10863,10 +10963,12 @@ function anHeld(seconds) {
           '</button>';
       });
       if (!keys.length) {
-        html += '<div class="menu-note">No pair is configured yet — add ' +
-          'one on the Exchanges page. Each pair is its own ladder, and ' +
-          'they trade side by side on this desktop.</div>';
+        html += '<div class="menu-note">No pair is configured yet — ' +
+          'pick one from IBKR with New pair below. Each pair is its own ' +
+          'ladder, and they sit side by side on this desktop.</div>';
       }
+      html += '<button data-action="new-pair">New pair\u2026<small>two ' +
+        'contracts picked from IBKR, with the Pair check</small></button>';
       html += '<div class="menu-title">Windows</div>' +
         '<button data-panel="' + panelId('grid') + '">Market Grid' +
         '<small>every ladder on one row each</small></button>' +
@@ -10885,6 +10987,10 @@ function anHeld(seconds) {
       var button = e.target.closest('button');
       if (!button) { return; }
       el('add-menu').classList.add('hidden');
+      if (button.dataset.action === 'new-pair') {
+        if (window.NexusPicker) { window.NexusPicker.open(); }
+        return;
+      }
       openPanel(button.dataset.panel);
     });
     window.addEventListener('click', function () {

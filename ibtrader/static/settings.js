@@ -440,6 +440,21 @@
       'fill worse than the clicked spread by more than this many ' +
       'increments is refused, and the ladder says why. 0 turns it off.' +
       '</div>');
+    html += field('Fees per contract, per side (default)',
+      'A <input class="s-fee-a" type="number" min="0" step="0.01" ' +
+      'value="' + escape(settings.COMMISSION_PER_LOT_A === null ||
+        settings.COMMISSION_PER_LOT_A === undefined ? ''
+        : settings.COMMISSION_PER_LOT_A) + '"> B <input class="s-fee-b" ' +
+      'type="number" min="0" step="0.01" value="' +
+      escape(settings.COMMISSION_PER_LOT_B === null ||
+        settings.COMMISSION_PER_LOT_B === undefined ? ''
+        : settings.COMMISSION_PER_LOT_B) + '">' +
+      (settings.FEES_CONFIRMED ? '' : ' <b class="down">placeholder — ' +
+        'check with Orient</b>') +
+      '<div class="hint">What Orient charges per contract per side: ' +
+      'commission plus exchange and clearing fees. Each pair can set its ' +
+      'own; this is what a pair with none uses. Paid both ways, and in ' +
+      'every round trip, break-even and target.</div>');
     html += field('Ladder row height (px)',
       '<input class="s-rowheight" type="number" min="12" max="40" ' +
       'step="1" value="' + escape(settings.ROW_HEIGHT_PX) + '">' +
@@ -1000,6 +1015,10 @@
               {method: 'DELETE'}).then(afterWrite);
         });
     }
+    if (button.classList.contains('new-pair') && window.NexusPicker) {
+      // Contracts and pairs are PICKED FROM IBKR, never typed.
+      return window.NexusPicker.open();
+    }
     if (button.classList.contains('new-pair')) {
       local.editing = '';
       local.draft = {enabled: true, pair_type: 'SPOT_FUTURE',
@@ -1125,8 +1144,14 @@
       ROW_HEIGHT_PX: number('.s-rowheight'),
       COMMAND_POLL_SEC: number('.s-drain'),
       REPEG_DEAD_BAND_TICKS: number('.s-repeg'),
-      MAX_QUOTE_AGE_SEC: number('.s-stale')
+      MAX_QUOTE_AGE_SEC: number('.s-stale'),
+      COMMISSION_PER_LOT_A: number('.s-fee-a'),
+      COMMISSION_PER_LOT_B: number('.s-fee-b'),
+      FEES_CONFIRMED: true
     };
+    ['COMMISSION_PER_LOT_A', 'COMMISSION_PER_LOT_B'].forEach(function (k) {
+      if (isNaN(fields[k])) { delete fields[k]; }
+    });
     return api('/api/settings',
                {method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({fields: fields})})

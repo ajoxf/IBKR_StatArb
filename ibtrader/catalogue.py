@@ -122,6 +122,26 @@ SPREADS = [
 
 MONTH_CODES = 'FGHJKMNQUVXZ'
 
+#: A MICRO and the full-size contract it is a tenth (or a fifth) of.
+#: Saved as the hedge for its own full-size leg, a pair is mis-sized by
+#: that much - the Pair check says so.
+MICROS = {'MGC': 'GC', 'SIL': 'SI', 'MCL': 'CL', 'MES': 'ES', 'MNQ': 'NQ'}
+
+
+def full_size_of(code):
+    """The full-size product a micro belongs to, or the code itself."""
+    code = str(code or '').upper()
+    return MICROS.get(code, code)
+
+
+def micro_against_full(code_a, code_b):
+    """(micro, full) when one leg is the micro of the other's product,
+    else None."""
+    a, b = str(code_a or '').upper(), str(code_b or '').upper()
+    if a != b and full_size_of(a) == full_size_of(b):
+        return (a, b) if a in MICROS else (b, a)
+    return None
+
 
 def products():
     """Every product as a dict, in the catalogue's order."""

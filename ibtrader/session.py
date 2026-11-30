@@ -109,9 +109,28 @@ class PairSession:
         start = parse_hhmm(clean_hhmm(getattr(pair, 'break_start', None)))
         end = parse_hhmm(clean_hhmm(getattr(pair, 'break_end', None)))
         self.brk = (start, end) if start and end else None
-        #: Crypto, 24/7: no cutoff at all unless this ladder set hours.
+        #: 24/7: no cutoff at all unless this ladder set hours.
         self.always = (_hours_mode(config) == '24/7'
                        and not self.own_hours)
+        #: THE PAIR'S HOURS FROM IBKR: the overlap of both legs' own
+        #: `tradingHours`, on the exchange's clock. A pair is quoted only
+        #: while BOTH legs trade. Empty when IBKR gave no hours for a leg,
+        #: and then Globex's rule stands in (Sunday 17:00 to Friday 16:00
+        #: CT, the daily 16:00-17:00 break).
+        from . import hours as hours_module
+        sessions_a = hours_module.parse(
+            (getattr(pair, 'meta_a', None) or {}).get('hours'),
+            (getattr(pair, 'meta_a', None) or {}).get('time_zone'))
+        sessions_b = hours_module.parse(
+            (getattr(pair, 'meta_b', None) or {}).get('hours'),
+            (getattr(pair, 'meta_b', None) or {}).get('time_zone'))
+        self.ib_sessions = (hours_module.overlap(sessions_a, sessions_b)
+                            if sessions_a and sessions_b else [])
+        exchanges = {str((getattr(pair, m, None) or {}).get('exchange')
+                         or '').upper() for m in ('meta_a', 'meta_b')}
+        self.globex = (_hours_mode(config) == 'SESSION'
+                       and not self.own_hours
+                       and bool(exchanges & CME_GROUP))
 
     @property
     def cutoff(self):
@@ -125,6 +144,9 @@ class PairSession:
         if self.brk and _within(t, _minutes(self.brk[0]),
                                 _minutes(self.brk[1])):
             return 'BREAK'
+        market = self.market_state(now)
+        if market is not None and market != 'OPEN':
+            return market
         if self.always:
             return 'OPEN'
         if self.open is not None:
@@ -132,12 +154,36 @@ class PairSession:
                                      _minutes(self.close)) else 'CLOSED'
         return 'OPEN' if t < _minutes(self.close) else 'CLOSED'
 
+    def market_state(self, now):
+        """OPEN, BREAK or MARKET_CLOSED from the pair's IBKR hours (or
+        Globex's rule without them), at exchange time `now`. None when
+        neither applies (a ladder with hours of its own)."""
+        if now is None:
+            return None
+        if self.ib_sessions:
+            from . import hours as hours_module
+            at = now.replace(tzinfo=hours_module._tz('America/Chicago'))
+            if any(s <= at < e for s, e in self.ib_sessions):
+                return 'OPEN'
+            return 'BREAK' if globex_state(now) == 'BREAK' \
+                else 'MARKET_CLOSED'
+        if self.globex:
+            state = globex_state(now)
+            return 'MARKET_CLOSED' if state == 'CLOSED' else state
+        return None
+
+    def quoted(self, now):
+        """Is the PAIR quoted now - both legs inside their hours? None
+        when unknown."""
+        state = self.market_state(now)
+        return None if state is None else state == 'OPEN'
+
     def quiet(self, now):
-        """Is a silent feed EXPECTED now? Only where the trader set this
-        ladder's hours - the desk-wide cutoff alone says nothing about
-        whether the market still trades after it."""
+        """Is a silent feed EXPECTED now? Outside the pair's market
+        hours, in a break, or past hours the trader set."""
         state = self.state(now)
-        return state == 'BREAK' or (state == 'CLOSED' and self.own_hours)
+        return state in ('BREAK', 'MARKET_CLOSED') or (
+            state == 'CLOSED' and self.own_hours)
 
     def minutes_to_close(self, now):
         """Minutes to the close. With no open set this is TODAY's, and
@@ -155,6 +201,12 @@ class PairSession:
     def entry_block(self, now):
         """Why the Algo may not ENTER now, in words, or None."""
         state = self.state(now)
+        if state == 'MARKET_CLOSED':
+            return ('session: outside the pair\'s hours - both legs must '
+                    'trade (IBKR hours); entries wait')
+        if state == 'BREAK' and not self.brk:
+            return ('session: the daily CME break (16:00-17:00 CT) - '
+                    'entries wait')
         if state == 'BREAK':
             return (f'session: daily break until '
                     f'{self.brk[1][0]:02d}:{self.brk[1][1]:02d} broker time')
@@ -174,6 +226,26 @@ class PairSession:
                 f'{text(self.brk[0])}-{text(self.brk[1])}',
                 'own_hours': self.own_hours, 'state': self.state(now),
                 'quiet': self.quiet(now) if now is not None else False}
+
+
+#: The exchanges whose futures keep Globex hours.
+CME_GROUP = {'CME', 'CBOT', 'NYMEX', 'COMEX', 'GLOBEX', 'ECBOT', 'NYBOT'}
+
+
+def globex_state(now):
+    """CME Globex at exchange (US Central) time `now`: OPEN Sunday
+    17:00 to Friday 16:00, with the daily 16:00-17:00 BREAK; CLOSED
+    Friday 16:00 to Sunday 17:00."""
+    day, t = now.weekday(), now.hour * 60 + now.minute
+    if day == 5:                                   # Saturday
+        return 'CLOSED'
+    if day == 6:                                   # Sunday
+        return 'OPEN' if t >= 17 * 60 else 'CLOSED'
+    if day == 4 and t >= 16 * 60:                  # Friday after the close
+        return 'CLOSED'
+    if 16 * 60 <= t < 17 * 60:
+        return 'BREAK'
+    return 'OPEN'
 
 
 def _hours_mode(config):

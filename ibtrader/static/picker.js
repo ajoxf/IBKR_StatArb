@@ -1,0 +1,547 @@
+/* NEW PAIR: contracts and pairs are PICKED FROM IBKR, never typed.
+ *
+ * One window, W3's flow:
+ *   1. Product - a search over the starting catalogue ("gold", "GC",
+ *      "COMEX"), checked against IBKR when picked.
+ *   2. Month - every listed month from IBKR, sorted by expiry, with the
+ *      last trade date, days left, today's volume and open interest
+ *      where IBKR gives them; the liquid month is marked, the trader picks.
+ *   3. The same for leg B.
+ *   4. The Pair check - both legs' facts, their market data, the hours
+ *      overlap, expiries, beta from history, whole-contract ratios and
+ *      whether one sigma clears the round trip. Saving is refused, with
+ *      the reason, while anything that prices the pair fails.
+ *
+ * The saved key is IBKR's conId, always shown with the trading class,
+ * multiplier and local symbol: GC and MGC differ only by those.
+ */
+
+(function () {
+  'use strict';
+
+  var UI = window.MT5Trader || {};
+  var DASH = '—';
+  var local = {legs: {a: null, b: null}, products: {a: [], b: []},
+               months: {a: null, b: null}, check: null, choice: null,
+               busy: false, error: null};
+
+  function el(id) { return document.getElementById(id); }
+
+  function esc(value) {
+    return String(value === null || value === undefined ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function num(value, digits) {
+    if (value === null || value === undefined || value !== value) {
+      return DASH;
+    }
+    return Number(value).toLocaleString(undefined, {
+      minimumFractionDigits: digits || 0, maximumFractionDigits: digits || 0});
+  }
+
+  function getJson(url, options) {
+    return fetch(url, options).then(function (response) {
+      return response.json().then(function (body) {
+        body.status = response.status;
+        return body;
+      });
+    }).catch(function (e) {
+      return {ok: false, error: 'could not reach the web process: ' +
+                                e.message};
+    });
+  }
+
+  function node() {
+    var box = el('picker');
+    if (box) { return box; }
+    box = document.createElement('div');
+    box.id = 'picker';
+    box.className = 'modal hidden';
+    box.innerHTML =
+      '<div class="modal-box picker-box">' +
+      '<h2>New pair <small>picked from IBKR</small>' +
+      '<button type="button" class="btn picker-close">&times;</button></h2>' +
+      '<div class="picker-legs">' +
+      ['a', 'b'].map(function (leg) {
+        return '<div class="picker-leg" data-leg="' + leg + '">' +
+          '<h3>Leg ' + leg.toUpperCase() + (leg === 'b'
+            ? ' <small>spread = B − β × A</small>' : '') +
+          '</h3><input type="search" class="picker-q" placeholder="' +
+          'product: gold, GC, crude, COMEX…">' +
+          '<div class="picker-products"></div>' +
+          '<div class="picker-months"></div>' +
+          '<div class="picker-chosen"></div></div>';
+      }).join('') + '</div>' +
+      '<div class="picker-options">History <select class="picker-days">' +
+      '<option value="10">10 days</option><option value="30" selected>' +
+      '30 days</option><option value="60">60 days</option></select> of ' +
+      '<select class="picker-bar"><option value="5">5-min</option>' +
+      '<option value="15" selected>15-min</option><option value="60">' +
+      '1-hour</option></select> bars · ratios up to ' +
+      '<input type="number" class="picker-cap" value="5" min="1" max="20">' +
+      ' contracts a leg <button type="button" class="btn picker-run">' +
+      'Check pair</button></div>' +
+      '<div class="picker-check"></div>' +
+      '<div class="picker-save-row">Name <input class="picker-name" ' +
+      'placeholder="e.g. Gold / Silver"> <button type="button" ' +
+      'class="btn picker-save" disabled>Save pair</button> ' +
+      '<span class="picker-why"></span></div>' +
+      '</div>';
+    document.body.appendChild(box);
+    box.addEventListener('click', onClick);
+    box.addEventListener('input', onInput);
+    box.addEventListener('change', onChange);
+    return box;
+  }
+
+  function open(prefill) {
+    var box = node();
+    local.check = null;
+    local.choice = null;
+    local.error = null;
+    local.rollFrom = (prefill || {}).roll_from || null;
+    node().querySelector('h2').firstChild.textContent = local.rollFrom
+      ? 'Roll ' + local.rollFrom + ' ' : 'New pair ';
+    if (prefill) {
+      ['a', 'b'].forEach(function (leg) {
+        if (prefill[leg]) { local.legs[leg] = prefill[leg]; }
+      });
+    }
+    box.classList.remove('hidden');
+    renderLegs();
+    renderCheck();
+    if (local.legs.a && local.legs.b) { runCheck(); }
+  }
+
+  function close() { node().classList.add('hidden'); }
+
+  // -- products and months ----------------------------------------------
+
+  var searchTimer = {};
+
+  function onInput(e) {
+    var input = e.target.closest('.picker-q');
+    if (!input) { return; }
+    var leg = input.closest('.picker-leg').dataset.leg;
+    window.clearTimeout(searchTimer[leg]);
+    searchTimer[leg] = window.setTimeout(function () {
+      getJson('/api/catalogue?q=' + encodeURIComponent(input.value))
+        .then(function (body) {
+          local.products[leg] = body.products || [];
+          renderProducts(leg);
+        });
+    }, 150);
+  }
+
+  function renderProducts(leg) {
+    var box = node().querySelector('.picker-leg[data-leg="' + leg +
+                                   '"] .picker-products');
+    box.innerHTML = (local.products[leg] || []).slice(0, 8)
+      .map(function (p) {
+        return '<button type="button" class="picker-product" data-code="' +
+          esc(p.code) + '"><b>' + esc(p.code) + '</b> ' + esc(p.name) +
+          ' <small>' + esc(p.exchange) + (p.ib_symbol !== p.code
+            ? ' · IBKR symbol ' + esc(p.ib_symbol) : '') +
+          '</small></button>';
+      }).join('');
+  }
+
+  function loadMonths(leg, code) {
+    var box = node().querySelector('.picker-leg[data-leg="' + leg +
+                                   '"] .picker-months');
+    box.innerHTML = '<div class="hint">asking IBKR for every listed ' +
+      'month of ' + esc(code) + '…</div>';
+    getJson('/api/contracts?symbol=' + encodeURIComponent(code))
+      .then(function (body) {
+        if (!body.ok) {
+          box.innerHTML = '<div class="down">' + esc(body.error) + '</div>';
+          return;
+        }
+        local.months[leg] = body.months;
+        renderMonths(leg);
+      });
+  }
+
+  function renderMonths(leg) {
+    var box = node().querySelector('.picker-leg[data-leg="' + leg +
+                                   '"] .picker-months');
+    var rows = local.months[leg] || [];
+    box.innerHTML = '<table class="picker-table"><thead><tr><th>Contract' +
+      '</th><th>Last trade</th><th>Days</th><th title="today’s volume' +
+      '">Vol</th><th title="open interest, where IBKR gives it">OI</th>' +
+      '<th>Class · mult</th><th>conId</th></tr></thead><tbody>' +
+      rows.map(function (row) {
+        return '<tr class="picker-month' + (row.liquid ? ' liquid' : '') +
+          '" data-con="' + esc(row.con_id) + '"><td><b>' +
+          esc(row.local_symbol) + '</b>' + (row.liquid
+            ? ' <small class="up">liquid</small>' : '') + '</td><td>' +
+          esc(row.last_trade_date) + '</td><td>' + num(row.days_left) +
+          '</td><td>' + num(row.volume) + '</td><td>' +
+          num(row.open_interest) + '</td><td>' + esc(row.trading_class) +
+          ' · ' + esc(row.multiplier) + '</td><td>' + esc(row.con_id) +
+          '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  function renderLegs() {
+    ['a', 'b'].forEach(function (leg) {
+      var box = node().querySelector('.picker-leg[data-leg="' + leg +
+                                     '"] .picker-chosen');
+      var row = local.legs[leg];
+      box.innerHTML = row ? 'Picked: <b>' + esc(row.local_symbol) +
+        '</b> ' + esc(row.exchange) + ' · class ' +
+        esc(row.trading_class) + ' · mult ' + esc(row.multiplier) +
+        ' · conId ' + esc(row.con_id) : '<span class="hint">no ' +
+        'contract picked yet</span>';
+    });
+  }
+
+  // -- the Pair check -----------------------------------------------------------
+
+  function options() {
+    var box = node();
+    return {days: box.querySelector('.picker-days').value,
+            bar: box.querySelector('.picker-bar').value,
+            cap: box.querySelector('.picker-cap').value};
+  }
+
+  function runCheck() {
+    if (!local.legs.a || !local.legs.b) {
+      local.error = 'pick a contract for both legs first';
+      return renderCheck();
+    }
+    var o = options();
+    local.busy = true;
+    local.error = null;
+    renderCheck();
+    getJson('/api/pair_check', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({a: local.legs.a.con_id, b: local.legs.b.con_id,
+                            window_days: o.days, bar_min: o.bar,
+                            cap: o.cap})
+    }).then(function (body) {
+      local.busy = false;
+      if (!body.ok) { local.error = body.error; local.check = null; }
+      else {
+        local.check = body;
+        local.choice = body.chosen || null;
+      }
+      renderCheck();
+    });
+  }
+
+  function checkRows(check) {
+    return (check.checks || []).map(function (row) {
+      return '<tr><td class="' + (row.status === 'FAIL' ? 'down'
+        : row.status === 'WARN' ? 'warn' : 'up') + '">' +
+        esc(row.status) + '</td><td>' + esc(row.name) + '</td><td>' +
+        esc(row.message) + '</td></tr>';
+    }).join('');
+  }
+
+  function legRow(label, leg) {
+    leg = leg || {};
+    var feed = leg.feed || {};
+    return '<tr><td>' + label + '</td><td><b>' + esc(leg.local_symbol) +
+      '</b></td><td>' + esc(leg.con_id) + '</td><td>' + esc(leg.exchange) +
+      '</td><td>' + esc(leg.trading_class) + '</td><td>' +
+      esc(leg.multiplier) + '</td><td>' + esc(leg.tick_words) + '</td><td>' +
+      esc(leg.currency) + '</td><td>' + esc(leg.last_trade_date) + ' (' +
+      num(leg.days_left) + 'd)</td><td class="' + (feed.state === 'LIVE'
+        ? 'up' : 'down') + '">' + esc(feed.text || feed.state || DASH) +
+      '</td></tr>';
+  }
+
+  function renderCheck() {
+    var box = node().querySelector('.picker-check');
+    var save = node().querySelector('.picker-save');
+    var why = node().querySelector('.picker-why');
+    var check = local.check;
+    if (local.busy) {
+      box.innerHTML = '<div class="hint">reading both legs and their ' +
+        'history from IBKR (paced)…</div>';
+      save.disabled = true;
+      return;
+    }
+    if (local.error) {
+      box.innerHTML = '<div class="down">' + esc(local.error) + '</div>';
+      save.disabled = true;
+      why.textContent = '';
+      return;
+    }
+    if (!check) {
+      box.innerHTML = '';
+      save.disabled = true;
+      return;
+    }
+    var stats = check.stats || {};
+    var legs = check.legs || {};
+    var html = '<h3>Pair check</h3><table class="picker-table"><thead><tr>' +
+      '<th></th><th>Contract</th><th>conId</th><th>Exchange</th>' +
+      '<th>Class</th><th>Mult</th><th>Tick</th><th>Ccy</th><th>Expiry</th>' +
+      '<th>Market data</th></tr></thead><tbody>' +
+      legRow('A', legs.a) + legRow('B', legs.b) + '</tbody></table>';
+    html += '<table class="picker-table"><tbody>' + checkRows(check) +
+      '</tbody></table>';
+    if (check.calendar) {
+      html += '<div class="note">Calendar: ' + esc(check.calendar_sign) +
+        (check.swap_for_cme ? ' <button type="button" class="btn ' +
+          'picker-swap">Swap legs</button>' : '') + '</div>';
+    }
+    html += '<div class="note">β from history ' +
+      num(stats.beta, 4) + ' over ' + num(stats.bars) + ' common bars' +
+      ' · correlation ' + num(stats.correlation, 3) +
+      ' (changes ' + num(stats.correlation_changes, 3) + ')' +
+      ' · half-life ' + (stats.half_life_days === null ||
+        stats.half_life_days === undefined ? DASH
+        : num(stats.half_life_days, 1) + ' days') +
+      ' · Engle-Granger p ' + num(stats.coint_p, 3) +
+      (stats.note ? ' · ' + esc(stats.note) : '') +
+      '. A statistical screen on past prices, not a promise.</div>';
+    html += '<h4>Whole-contract ratio <small>B : A contracts — β ' +
+      'becomes the ratio’s, never a fraction the account cannot ' +
+      'trade</small></h4><table class="picker-table"><thead><tr><th></th>' +
+      '<th>B : A</th><th>Effective β</th><th>Off β by</th>' +
+      '<th title="the leg-A exposure the rounding leaves, per one-sigma ' +
+      'daily move of leg A">Hedge error / 1σ day</th></tr></thead>' +
+      '<tbody>' + (check.ratios || []).map(function (row, i) {
+        var picked = local.choice && local.choice.lots_a === row.lots_a &&
+          local.choice.lots_b === row.lots_b;
+        return '<tr><td><input type="radio" name="picker-ratio" ' +
+          'data-i="' + i + '"' + (picked ? ' checked' : '') + '></td><td>' +
+          esc(row.label) + '</td><td>' + num(row.effective_beta, 4) +
+          '</td><td>' + num(100 * row.error, 1) + '%</td><td>' +
+          (row.hedge_error_money === null ||
+           row.hedge_error_money === undefined ? DASH
+            : '$' + num(row.hedge_error_money, 2)) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+    var worth = check.worth || {};
+    html += '<div class="note ' + (worth.clears === false ? 'mismatch' : '') +
+      '"><b>Is it worth trading?</b> ' + esc(worth.say || DASH) + '</div>';
+    if (check.recognised) {
+      html += '<div class="note">CME recognises this as a ' +
+        (check.recognised.kind === 'calendar' ? 'calendar (spread rate)'
+          : 'inter-commodity spread (credit %)') + ' for margin — ' +
+        '<b>check with Orient</b> for the figure, and enter it in the ' +
+        'pair’s settings.</div>';
+    }
+    box.innerHTML = html;
+    var refusals = check.refusals || [];
+    save.disabled = !!refusals.length || !local.choice;
+    why.textContent = refusals.length ? 'Cannot be saved: ' +
+      refusals.join('; ') : (local.choice ? '' : 'pick a ratio');
+    why.className = 'picker-why ' + (refusals.length ? 'down' : '');
+  }
+
+  function save() {
+    var name = node().querySelector('.picker-name').value.trim();
+    getJson('/api/pairs/build', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({a: local.legs.a.con_id, b: local.legs.b.con_id,
+                            lots_a: local.choice.lots_a,
+                            lots_b: local.choice.lots_b, name: name,
+                            roll_from: local.rollFrom})
+    }).then(function (body) {
+      if (!body.ok) {
+        node().querySelector('.picker-why').textContent = body.error;
+        return;
+      }
+      if (UI.toast) {
+        UI.toast('saved ' + (name || body.pair) + ' — ' + body.note,
+                 'ok');
+      }
+      close();
+    });
+  }
+
+  // -- events ---------------------------------------------------------------------
+
+  function onClick(e) {
+    var target = e.target;
+    if (target.closest('.picker-close')) { return close(); }
+    var product = target.closest('.picker-product');
+    if (product) {
+      var leg = product.closest('.picker-leg').dataset.leg;
+      return loadMonths(leg, product.dataset.code);
+    }
+    var month = target.closest('.picker-month');
+    if (month) {
+      var which = month.closest('.picker-leg').dataset.leg;
+      var con = Number(month.dataset.con);
+      local.legs[which] = (local.months[which] || []).filter(function (r) {
+        return r.con_id === con;
+      })[0] || null;
+      local.check = null;
+      renderLegs();
+      renderCheck();
+      return;
+    }
+    if (target.closest('.picker-run')) { return runCheck(); }
+    if (target.closest('.picker-swap')) {
+      var a = local.legs.a;
+      local.legs.a = local.legs.b;
+      local.legs.b = a;
+      renderLegs();
+      return runCheck();
+    }
+    if (target.closest('.picker-save')) { return save(); }
+  }
+
+  function onChange(e) {
+    if (e.target.name === 'picker-ratio') {
+      local.choice = (local.check.ratios || [])[Number(e.target.dataset.i)];
+      renderCheck();
+    }
+  }
+
+  window.NexusPicker = {open: open, close: close};
+
+  // -- FIND PAIRS -----------------------------------------------------------
+  //
+  // A basket of contracts picked from IBKR; every two of them compared on
+  // IBKR's history, ranked. "Build pair" opens the picker with both legs
+  // filled in. Nothing is added without the trader's click.
+
+  var finder = {basket: [], rows: null, busy: false, error: null,
+                products: []};
+
+  function finderNode() {
+    var box = el('finder');
+    if (box) { return box; }
+    box = document.createElement('div');
+    box.id = 'finder';
+    box.className = 'modal hidden';
+    box.innerHTML = '<div class="modal-box picker-box">' +
+      '<h2>Find pairs <small>a statistical screen on past prices, not a ' +
+      'promise</small><button type="button" class="btn finder-close">' +
+      '&times;</button></h2>' +
+      '<input type="search" class="finder-q" placeholder="add a product ' +
+      'to the basket: gold, SI, crude…"><div class="finder-products">' +
+      '</div><div class="finder-basket"></div>' +
+      '<div class="picker-options">History <select class="finder-days">' +
+      '<option value="10">10 days</option><option value="30" selected>' +
+      '30 days</option><option value="60">60 days</option></select> ' +
+      '<button type="button" class="btn finder-run">Compare every two' +
+      '</button></div><div class="finder-out"></div></div>';
+    document.body.appendChild(box);
+    box.addEventListener('click', finderClick);
+    box.addEventListener('input', function (e) {
+      if (!e.target.closest('.finder-q')) { return; }
+      getJson('/api/catalogue?q=' + encodeURIComponent(e.target.value))
+        .then(function (body) {
+          finder.products = body.products || [];
+          finderRender();
+        });
+    });
+    return box;
+  }
+
+  function finderRender() {
+    var box = finderNode();
+    box.querySelector('.finder-products').innerHTML =
+      finder.products.slice(0, 6).map(function (p) {
+        return '<button type="button" class="picker-product finder-add" ' +
+          'data-code="' + esc(p.code) + '"><b>' + esc(p.code) + '</b> ' +
+          esc(p.name) + ' <small>' + esc(p.exchange) + ' — adds its ' +
+          'liquid month</small></button>';
+      }).join('');
+    box.querySelector('.finder-basket').innerHTML = 'Basket: ' +
+      (finder.basket.length ? finder.basket.map(function (row, i) {
+        return '<span class="chip">' + esc(row.local_symbol) +
+          ' <small>' + esc(row.trading_class) + ' · ' +
+          esc(row.multiplier) + '</small> <a href="#" class="finder-drop" ' +
+          'data-i="' + i + '">×</a></span>';
+      }).join(' ') : '<span class="hint">empty</span>');
+    var out = box.querySelector('.finder-out');
+    if (finder.busy) {
+      out.innerHTML = '<div class="hint">reading the history from IBKR ' +
+        '(paced, cached for next time)…</div>';
+      return;
+    }
+    if (finder.error) {
+      out.innerHTML = '<div class="down">' + esc(finder.error) + '</div>';
+      return;
+    }
+    if (!finder.rows) { out.innerHTML = ''; return; }
+    out.innerHTML = '<table class="picker-table"><thead><tr><th>B</th>' +
+      '<th>A</th><th>Corr</th><th>\u03b2</th><th>EG p</th><th>Half-life' +
+      '</th><th>Ratio B:A</th><th>1\u03c3 $</th><th>\u03c3 \u00f7 round ' +
+      'trip</th><th></th></tr></thead><tbody>' +
+      finder.rows.map(function (row, i) {
+        var grey = row.clears === false || row.clears === null;
+        return '<tr class="' + (grey ? 'greyed' : '') + '"><td>' +
+          esc(row.b.local_symbol) + '</td><td>' + esc(row.a.local_symbol) +
+          '</td><td>' + num(row.correlation, 3) + '</td><td>' +
+          num(row.beta, 4) + '</td><td>' + num(row.coint_p, 3) + '</td><td>' +
+          (row.half_life_days === null || row.half_life_days === undefined
+            ? DASH : num(row.half_life_days, 1) + 'd') + '</td><td>' +
+          (row.ratio ? esc(row.ratio.label) : DASH) + '</td><td>' +
+          num(row.sigma_money, 0) + '</td><td>' + (row.multiple === null ||
+            row.multiple === undefined ? DASH : num(row.multiple, 1) + 'x') +
+          (row.note ? ' <small>' + esc(row.note) + '</small>' : '') +
+          '</td><td><button type="button" class="btn finder-build" ' +
+          'data-i="' + i + '">Build pair</button></td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  function finderClick(e) {
+    var target = e.target;
+    if (target.closest('.finder-close')) {
+      return finderNode().classList.add('hidden');
+    }
+    var add = target.closest('.finder-add');
+    if (add) {
+      getJson('/api/contracts?symbol=' + encodeURIComponent(add.dataset.code))
+        .then(function (body) {
+          if (!body.ok) { finder.error = body.error; return finderRender(); }
+          var liquid = (body.months || []).filter(function (m) {
+            return m.liquid;
+          })[0] || (body.months || [])[0];
+          if (liquid) { finder.basket.push(liquid); }
+          finder.error = null;
+          finderRender();
+        });
+      return;
+    }
+    var drop = target.closest('.finder-drop');
+    if (drop) {
+      e.preventDefault();
+      finder.basket.splice(Number(drop.dataset.i), 1);
+      return finderRender();
+    }
+    if (target.closest('.finder-run')) {
+      finder.busy = true;
+      finder.error = null;
+      finderRender();
+      getJson('/api/find_pairs', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          con_ids: finder.basket.map(function (r) { return r.con_id; }),
+          days: finderNode().querySelector('.finder-days').value})
+      }).then(function (body) {
+        finder.busy = false;
+        if (!body.ok) { finder.error = body.error; finder.rows = null; }
+        else { finder.rows = body.rows; }
+        finderRender();
+      });
+      return;
+    }
+    var build = target.closest('.finder-build');
+    if (build) {
+      var row = finder.rows[Number(build.dataset.i)];
+      var legs = {};
+      finder.basket.forEach(function (c) { legs[c.con_id] = c; });
+      finderNode().classList.add('hidden');
+      open({a: legs[row.a.con_id] || row.a, b: legs[row.b.con_id] || row.b});
+    }
+  }
+
+  window.NexusFinder = {
+    open: function () {
+      finderNode().classList.remove('hidden');
+      finderRender();
+    }
+  };
+}());

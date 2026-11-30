@@ -378,8 +378,14 @@ DEFAULT_SETTINGS = {
 
     # --- costs --------------------------------------------------------
     'SPREAD_COST_FACTOR': 1.0,
-    'COMMISSION_PER_LOT_A': 0.0,
-    'COMMISSION_PER_LOT_B': 0.0,
+    #: Orient's commission + exchange + clearing fees, PER CONTRACT PER
+    #: SIDE, on each leg. A PLACEHOLDER until the trader enters Orient's
+    #: figure (the screen says "check with Orient") - never 0, which
+    #: would make every round trip look free.
+    'COMMISSION_PER_LOT_A': 2.50,
+    'COMMISSION_PER_LOT_B': 2.50,
+    #: True once the trader has entered Orient's own fees above.
+    'FEES_CONFIRMED': False,
     #: A BUDGET, not a measurement: how much slippage break-even should
     #: allow for, in money per spread per round turn. The MEASURED
     #: realised slippage is shown beside it (the slippage report), so
@@ -538,7 +544,7 @@ class PairConfig:
                  show_fair_window=False, algo=None, algo_window=None,
                  algo_params=None, session_open=None, session_close=None,
                  break_start=None, break_end=None, margin=None,
-                 roll_warn_days=None):
+                 roll_warn_days=None, rolled_to=None):
         self.key = key
         self.name = name or key
         self.leg_a = dict(leg_a or {})      # {'account': ..., 'symbol': ...}
@@ -703,6 +709,8 @@ class PairConfig:
         #: Warn this many days before a leg's last trade date. None is
         #: the desk's ROLL_WARN_DAYS.
         self.roll_warn_days = _blank_to_none(roll_warn_days)
+        #: The pair this one was ROLLED into (it is off from then on).
+        self.rolled_to = rolled_to or None
         #: The contract specs per leg, read from IBKR by the coordinator.
         self.meta_a = {}
         self.meta_b = {}
@@ -970,6 +978,7 @@ class PairConfig:
             'break_start': self.break_start, 'break_end': self.break_end,
             'margin': dict(self.margin),
             'roll_warn_days': self.roll_warn_days,
+            'rolled_to': self.rolled_to,
         }
 
     @classmethod

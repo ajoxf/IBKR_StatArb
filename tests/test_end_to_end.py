@@ -1,16 +1,17 @@
 """The whole thing, end to end.
 
-Two leg runners on real sockets, a coordinator with a real database, the
-Flask process, and Chromium clicking the ladder. Only MetaTrader5 itself
-is faked — and it is faked as a HEDGING-mode broker that keeps a real
-book and a real deal history, so the parts that have cost money in the
-past behave here the way they behave there.
+A coordinator with a real database, the command bridge, the Flask
+process, and Chromium clicking the ladder. Only IBKR itself is faked -
+as a PRICE source (`conftest.FakeBroker`), because that is all IBKR is
+to this desk: it never sends an order. A click RECORDS both legs at the
+touch under a `REC-n` ticket and tells the trader what to place in TT.
 
 What this covers that the unit tests cannot: the click actually crossing
-four process boundaries (browser → Flask → command file → coordinator →
-leg runner → broker), the position surviving a coordinator restart, and
-the journal being written from what the broker reports rather than from
-what we intended.
+the process boundaries (browser -> Flask -> command file -> coordinator
+-> recorder -> database), the recorded position surviving a coordinator
+restart, the trader's TT fills correcting what was recorded, and the
+trade then reading back in the Fills, Slippage and Analysis tabs and the
+printable report - all from the database.
 """
 
 import json
@@ -61,13 +62,19 @@ from ibtrader.config import PairConfig, TraderConfig            # noqa: E402
 from ibtrader.coordinator import Coordinator                    # noqa: E402
 from ibtrader.database import Store                             # noqa: E402
 from ibtrader.legs import LocalLeg                              # noqa: E402
-from ibtrader.models import OrderSide                           # noqa: E402
 from ibtrader.webapp import create_app                          # noqa: E402
 from test_ui_browser import chromium_path                        # noqa: E402
 
 
+#: What the trader typed as each leg's commission, per contract per
+#: side. Recorded legs carry THIS into the journal - there is no broker
+#: statement behind them - so the test sets one rather than reading 0.
+COMMISSION_A = 1.5
+COMMISSION_B = 2.0
+
+
 class Desk:
-    """One installation: two accounts, two runners, and the files."""
+    """One installation: two price legs, the engine, and the files."""
 
     def __init__(self, tmp):
         self.tmp = tmp
@@ -90,7 +97,7 @@ class Desk:
 
         with open(self.paths['config'], 'w', encoding='utf-8') as f:
             json.dump({'accounts': {
-                name: {'exchange': 'okx', 'demo': True}
+                name: {'exchange': 'IBKR'}
                 for name in self.brokers}, 'pairs': {}}, f)
 
         self.coordinator = None
@@ -114,9 +121,8 @@ class Desk:
         config = TraderConfig(pairs={pair.key: pair})
         config.settings.update({'POLL_INTERVAL_SEC': 0.05,
                                 'COMMAND_POLL_SEC': 0.01,
-                                'JOURNAL_INTERVAL_SEC': 0.5,
-                                'RECONCILE_INTERVAL_SEC': 0.5,
-                                'LEG_DEADLINE_SEC': 0.5})
+                                'COMMISSION_PER_LOT_A': COMMISSION_A,
+                                'COMMISSION_PER_LOT_B': COMMISSION_B})
         return config
 
     def start_engine(self):
@@ -140,8 +146,8 @@ class Desk:
         return self.coordinator
 
     def stop_engine(self):
-        """Stop as the launcher does — the sweep runs, the book stays at
-        the broker."""
+        """Stop as the launcher does. The recorded book stays in the
+        database - there is no broker holding it."""
         self.coordinator._stop.set()
         for thread in self.threads:
             thread.join(timeout=2.0)
@@ -191,6 +197,14 @@ class Desk:
         self.wait_for(lambda: not self.coordinator.book.positions(),
                       'the flatten never emptied the book')
 
+    def amend(self, position_id, leg, which, price):
+        """The trader's TT fill for one leg, through the bridge."""
+        answer = self.send('amend_fill', {'position_id': position_id,
+                                          'leg': leg, 'which': which,
+                                          'price': price})
+        assert answer.get('ok') and answer['data'].get('ok'), answer
+        return answer['data']
+
     def serve_web(self):
         from werkzeug.serving import make_server
         app = create_app(self.paths['status'], self.paths['commands'],
@@ -229,8 +243,8 @@ def pair_on(desk):
     """A pair ON — clicked in the browser if there is one, through the
     command bridge if there is not.
 
-    The tests below are about what happens to a LIVE position: recovery,
-    the reconciler, the journal, the record. None of that is about the
+    The tests below are about what happens to a RECORDED position:
+    recovery, the TT fills, the record. None of that is about the
     browser, and on a box with no Chromium they were failing for the
     absence of one — which reads as a broken build on a machine that is
     fine.
@@ -240,18 +254,35 @@ def pair_on(desk):
     return desk.coordinator.book.positions()[0]
 
 
+#: What TT actually filled the entry at: leg B (bought at the 4351.40
+#: offer) a tenth WORSE, leg A (sold at the 4292.00 bid) at the touch.
+#: So the entry costs exactly 0.10 of spread, all of it on leg B.
+TT_ENTRY = {'a': 4292.00, 'b': 4351.50}
+
+
+def _last_position(desk):
+    return desk.coordinator.book.positions(open_only=False)[-1]
+
+
 @pytest.fixture
 def round_turn(desk):
-    """A completed round turn: on, and off again."""
-    if Store(desk.paths['db']).closed_positions():
-        return                       # the browser already did it
-    if not desk.coordinator.book.positions():
-        desk.buy_the_touch()
-    desk.flatten()
-    desk.wait_for(lambda: not desk.brokers['spot'].positions_by_magic(),
-                  'leg A never closed')
-    desk.wait_for(lambda: len(Store(desk.paths['db']).fills()) >= 5,
-                  'the closing fills never reached the journal')
+    """A completed round turn: on, off again, and every leg corrected
+    to its TT fill - which is when slippage is MEASURED. Until then a
+    recorded leg's price is the touch itself, and its slip is "—"."""
+    if not Store(desk.paths['db']).closed_positions():
+        if not desk.coordinator.book.positions():
+            desk.buy_the_touch()
+        desk.flatten()
+    desk.wait_for(lambda: len(Store(desk.paths['db']).fills()) >= 4,
+                  'the closing legs never reached the journal')
+    position = _last_position(desk)
+    for leg in ('a', 'b'):
+        fill = getattr(position, 'leg_' + leg)
+        if not fill.tt:
+            desk.amend(position.position_id, leg, 'entry', TT_ENTRY[leg])
+        if not fill.exit_tt:
+            # TT filled the close at the touch it was recorded at.
+            desk.amend(position.position_id, leg, 'exit', fill.exit_price)
 
 
 @pytest.fixture(scope='module')
@@ -283,29 +314,56 @@ def browser_page(desk):
         browser.close()
 
 
-def test_a_click_in_the_browser_reaches_both_brokers(desk, browser_page):
-    """Browser → Flask → command file → coordinator → two leg runners →
-    two brokers. Every boundary is real except MT5 itself."""
+def _clear_toasts(page):
+    page.evaluate("() => document.getElementById('toasts').innerHTML = ''")
+
+
+def test_a_click_in_the_browser_records_both_legs_and_says_what_to_place(
+        desk, browser_page):
+    """Browser -> Flask -> command file -> coordinator -> recorder. One
+    click RECORDS both legs at the touch under a REC ticket, sends
+    nothing anywhere, and the screen says exactly what to place in TT -
+    and keeps saying it until the trader dismisses it."""
     page = browser_page
     assert page.locator('.window.mode-market').count() == 1   # armed
+    _clear_toasts(page)
     started = time.time()
 
-    # At the touch, which is where a market order belongs. One click.
+    # At the touch, which is where a market click belongs. One click.
     page.click('.ladder .buy-touch')
 
-    desk.wait_for(lambda: desk.brokers['spot'].open_positions()
-                  and desk.brokers['fut'].open_positions(),
-                  'the click never reached both brokers')
+    desk.wait_for(lambda: desk.coordinator.book.positions(),
+                  'the click was never recorded')
     elapsed = time.time() - started
 
-    spot = desk.brokers['spot'].open_positions()[0]
-    future = desk.brokers['fut'].open_positions()[0]
-    # BUY the spread = buy leg B, sell leg A.
-    assert spot['side'] == 'SELL' and future['side'] == 'BUY'
-    assert spot['volume'] == pytest.approx(0.1)
-    assert future['volume'] == pytest.approx(0.1)
-    # One click, one order, and it does not wait for a poll.
-    assert elapsed < 2.0, f'the click took {elapsed:.2f}s to reach the broker'
+    [position] = desk.coordinator.book.positions()
+    assert position.position_id.startswith('REC-')
+    # BUY the spread = buy leg B at ITS offer, sell leg A at ITS bid.
+    assert position.leg_a.side.value == 'SELL'
+    assert position.leg_b.side.value == 'BUY'
+    assert position.leg_a.volume == pytest.approx(0.1)
+    assert position.leg_b.volume == pytest.approx(0.1)
+    assert position.leg_a.price == pytest.approx(4292.00)
+    assert position.leg_b.price == pytest.approx(4351.40)
+    assert position.leg_a.position_tickets == [position.position_id + '/A']
+    # Nothing was sent: the price source has no way to take an order,
+    # and nothing tried.
+    for broker in desk.brokers.values():
+        assert broker.sent == []
+    # The TT fill is not known yet: unmeasured, never 0.00.
+    assert position.entry_slippage is None
+    # One click, one record, and it does not wait for a poll.
+    assert elapsed < 2.0, f'the click took {elapsed:.2f}s to be recorded'
+
+    # ...and what to do in TT, on a toast that stays.
+    page.wait_for_selector('#toasts .toast.signal', timeout=8000)
+    text = page.text_content('#toasts .toast.signal')
+    assert 'Recorded — place it in TT' in text
+    assert 'BUY 0.1 GC1226' in text and 'SELL 0.1 XAUUSD_' in text
+    page.wait_for_timeout(1500)                  # several polls later
+    assert page.locator('#toasts .toast.signal').count() == 1
+    page.click('#toasts .toast.signal')
+    assert page.locator('#toasts .toast.signal').count() == 0
     assert page.errors == []
 
 
@@ -316,7 +374,8 @@ def test_a_click_away_from_the_touch_rests_instead_of_being_refused(
     says so, because a market click that quietly became a working order
     is a surprise."""
     page = browser_page
-    before = len(desk.brokers['spot'].sent)
+    _clear_toasts(page)
+    before = len(desk.coordinator.book.positions())
 
     # A BUY, far down the ladder - a price well under the offer.
     #
@@ -343,10 +402,12 @@ def test_a_click_away_from_the_touch_rests_instead_of_being_refused(
 
     assert 'away from the market' in page.text_content('.toast')
     assert 'working order' in page.text_content('.toast')
-    # Nothing was sent to either broker: it is resting in the book.
-    assert len(desk.brokers['spot'].sent) == before
     desk.wait_for(lambda: desk.coordinator.book.orders('XAUUSD_|GC1226'),
                   'the click never became a working order')
+    # Nothing was recorded: it is resting in the book, not traded.
+    assert len(desk.coordinator.book.positions()) == before
+    for broker in desk.brokers.values():
+        assert broker.sent == []
     page.click('.toast')
     desk.send('cancel_where', {'pair': 'XAUUSD_|GC1226'})
     desk.wait_for(lambda: not desk.coordinator.book.orders('XAUUSD_|GC1226'),
@@ -355,32 +416,40 @@ def test_a_click_away_from_the_touch_rests_instead_of_being_refused(
 
 def test_with_resting_turned_off_that_same_click_is_refused_in_words(desk):
     """The control. With CLICK_AWAY_RESTS off the old behaviour is back
-    — refused, in the engine's own words, and nothing sent."""
+    — refused, in the engine's own words, and nothing recorded."""
     desk.coordinator.config.settings['CLICK_AWAY_RESTS'] = False
-    before = len(desk.brokers['spot'].sent)
+    before = len(desk.coordinator.book.positions())
     md = desk.coordinator.market['XAUUSD_|GC1226']
+    try:
+        answer = desk.send('click', {'pair': 'XAUUSD_|GC1226', 'side': 'BUY',
+                                     'level': md['long_spread'] - 5.0,
+                                     'quantity': 1.0})
 
-    answer = desk.send('click', {'pair': 'XAUUSD_|GC1226', 'side': 'BUY',
-                                 'level': md['long_spread'] - 5.0,
-                                 'quantity': 1.0})
+        assert answer['data'].get('refused'), answer
+        # In the engine's OWN words — whichever guard caught it. What is
+        # being pinned is that with resting off the click does not become
+        # a working order and nothing is recorded.
+        assert answer['data'].get('reason')
+        assert not answer['data'].get('tt')
+        assert len(desk.coordinator.book.positions()) == before
+        assert not desk.coordinator.book.orders('XAUUSD_|GC1226')
+    finally:
+        desk.coordinator.config.settings['CLICK_AWAY_RESTS'] = True
 
-    assert answer['data'].get('refused'), answer
-    # In the engine's OWN words — whichever guard caught it. What is
-    # being pinned is that with resting off the click does not become a
-    # working order and nothing reaches either broker.
-    assert answer['data'].get('reason')
-    assert len(desk.brokers['spot'].sent) == before
-    assert not desk.coordinator.book.orders('XAUUSD_|GC1226')
-    desk.coordinator.config.settings['CLICK_AWAY_RESTS'] = True
+
+def _monitor(page, tab):
+    page.evaluate("""(tab) => {
+        window.MT5Trader.state.open = ['monitor:'];
+        window.MT5Trader.state.monitorTab = tab;
+        window.MT5Trader.render();
+    }""", tab)
+    page.wait_for_selector('.monitor', timeout=5000)
 
 
 def test_the_position_and_its_legs_appear_on_the_screen(desk, browser_page):
     page = browser_page
-    page.evaluate("""() => {
-        window.MT5Trader.state.open = ['monitor:'];
-        window.MT5Trader.render();
-    }""")
-    page.wait_for_selector('.monitor', timeout=5000)
+    [position] = desk.coordinator.book.positions()
+    _monitor(page, 'positions')
     page.wait_for_function(
         "() => document.querySelector('.monitor .pane').textContent"
         ".includes('XAUUSD_')", timeout=8000)
@@ -388,33 +457,46 @@ def test_the_position_and_its_legs_appear_on_the_screen(desk, browser_page):
     text = page.text_content('.monitor .pane')
     assert 'Gold basis' in text
     assert 'GC1226' in text                     # both legs, with tickets
+    assert position.position_id in text and position.position_id + '/B' \
+        in text
+    # Recorded at the touch, and said so, with the way to correct it.
+    assert 'RECORDED · touch' in text
+    assert page.locator('.monitor .tt-fill').count() == 1
     # Marked where it would actually CLOSE, so it shows the round turn
     # as a loss the instant it opens.
     assert '-$' in text
 
 
-def test_the_journal_records_what_the_broker_reported(desk, browser_page):
+def test_the_journal_holds_both_recorded_legs(desk, browser_page):
+    """There is no broker statement behind this desk: the journal is
+    the two legs the click RECORDED, written by the coordinator, with
+    the commission the trader typed."""
     page = browser_page
-    page.evaluate("""() => {
-        window.MT5Trader.state.monitorTab = 'fills';
-        window.MT5Trader.render();
-    }""")
+    [position] = desk.coordinator.book.positions()
+    _monitor(page, 'fills')
     page.wait_for_function(
         "() => document.querySelector('.monitor .pane').textContent"
         ".includes('GC1226')", timeout=8000)
 
-    # BOTH legs' deals: the journal writes one account, then the other,
-    # and the page can show the first before the second is written.
     desk.wait_for(lambda: len(Store(desk.paths['db']).fills()) == 2,
-                  'the second leg never reached the journal')
-    fills = Store(desk.paths['db']).fills()
-    assert len(fills) == 2
-    assert {fill['leg'] for fill in fills} == {'A', 'B'}
-    assert all(fill['is_ours'] == 1 for fill in fills)
-    assert all(fill['pair_key'] == 'XAUUSD_|GC1226' for fill in fills)
+                  'the recorded legs never reached the journal')
+    fills = {fill['leg']: fill for fill in Store(desk.paths['db']).fills()}
+    assert set(fills) == {'A', 'B'}
+    for leg, fill in fills.items():
+        assert fill['is_ours'] == 1
+        assert fill['pair_key'] == 'XAUUSD_|GC1226'
+        assert fill['order_id'] == position.position_id
+        assert fill['entry'] == 'open'
+        assert fill['comment'] == 'RECORDED · touch'
+    assert fills['A']['side'] == 'sell' and fills['B']['side'] == 'buy'
+    assert fills['A']['price'] == pytest.approx(4292.00)
+    assert fills['B']['price'] == pytest.approx(4351.40)
+    assert fills['A']['commission'] == pytest.approx(-COMMISSION_A * 0.1)
+    assert fills['B']['commission'] == pytest.approx(-COMMISSION_B * 0.1)
 
-    # And the same rows are on the screen, with the broker's commission.
+    # And the same rows are on the screen.
     text = page.text_content('.monitor .pane')
+    assert 'RECORDED · touch' in text
     assert 'commission' in text
     assert 'Export CSV' in text
     # Each row carries its DATE, and the totals say what they cover.
@@ -423,86 +505,119 @@ def test_the_journal_records_what_the_broker_reported(desk, browser_page):
     assert 'every fill in the journal' in text
 
 
-def test_a_manual_trade_in_the_terminal_is_journalled_but_not_ours(
-        desk, pair_on):
-    """A fill on the account is a fill on the account — and it is never
-    mistaken for one of ours, in the book or in the journal."""
-    desk.brokers['fut'].send_market_order(
-        'GC1226', OrderSide.BUY, 0.2, comment='by hand')
+def test_the_TT_fills_dialog_corrects_the_record_through_the_engine(
+        desk, browser_page, pair_on):
+    """The trader types what TT actually filled. Saved through
+    `amend_fill`, the engine re-prices the entry, slippage becomes a
+    MEASUREMENT for the first time, and the journal row says TT fill."""
+    page = browser_page
+    position_id = pair_on.position_id
+    _monitor(page, 'positions')
+    page.wait_for_selector('.monitor .tt-fill', timeout=8000)
+    page.click('.monitor .tt-fill')
+    page.wait_for_selector('#tt-modal:not(.hidden)', timeout=8000)
+    assert position_id in page.text_content('#tt-title')
+    # Each box starts at what was recorded - blank would read as "no
+    # fill" and a 0 would be a price.
+    assert float(page.input_value('#tt-a')) == pytest.approx(4292.00)
+    assert float(page.input_value('#tt-b')) == pytest.approx(4351.40)
+    page.fill('#tt-b', str(TT_ENTRY['b']))
+    page.click('#tt-save')
 
+    desk.wait_for(lambda: pair_on.leg_b.tt and pair_on.leg_a.tt,
+                  'the TT fills never reached the engine')
+    page.wait_for_selector('#tt-modal.hidden', state='attached',
+                           timeout=8000)
+    assert pair_on.leg_b.price == pytest.approx(TT_ENTRY['b'])
+    assert pair_on.leg_a.price == pytest.approx(TT_ENTRY['a'])
+    # What it was RECORDED at is kept: that is what the slip is against.
+    assert pair_on.leg_b.sent_price == pytest.approx(4351.40)
+    assert pair_on.entry_spread == pytest.approx(
+        TT_ENTRY['b'] - TT_ENTRY['a'])
+    assert pair_on.entry_slippage == pytest.approx(0.10)
     desk.wait_for(
-        lambda: any(fill['is_ours'] == 0
-                    for fill in Store(desk.paths['db']).fills()),
-        'the manual trade never reached the journal')
-
-    theirs = [fill for fill in Store(desk.paths['db']).fills()
-              if fill['is_ours'] == 0]
-    assert len(theirs) == 1 and theirs[0]['volume'] == pytest.approx(0.2)
-    # It is not in our book, and the reconciler leaves it alone.
-    assert len(desk.coordinator.book.positions()) == 1
+        lambda: {f['comment'] for f in Store(desk.paths['db']).fills()}
+        == {'RECORDED · TT fill'},
+        'the journal never took the TT fills')
+    page.wait_for_function(
+        "() => document.querySelector('.monitor .pane').textContent"
+        ".includes('TT fills ')", timeout=8000)
+    assert page.errors == []
 
 
 def test_the_position_survives_a_coordinator_restart(desk, pair_on):
-    """The blocker this was built for: an empty book at startup makes
-    every live position look like an orphan, and sixty seconds later the
-    reconciler closes them."""
+    """The database IS the book. A restart brings back every recorded
+    position under its own ticket, exactly as it was - the trader's TT
+    fills included."""
     before = pair_on
-    tickets = {
-        'spot': before.leg_a.position_tickets,
-        'fut': before.leg_b.position_tickets,
-    }
+    tickets = {'a': before.leg_a.position_tickets,
+               'b': before.leg_b.position_tickets}
     desk.stop_engine()
-
-    # The positions are still at the broker, as they would be.
-    assert desk.brokers['spot'].open_positions()
-    assert desk.brokers['fut'].open_positions()
-
     desk.start_engine()
 
     recovered = desk.coordinator.book.positions()
     assert len(recovered) == 1
-    assert recovered[0].position_id == before.position_id
-    assert recovered[0].leg_a.position_tickets == tickets['spot']
-    assert recovered[0].recovered is True
+    [again] = recovered
+    assert again.position_id == before.position_id
+    assert again.leg_a.position_tickets == tickets['a']
+    assert again.leg_b.position_tickets == tickets['b']
+    assert again.recovered is True
     assert desk.coordinator.recovery['recovered'] == 1
+    assert again.leg_b.tt is before.leg_b.tt
+    assert again.leg_b.price == pytest.approx(before.leg_b.price)
+    assert again.entry_slippage == before.entry_slippage
 
-    # Now let the reconciler run several times over. It must NOT close
-    # the position it just recovered.
-    time.sleep(2.5)
-    assert desk.brokers['spot'].open_positions()
-    assert desk.brokers['fut'].open_positions()
+    # Nothing closes it behind the trader's back.
+    time.sleep(1.0)
     assert desk.coordinator.book.positions()
 
 
-def test_closing_from_the_screen_leaves_both_books_empty(desk, browser_page):
+def test_closing_from_the_screen_records_the_close_and_raises_an_exit_alert(
+        desk, browser_page):
+    """Close: both legs recorded at the side they would close at, the
+    book empty - and an EXIT alert saying what to close in TT, which
+    stays on the screen until the trader acknowledges it."""
     page = browser_page
-    page.evaluate("""() => {
-        window.MT5Trader.state.monitorTab = 'positions';
-        window.MT5Trader.render();
-    }""")
+    [open_one] = desk.coordinator.book.positions()
+    _monitor(page, 'positions')
     page.wait_for_selector('.monitor .close-position', timeout=8000)
     page.click('.monitor .close-position')
 
-    desk.wait_for(lambda: not desk.brokers['spot'].positions_by_magic(),
-                  'leg A never closed')
-    desk.wait_for(lambda: not desk.brokers['fut'].positions_by_magic(),
-                  'leg B never closed')
-
-    # Closed by TICKET: one market order in, one close out, per leg —
-    # never an opposite order that would open a second position.
-    for name in ('spot', 'fut'):
-        actions = [entry['action'] for entry in desk.brokers[name].sent
-                   if entry['action'] in ('market', 'close')]
-        assert actions.count('close') == 1
-    # The manual position is untouched by any of it.
-    assert desk.brokers['fut'].open_positions()
-
-    position = desk.coordinator.book.positions(open_only=False)[0]
+    desk.wait_for(lambda: not desk.coordinator.book.positions(),
+                  'the close was never recorded')
+    position = _last_position(desk)
+    assert position.position_id == open_one.position_id
     assert not position.is_open
+    assert position.close_reason
+    # A BUY spread closes by selling B at its bid and buying A at its
+    # offer.
+    assert position.leg_b.exit_price == pytest.approx(4351.00)
+    assert position.leg_a.exit_price == pytest.approx(4292.20)
     assert position.realized_pnl is not None
+    assert position.exit_slippage is None          # until the TT fill
+    for broker in desk.brokers.values():
+        assert broker.sent == []
     # And the round trip is in the journal, both ends, both legs.
-    desk.wait_for(lambda: len(Store(desk.paths['db']).fills()) >= 5,
-                  'the closing fills never reached the journal')
+    desk.wait_for(lambda: len(Store(desk.paths['db']).fills()) == 4,
+                  'the closing legs never reached the journal')
+
+    alert = '#alerts .exit-alert'
+    page.wait_for_selector(alert, timeout=8000)
+    text = page.text_content(alert)
+    assert position.position_id in text
+    assert 'close it in TT' in text
+    assert 'SELL 0.1 GC1226' in text and 'BUY 0.1 XAUUSD_' in text
+    page.wait_for_timeout(1500)                    # several polls later
+    assert page.locator(alert).count() == 1        # still there
+
+    page.click(alert + ' .ack-alert')
+    page.wait_for_function(
+        "() => !document.querySelector('#alerts .exit-alert')",
+        timeout=8000)
+    assert all(a['acked'] for a in desk.coordinator.alerts
+               if a.get('position_id') == position.position_id)
+    _clear_toasts(page)
+    assert page.errors == []
 
 
 def test_the_closed_trade_is_in_the_record_after_everything(desk,
@@ -514,30 +629,32 @@ def test_the_closed_trade_is_in_the_record_after_everything(desk,
     assert closed[0]['close_reason']
     assert closed[0]['entry_spread'] is not None
 
-    # Two legs, in and out — plus the trader's own click on leg B's
-    # symbol, which belongs to that pair's totals as much as ours does.
-    # The broker's statement does not separate them, and neither does
-    # this.
+    # Two legs, in and out - and nothing else: there is no terminal
+    # behind this desk whose own clicks could be in it.
     totals = store.fill_totals('XAUUSD_|GC1226')
-    assert totals['fills'] == 5
-    assert totals['commission'] < 0
+    assert totals['fills'] == 4
+    # The commission the trader typed, both legs, both ends.
+    assert totals['commission'] == pytest.approx(
+        -2 * 0.1 * (COMMISSION_A + COMMISSION_B))
     ours = store.fills(pair_key='XAUUSD_|GC1226', ours_only=True)
     assert len(ours) == 4
     assert sorted(fill['entry'] for fill in ours) == \
         ['close', 'close', 'open', 'open']
+    # Every leg corrected to its TT fill, and the journal says so.
+    assert {fill['comment'] for fill in ours} == {'RECORDED · TT fill'}
     # The audit trail answers "what happened" without being the place
     # the operator was ever SENT to.
     assert store.events('recovery')
+    assert store.events('recorded')
 
 
 def test_the_slippage_report_covers_the_session_that_was_just_traded(
         desk, round_turn):
     """The report, over a REAL session: the one this module just traded.
 
-    Nothing here is modelled. The entry was measured against the price
-    that was clicked, the exit against the touch the close was sent at,
-    and both came back through the broker, the journal and the database
-    before this test read them.
+    Nothing here is modelled. Each leg was recorded at the touch, then
+    corrected to what TT filled, and both came back through the engine
+    and the database before this test read them.
     """
     app = create_app(desk.paths['status'], desk.paths['commands'],
                      desk.paths['results'], desk.paths['config'],
@@ -551,22 +668,24 @@ def test_the_slippage_report_covers_the_session_that_was_just_traded(
     assert body['counts']['closed'] == 1
     entry = body['overall']['entry']
     assert entry['measured'] == 1 and entry['unmeasured'] == 0
-    assert entry['points_mean'] is not None
-    # A market click that crosses the touch costs money at both ends;
-    # the round turn is the two added, never one of them doubled.
+    # Leg B filled a tenth worse than the offer it was recorded at.
+    assert entry['points_mean'] == pytest.approx(0.10)
+    # The round turn is the two ends added, never one of them doubled.
     exit_ = body['overall']['exit']
     assert exit_['measured'] == 1
+    assert exit_['points_mean'] == pytest.approx(0.0)
     assert body['overall']['round_trip']['points_mean'] == pytest.approx(
         entry['points_mean'] + exit_['points_mean'])
     # The window is cut on the broker's clock, and the journal is
     # counted over the same stretch as a check on coverage.
     assert body['window']['clock'] == 'broker'
     assert body['journal']['fills'] >= 4
-    # WHICH LEG: each one's send price came back through the leg runner
-    # and the database, so every leg at both ends is measured - here at
-    # zero, because the fake fills at its quote.
+    # WHICH LEG: each one's recorded price came back through the engine
+    # and the database, so every leg at both ends is measured - and the
+    # whole entry cost is on leg B.
     [row] = body['rows']
-    for key in ('entry_leg_a', 'entry_leg_b', 'exit_leg_a', 'exit_leg_b'):
+    assert row['entry_leg_b'] == pytest.approx(0.10)
+    for key in ('entry_leg_a', 'exit_leg_a', 'exit_leg_b'):
         assert row[key] == pytest.approx(0.0), key
     csv_text = app.test_client().get('/api/slippage.csv').get_data(
         as_text=True)

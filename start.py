@@ -2,14 +2,15 @@
 
     py -3.11 start.py
 
-It brings up everything: the web UI and the engine, which talks to
-OKX's API directly. Three things make it the only file anyone has to
-run.
+It brings up everything: the web UI and the engine, which reads PRICES
+from Interactive Brokers (IB Gateway or TWS, running and logged in on
+this PC). Nothing here sends an order: the trader places every one in TT.
+Three things make it the only file anyone has to run.
 
 **It starts the UI FIRST, even with nothing configured.** A fresh
-install has no accounts, and the accounts are entered ON THE SCREEN —
-credentials included, into `.env`, never into a file anyone edits by
-hand. A launcher that exits with "no accounts configured" leaves the
+install has no price source, and IBKR's connection is entered ON THE
+SCREEN (the Exchanges page) - into `.env`, never into a file anyone edits
+by hand. No IBKR password exists anywhere in this program. A launcher that exits with "no accounts configured" leaves the
 operator with nowhere to enter them.
 
 **It watches the config and restarts what changed.** Accounts, symbols
@@ -18,8 +19,8 @@ come back to see it. It does that itself, within a few seconds, and
 says so — rather than making a restart the operator's job to remember.
 
 **It never `terminate()`s a child that is running its own shutdown.**
-The coordinator's shutdown sweeps our resting orders off OKX; killing
-it half way there leaves orders resting that nothing is watching.
+The coordinator writes the recorded book through on the way out;
+killing it half way is how a database is left mid-write.
 """
 
 import argparse
@@ -35,8 +36,7 @@ import time
 from ibtrader.config import TraderConfig, engine_hold_reasons
 
 #: How long a child gets to finish its own shutdown before it is killed.
-#: The coordinator's sweep is two round trips per account, so this is
-#: generous on purpose.
+#: Generous on purpose: the coordinator writes the book through first.
 SHUTDOWN_GRACE_SEC = 30.0
 BACKOFF_START_SEC = 1.0
 BACKOFF_MAX_SEC = 30.0
@@ -89,8 +89,7 @@ def engine_fingerprint(config_path):
         return None                      # mid-write; try again next pass
     accounts = {
         name: {key: (account or {}).get(key)
-               for key in ('exchange', 'demo', 'api_key_env',
-                           'secret_env', 'passphrase_env', 'base_url')}
+               for key in ('exchange',)}
         for name, account in (raw.get('accounts') or {}).items()}
     pairs = {
         key: {field: (pair or {}).get(field)
@@ -156,8 +155,8 @@ def check_config(path):
         TraderConfig.from_raw(raw, path)
     except Exception as e:
         return [f'{path} could not be loaded: {type(e).__name__}: {e}']
-    # An OKX account with no key: the same list the web screen reads to
-    # say why the engine is waiting (`config.engine_hold_reasons`).
+    # No price source at all: the same list the web screen reads to say
+    # why the engine is waiting (`config.engine_hold_reasons`).
     problems.extend(engine_hold_reasons(raw))
     return problems
 
@@ -171,7 +170,10 @@ class Child:
         self.started_at = None
 
     def start(self):
-        self.process = subprocess.Popen(self.argv)
+        # UTF-8 end to end: a Windows console on its default code page
+        # turns every em dash and "—" in a log line into mojibake.
+        env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1')
+        self.process = subprocess.Popen(self.argv, env=env)
         self.started_at = time.time()
         print(f'[launcher] started {self.name} (pid {self.process.pid})')
 
@@ -202,8 +204,8 @@ class Child:
             self.process.wait(timeout=SHUTDOWN_GRACE_SEC)
         except subprocess.TimeoutExpired:
             print(f'[launcher] {self.name} did not finish its shutdown in '
-                  f'{SHUTDOWN_GRACE_SEC:g}s — killing it. Check the '
-                  f'OKX app for orders of ours still resting.')
+                  f'{SHUTDOWN_GRACE_SEC:g}s — killing it. The recorded '
+                  f'book is in the database; nothing was ever sent.')
             self.process.kill()
 
 
@@ -299,8 +301,17 @@ def port_in_use(host, port):
         probe.close()
 
 
+def _utf8_console():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+
+
 def main():
-    parser = argparse.ArgumentParser(description='OKX spread desk launcher')
+    _utf8_console()
+    parser = argparse.ArgumentParser(description='NEXUS IB launcher')
     parser.add_argument('--config', default='config.json')
     parser.add_argument('--status', default='status.json')
     parser.add_argument('--commands', default='commands.jsonl')
@@ -337,7 +348,7 @@ def main():
         from ibtrader import logsetup
         logging.basicConfig(level=logging.INFO,
                             format='%(asctime)s [launcher] %(message)s',
-                            handlers=[logging.StreamHandler()])
+                            handlers=[logging.StreamHandler(sys.stdout)])
         logsetup.setup('launcher')
     except Exception:
         pass                       # never stop a start over a log file
@@ -442,22 +453,22 @@ def main():
                 fingerprint = current
                 engine.restart()
                 if not engine.children:
-                    print('[launcher] no OKX account is configured yet. '
-                          f'Add one on the Exchanges page at {url} — the '
+                    print('[launcher] no price source is configured yet. '
+                          f'Add IBKR on the Exchanges page at {url} — the '
                           f'engine starts itself as soon as it is saved.')
 
             engine.supervise()
             time.sleep(1.0)
     except KeyboardInterrupt:
-        print('\n[launcher] stopping — the engine sweeps its resting '
-              'orders off OKX first, so give it a moment')
+        print('\n[launcher] stopping — the engine writes the recorded '
+              'book through first, so give it a moment')
         engine.stop('the launcher was stopped')
         if web is not None:
             web.stop()
 
 
 class Engine:
-    """The engine process: the coordinator, which talks to OKX."""
+    """The engine process: the coordinator, which reads IBKR's prices."""
 
     def __init__(self, args):
         self.args = args

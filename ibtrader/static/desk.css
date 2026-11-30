@@ -516,3 +516,26 @@
 .toast .record-it { background: #1f5c2e; color: #fff; border: 1px solid #2f8a45; }
 #tt-modal .tt-row { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
 #tt-modal .tt-row span { min-width: 220px; }
+.ib-badge { margin-left: 10px; padding: 0 6px; font-size: 11px; border-radius: 3px; }
+.ib-badge.up { background: #17401f; color: #bff0c8; }
+.ib-badge.down { background: #5a1010; color: #ffd0d0; }
+.ib-badge.warn { background: #5a4a10; color: #fff0c0; }
+.ib-badge.off { color: #888; }
+
+/* The pair picker. */
+#picker .picker-box { width: min(1180px, 96vw); max-width: 96vw; max-height: 92vh; overflow: auto; }
+#picker h2 { display: flex; justify-content: space-between; align-items: center; }
+#picker .picker-legs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+#picker .picker-q { width: 100%; }
+#picker .picker-product { display: block; width: 100%; text-align: left; margin: 2px 0; }
+#picker .picker-table { width: 100%; font-size: 11px; border-collapse: collapse; }
+#picker .picker-table td, #picker .picker-table th { padding: 2px 5px; border-bottom: 1px solid #2a2a2a; }
+#picker .picker-month { cursor: pointer; }
+#picker .picker-month:hover { background: #1d2b3a; }
+#picker .picker-month.liquid td { background: rgba(60, 160, 80, .18); }
+#picker .picker-options, #picker .picker-save-row { margin: 8px 0; }
+#picker .picker-cap { width: 48px; }
+#picker td.warn { color: #e0b040; }
+#finder .picker-box { width: min(1100px, 96vw); max-width: 96vw; max-height: 92vh; overflow: auto; }
+#finder .chip { display: inline-block; padding: 1px 6px; margin: 2px; border: 1px solid #444; border-radius: 3px; }
+#finder tr.greyed td { color: #777; }

@@ -669,12 +669,12 @@ class AlgoDesk:
             added = run.candles.seed(rows)
             history['candles'] = len(rows)
             if self.store is not None:
-                self._save(pair, run, rows, 'mt5')
-            logging.info('[ALGO %s] %d candle(s) from MT5, %d new',
+                self._save(pair, run, rows, 'ibkr')
+            logging.info('[ALGO %s] %d candle(s) from IBKR, %d new',
                          pair.key, len(rows), added)
         if run.candles.stats()['ready']:
             history['state'] = 'done'
-            history['note'] = note or (f'{len(rows)} candles from MT5'
+            history['note'] = note or (f'{len(rows)} candles from IBKR'
                                        if rows else 'saved candles')
         else:
             history['state'] = 'collecting'
@@ -703,13 +703,16 @@ class AlgoDesk:
             bars_a = leg_a.rates(pair.symbol_a, params['timeframe_min'], count)
             bars_b = leg_b.rates(pair.symbol_b, params['timeframe_min'], count)
         except Exception as e:
-            return [], f'MT5 history unavailable ({e}) — collecting live'
+            return [], f'IBKR history unavailable ({e}) — collecting live'
         if not bars_a or not bars_b:
             which = 'leg A' if not bars_a else 'leg B'
-            return [], (f'MT5 returned no history for {which} — '
+            return [], (f'IBKR returned no history for {which} — '
                         f'collecting from the live price')
-        offset_a = self.offset_for(pair.account_a)
-        offset_b = self.offset_for(pair.account_b)
+        # IBKR's bars are stamped in UTC already: nothing to take off.
+        offset_a = 0.0 if getattr(leg_a, 'bars_utc', False) \
+            else self.offset_for(pair.account_a)
+        offset_b = 0.0 if getattr(leg_b, 'bars_utc', False) \
+            else self.offset_for(pair.account_b)
         if offset_a is None or offset_b is None:
             return [], ("a broker's clock is not measured, so its bars "
                         "cannot be placed in time — collecting live")

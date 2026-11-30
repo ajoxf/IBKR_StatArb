@@ -592,7 +592,15 @@ class Coordinator:
                 self._log_stale(key, pair, md)
                 self._auto_refresh(key, md)
             md['jump_reason'] = jumped
-            md['guard_reason'] = stale or jumped
+            # A pair is QUOTED only while both legs trade: outside the
+            # pair's hours (IBKR's, or Globex's) entries wait - and say
+            # why. A close is never withheld by it.
+            hours = PairSession(pair, self.config)
+            quoted = hours.quoted(self.session_clock.broker_now())
+            md['session_closed'] = (
+                hours.entry_block(self.session_clock.broker_now())
+                if quoted is False else None)
+            md['guard_reason'] = stale or jumped or md['session_closed']
             # The badge the ladder shows continuously, so a trader can
             # see what they are clicking into (spec §8).
             md['feed_badge'] = _badge(md, stale, jumped)
@@ -3490,7 +3498,14 @@ class Coordinator:
             pairs[key] = {
                 'key': key, 'name': pair.name, 'enabled': pair.enabled,
                 'account_a': pair.account_a, 'account_b': pair.account_b,
-                'symbol_a': pair.symbol_a, 'symbol_b': pair.symbol_b,
+                # What the TRADER reads each leg as: IBKR's local symbol
+                # (GCG7), the conId beside it. The saved key stays the
+                # conId; this is the screen's word for it.
+                'symbol_a': (pair.meta_a or {}).get('local_symbol')
+                or pair.symbol_a,
+                'symbol_b': (pair.meta_b or {}).get('local_symbol')
+                or pair.symbol_b,
+                'con_a': pair.symbol_a, 'con_b': pair.symbol_b,
                 # What one LOT is on each leg - MT5's, or the trader's
                 # override - so a fill can be priced as notional.
                 'contract_size_a': (pair.meta_a or {}).get('contract_size'),
@@ -3616,6 +3631,9 @@ class Coordinator:
                 'meta_b': _public_meta(pair.meta_b),
                 # Margin as entered, with its basis and the benefit.
                 'margin': margin,
+                # Each leg's last trade date and days left, and a warning
+                # a set number of days before. Never rolled silently.
+                'expiry': self.expiry_warning(pair),
                 # Why this pair cannot be recorded at all, or None.
                 'unpriceable': self.recorder.unpriceable(pair),
                 # What ONE Qty is on each leg, in money at the mid: the
@@ -3695,6 +3713,35 @@ class Coordinator:
             'calendar': self._economic_calendar(pairs),
         }
 
+    def expiry_warning(self, pair):
+        """Both legs' days to their last trade date (IBKR's), and a
+        warning ROLL_WARN_DAYS (or the pair's own) before the first."""
+        from . import contracts as contract_math
+        warn_days = pair.roll_warn_days
+        if warn_days is None:
+            warn_days = self.config.get('ROLL_WARN_DAYS', 5)
+        out = {'warn_days': warn_days, 'warning': None}
+        soonest = None
+        for leg, meta in (('a', pair.meta_a), ('b', pair.meta_b)):
+            meta = meta or {}
+            left = contract_math.days_left(meta.get('last_trade_date'))
+            out[leg] = {'last_trade_date': meta.get('last_trade_date'),
+                        'days_left': left,
+                        'local_symbol': meta.get('local_symbol')}
+            if left is not None and (soonest is None or left < soonest[1]):
+                soonest = (leg, left)
+        if soonest is not None and warn_days is not None and \
+                soonest[1] <= float(warn_days):
+            leg, left = soonest
+            label = out[leg]['local_symbol'] or leg.upper()
+            out['warning'] = (
+                f'leg {leg.upper()} {label} has its last trade in {left} '
+                f'day{"s" if left != 1 else ""} - roll to a new month '
+                f'(a new pair, or Roll: the band starts afresh)'
+                if left >= 0 else
+                f'leg {leg.upper()} {label} has EXPIRED - roll this pair')
+        return out
+
     def _feed_state(self, account, symbol):
         runner = self.legs.get(account)
         if runner is None:
@@ -3724,9 +3771,22 @@ class Coordinator:
                     lines = runner.line_count()
                 except Exception:
                     lines = None
+            warn = None
+            if lines and lines[1]:
+                used, limit = lines
+                limit = int(self.config.get('IB_LINE_LIMIT', limit) or limit)
+                share = float(self.config.get('IB_LINE_WARN', 0.8) or 0.8)
+                if used >= limit:
+                    warn = (f'{used} of {limit} IBKR market-data lines in '
+                            f'use — the limit is reached; another leg will '
+                            f'not stream')
+                elif used >= share * limit:
+                    warn = (f'{used} of {limit} IBKR market-data lines in '
+                            f'use — close to the limit')
+                lines = (used, limit)
             out[name] = {'connected': alive,
                          'word': 'CONNECTED' if alive else 'DISCONNECTED',
-                         'lines': lines}
+                         'lines': lines, 'lines_warning': warn}
         return out
 
     # -- records and alerts -----------------------------------------------

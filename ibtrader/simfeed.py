@@ -56,6 +56,30 @@ GLOBEX_HOURS = '1700-1600 CT, Sunday to Friday, daily break 16:00-17:00 CT'
 CON_ID_BASE = 900000
 
 
+def globex_hours(today, open_='1700', close='1600', days=10):
+    """IBKR's tradingHours string for CME Globex from `today`: Sunday
+    17:00 to Friday 16:00 CT, with the daily 16:00-17:00 break, Saturday
+    closed. ('0830', '1315') gives the liquid (pit) hours instead."""
+    parts = []
+    # From YESTERDAY, as IBKR lists it: the session under way now (an
+    # evening open) began the day before.
+    for i in range(-1, days):
+        day = today + datetime.timedelta(days=i)
+        stamp = day.strftime('%Y%m%d')
+        if open_ > close:            # overnight: opens the evening before
+            if day.weekday() in (4, 5):          # Fri, Sat evenings
+                parts.append(f'{stamp}:CLOSED')
+                continue
+            nxt = (day + datetime.timedelta(days=1)).strftime('%Y%m%d')
+            parts.append(f'{stamp}:{open_}-{nxt}:{close}')
+        else:
+            if day.weekday() >= 5:
+                parts.append(f'{stamp}:CLOSED')
+                continue
+            parts.append(f'{stamp}:{open_}-{stamp}:{close}')
+    return ';'.join(parts)
+
+
 def _months_for(row, today, count=6):
     """The next `count` listed months of a product: its active months
     (GC: G J M Q V Z) or every month."""
@@ -74,6 +98,9 @@ def _months_for(row, today, count=6):
 
 class SimFeed:
     """Simulated futures, one connection, prices only."""
+
+    #: History bars are stamped in UTC epoch seconds.
+    bars_utc = True
 
     def __init__(self, account=None, seed=7, clock=time.time, today=None,
                  vol_scale=1.0):
@@ -99,8 +126,7 @@ class SimFeed:
             for i, (year, month, letter) in enumerate(_months_for(row,
                                                                   today)):
                 con_id += 1
-                last_day = datetime.date(year, month, 1) - \
-                    datetime.timedelta(days=3)
+                last_day = datetime.date(year, month, 26)
                 local = f'{row["code"]}{letter}{str(year)[-1]}'
                 contract = {
                     'con_id': con_id, 'symbol': row['ib_symbol'],
@@ -110,7 +136,8 @@ class SimFeed:
                     'min_tick': tick,
                     'contract_month': f'{year}{month:02d}',
                     'last_trade_date': last_day.strftime('%Y%m%d'),
-                    'hours': GLOBEX_HOURS, 'liquid_hours': GLOBEX_HOURS,
+                    'hours': globex_hours(today),
+                    'liquid_hours': globex_hours(today, '0830', '1315'),
                     'time_zone': 'US/Central', 'sim': True,
                     'group': row['group'], 'code': row['code'],
                     # Today's volume falls off with the month, and the
@@ -223,6 +250,11 @@ class SimFeed:
     def session_stats(self, symbol):
         return None
 
+    def liquidity(self, con_ids, wait=0.0):
+        return {c: {'volume': (self.contracts.get(c) or {}).get('volume'),
+                    'open_interest': (self.contracts.get(c) or {})
+                    .get('open_interest')} for c in con_ids}
+
     def depth(self, symbol):
         return None
 
@@ -286,6 +318,11 @@ class SimFeed:
         for contract in found:
             contract.pop('_base', None)
             contract.pop('_vol', None)
+            contract['days_left'] = contracts.days_left(
+                contract['last_trade_date'])
+        found = sorted((c for c in found
+                        if c['days_left'] is None or c['days_left'] >= 0),
+                       key=lambda c: c['last_trade_date'])
         if not found:
             return [], f'no simulated contract for {ib_symbol} on {exchange}'
         return found, None

@@ -1,150 +1,143 @@
 # NEXUS IB — futures spread signals
 
-A spread-trading desk for OKX: price ladders on the spread between two
-OKX instruments, an Algo that signals or trades them, and a Trading
-Monitor for what is on. It is built on the Mirror MT5 Trader desk (its
-engine, ladders, windows and theme) with an OKX broker underneath, and
-it fills the way Stat_Arb_W3 did.
+The Stat_Arb_W3 spread desk — the same ladders, the same Algo with its
+arming, re-entry, filters, levels and backtest, the same Trading Monitor
+and Analysis — on **Interactive Brokers prices** for **CME, CBOT, NYMEX
+and COMEX futures**.
 
-## Start it
+**This program never sends an order.** You place every order by hand in
+**TT** (TT Pro, Orient Futures). IBKR is used for prices and contract
+details only. Where W3 sent an order, NEXUS IB **records** one: a ladder
+click or a "Record it" on an Algo signal books both legs at the price on
+screen and tells you exactly what to enter in TT, and the Trading Monitor,
+the Algo's exits and Analysis all work from those recorded trades.
 
-```
-py -3.11 start.py            # Windows
-python3 start.py             # macOS / Linux
-```
+## Running it (Windows)
 
-or double-click `START-TRADING.bat` on Windows. That installs the
-dependencies, runs the safety tests (and refuses to start if one fails)
-and then runs `start.py`.
+1. Install **Python 3.11, 64-bit** from python.org ("Add python.exe to
+   PATH" ticked).
+2. Put this folder somewhere of its own, e.g. `C:\Users\Administrator\Nexus-IB`.
+3. Start **IB Gateway** (or TWS) and log in — see the setup section below.
+4. Double-click **`START-TRADING.bat`** (or run
+   `powershell -ExecutionPolicy Bypass -File START-TRADING.ps1`).
 
-`start.py` is the only file to run. On the first run it creates
-`config.json` and `.env` from the examples, opens the screen at
-http://127.0.0.1:8010, and starts the engine. When you save an account
-or a pair, it restarts the engine by itself.
+The launcher installs the dependencies, **runs the safety tests and
+refuses to start if one fails**, then starts the engine and opens the desk
+at **http://127.0.0.1:8010** (W3 uses 8000 and FIX-Trader 8765, so the
+desks never clash). Everything is UTF-8 and logs go to the console and
+`logs/`.
 
-## Set up
+To try it with no IB Gateway at all, choose **Simulator (demo)** as the
+source on the Exchanges page: made-up prices on the real contract specs.
 
-1. Create an API key on OKX: Profile > API > Create API key, with
-   **Read** and **Trade** permission, never Withdraw. Start with a key
-   made under **Demo trading**.
-2. On the desk, press **Exchanges**. On the `okx` row choose Mode
-   (Demo trading or LIVE), paste the key, secret and passphrase, and
-   Save. They go to `.env` only, never to `config.json`. An existing
-   Stat_Arb_W3 `.env` (`OKX_API_KEY`, `OKX_SECRET_KEY`,
-   `OKX_PASSPHRASE`) is read as it is.
-3. Press **Test**. It checks, in OKX's own error codes:
-   - OKX answers, and this PC's clock is close to OKX's.
-   - The key is accepted, and for the right environment (demo or live).
-   - The key has Trade permission.
-   - The account is in **Long/short** position mode.
-   - The account mode can trade perps and short spot.
+To update: `git pull`, then start it again.
 
-   It also shows your fee tier and equity.
-4. Add pairs under **Pairs** > New pair. Search instruments across spot,
-   perpetuals and futures. **Read both legs from OKX** takes contract
-   sizes, ticks and minimums from OKX, sets the pair type and suggests β.
+## Setting up IB Gateway / TWS for this program
 
-## Check it against your OKX demo account
+The program connects to IB Gateway (or TWS) **on this PC** over its local
+API socket. **No IBKR password is kept, seen or asked for anywhere in this
+program**: you log into IB Gateway / TWS yourself.
 
-Before trading, run the end-to-end check on a **Demo trading** key:
+In **IB Gateway: Configure → Settings → API → Settings**
+(TWS: **File / Edit → Global Configuration → API → Settings**):
 
-```
-python tools/okx_demo_check.py
-```
+- tick **Enable ActiveX and Socket Clients**;
+- tick **Read-Only API** — this program sends no order, and IB Gateway
+  should refuse one as well;
+- the **Socket port**: IB Gateway **4001** live / **4002** paper; TWS
+  **7496** live / **7497** paper (this program's default is IB Gateway
+  live, 4001);
+- **Trusted IPs: 127.0.0.1**, and allow connections from localhost only;
+- **daily auto-restart**: IB Gateway and TWS restart once a day (and IB
+  Gateway may ask you to log in again once a week). NEXUS IB rides through
+  it: the badge says **IBKR DISCONNECTED**, every exit alert stays standing
+  on the last prices with "prices not live", and every price line is
+  requested again when IBKR comes back — no restart of this program.
 
-It uses the account saved on the Exchanges page, places the smallest
-orders OKX accepts and takes them off again. It checks:
+Then, on the desk's **Exchanges** page, the **IBKR** row: the app (IB
+Gateway or TWS), host, port (blank = the app's default), client ID (a
+number no other API program on that Gateway uses), live or paper.
+**Test** says what answered — which app, its server version, live or
+paper, the market-data farms — and if nothing answers on that port it
+tries the other app's ports and says, for example, "found IB Gateway on
+4001 — use it?". It never switches by itself.
 
-- the account itself;
-- OKX's live WebSocket price feed;
-- an order on and off by ticket, and that a second close sends nothing;
-- post-only orders: refused when crossing, resting, amended, cancelled;
-- a full W3 maker spread fill and maker close;
-- a spot buy and close;
-- the fills journal;
-- that nothing of the check is left on OKX.
+**IBC** (the open-source IB Gateway controller) can automate IB Gateway's
+login and daily restart. It is optional and outside this program; this
+program never holds its credentials.
 
-It refuses a LIVE account. Stop the desk while it runs. It writes
-`okx_demo_check_report.txt` beside config.json, with no keys in it.
+### Market-data subscriptions
 
-## What is on the screen
+Subscribe, in IBKR's **Client Portal → Settings → Market Data
+Subscriptions**, to the **non-professional, top-of-book** data for the
+exchanges your pairs use: **CME, CBOT, NYMEX and COMEX** (a few dollars a
+month each). Top of book is all a spread needs. A missing subscription is
+said on the ladder, the Algo window and the Pair check in IBKR's own
+words — e.g. "IBKR market-data subscription missing for NYMEX — subscribe
+in Client Portal" — and **delayed data is never used**.
 
-- **Ladders.** One per pair; the spread is `B − β × A`. H → L is where
-  the spread can be sold (a short profits as it falls), and L → H is
-  where it can be bought.
-- **Algo window.** Signals or LIVE per ladder: z-score, bands,
-  filters, TP/SL in price and dollars, and a backtest.
-- **Fair spread and Exit.** Round trip (both legs' bid-ask),
-  commission at your VIP maker/taker fees, funding over the days held,
-  B/E and TP for each direction, and the carry-implied fair spread for
-  a perp against a dated future.
-- **Trading Monitor.** Positions, Working Orders (including maker fills
-  in progress), Fills, Slippage, Accounts (OKX equity, margin ratio and
-  each position's liquidation price), Reconciler and Analysis.
-- **Market Sessions.** The equity centres that move crypto, and OKX
-  funding at 00:00, 08:00 and 16:00 UTC, with a pop-up 10 minutes
-  before each.
-- **Telegram** (optional; `TELEGRAM_BOT_TOKEN` and
-  `TELEGRAM_ALLOWED_USERS` in `.env`). Dashboard, balance with
-  liquidation distances, Algo settings, and alerts for trades, failures,
-  funding and liquidation risk.
+IBKR streams a limited number of lines at once (100 on most accounts);
+the badge counts them and warns before the limit.
 
-## How orders fill
+## Pairs: picked from IBKR, never typed
 
-By default (`FILL_STYLE = maker`) a spread fills the Stat_Arb_W3 way:
+**+ → New pair** opens the picker: search a product ("gold", "GC",
+"COMEX"), pick a month for each leg from IBKR's own list (expiry, days
+left, volume and open interest, the liquid month marked), then **Check
+pair**. The Pair check shows each leg's conId, local symbol, exchange,
+trading class, multiplier, tick and tick value, currency and hours, the
+market-data state, the hours both legs trade, the expiries, **β from
+history** with correlation, half-life and an Engle-Granger p-value,
+**whole-contract ratios** (β becomes the ratio's own effective β — never a
+fraction you cannot trade), and whether one sigma of the spread clears
+the round trip. Saving is refused, with the reason, while anything that
+prices the pair fails.
 
-1. Both legs rest as limit orders at the touch, 1 bp better than the
-   bid or ask, never within 0.5 bp of the other side.
-2. Every second, an order is re-priced (amended) if its price has moved
-   more than 1 bp.
-3. After 30 s with nothing filled, both are cancelled and nothing is
-   opened.
-4. If one leg filled and the other did not, the missing leg is
-   recovered as maker for up to 60 s, then the filled leg is closed at
-   market.
+**Analysis → Find pairs** compares every two of a basket of contracts on
+IBKR history and ranks them. A statistical screen on past prices, not a
+promise; nothing is added without your click.
 
-Your Close button and Algo exits on profit close the same way. Anything
-still open after 30 s closes at market. CLOSE ALL, Flatten, the kill
-switch and every stop close at market immediately. `FILL_STYLE = taker`
-crosses both legs at market instead.
+Calendars are two legs, front minus back. CME's exchange-listed spreads
+as ONE instrument are not offered until verified: run
+`py -3.11 tools\bag_check.py CL NYMEX` against your IB Gateway and
+compare its combo quote with TT Pro's quote for the same listed spread.
 
-Crypto trades 24/7: there is no daily cutoff unless a ladder sets its
-own hours (`MARKET_HOURS = SESSION` restores a single desk-wide
-cutoff).
+## Recorded trades, margin and costs
 
-## Files
+- A click or "Record it" records both legs **at the touch** in whole
+  contracts under a `REC-n` ticket, and a toast says what to place in TT.
+  Correct each leg to the **TT fill** (Positions → TT fills…): until you
+  do, slippage reads "—", never 0.00.
+- Closes (Close, CLOSE ALL, the Algo's TP / SL / z / mean / time exits, a
+  level reached, the overnight rule) record the close and raise an **exit
+  alert** — a chime, Telegram if set — kept until you acknowledge it.
+- **Costs**: commission plus exchange and clearing fees **per contract per
+  side**, from Orient — the desk default on the Exchanges page (a
+  placeholder until you enter Orient's), or the pair's own.
+- **Margin** is entered from Orient's figures per leg, with the pair's
+  **basis**: Outright, Spread rate (calendars) or Credit % (CME's
+  inter-commodity credit), where the figure came from and the date it was
+  checked. Take-profit and stop are a % of it; **no margin entered = no
+  levels**, said on the screen.
+- **Expiry and roll**: each leg's days to its last trade date, a warning
+  before it, and **Roll…** in the pair's settings — a new pair on the new
+  months with this one's settings; the band starts afresh. Never silent.
 
-```
-start.py              the launcher - the only thing to run
-START-TRADING.bat     Windows: dependencies, safety tests, then start.py
-config.example.json   copied to config.json on the first run
-.env.example          copied to .env on the first run (secrets live here)
-ibtrader/            the desk: engine, OKX broker, web UI, Telegram
-  okx_api.py          OKX v5 REST: signing, demo header, OKX's errors
-  okx_broker.py       the OKX broker the engine trades through
-  okx_sim.py          a simulated OKX for tests and demos
-  maker.py            the W3 maker fills and closes
-tests/                the safety suite (pytest tests -q)
-run_coordinator.py    the engine on its own (start.py runs it for you)
-tools/                reports and maintenance scripts
-```
+## Licensing caveat — please read
 
-## Try it without OKX
+This desk uses IBKR market data for a person who decides and trades by
+hand in TT. CME licenses data processed by a program ("non-display") 
+separately from data a person reads. Confirm with IBKR that alert-only
+use under a **non-professional** subscription is allowed for you. Nothing
+in this program may trade on the data — and nothing in it can.
 
-```
-python3 -m ibtrader.okx_sim --port 8771
-```
+## For developers
 
-Then set the `okx` account's Base URL on the Exchanges page to
-`http://127.0.0.1:8771`. The simulated exchange quotes BTC and ETH spot,
-perpetuals and a December future, fills orders, charges VIP fees and
-quotes funding rates.
-
-## Tests
-
-```
-python3 -m pytest tests -q
-```
-
-The browser tests drive a real Chromium through Playwright, and skip if
-no browser is installed.
+- `pytest tests/ -q` must pass before every commit (the launcher refuses to
+  start the desk otherwise). Browser tests need Playwright's Chromium.
+- `CLAUDE.md` holds this desk's rules; `SHARED.md` lists the files still
+  shared with W3 and how to carry a W3 fix across.
+- `tests/test_no_order_path.py` fails the build if any module defines,
+  imports or calls an order path, or imports the IB library outside
+  `ibtrader/ib_feed.py`.
+- `tests/fake_ib.py` stands in for IB Gateway / TWS.

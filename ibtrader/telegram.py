@@ -69,27 +69,6 @@ PROBLEM_SETTLE_SEC = 20.0
 #: before it goes with the desk's own figures.
 EXIT_WAIT_SEC = 5.0
 
-#: Futures pay no funding. Kept empty so nothing announces any.
-FUNDING_TIMES_UTC = ()
-FUNDING_ALERT_MIN = 10.0
-#: A position whose mark is this close to its liquidation price (in %)
-#: is pushed to every allowed user, once an hour while it stays there.
-LIQUIDATION_ALERT_PCT = 10.0
-LIQUIDATION_REPEAT_SEC = 3600.0
-
-
-def btc_dominance_text(reading):
-    """BTC.D for the status: '57.12% (24h +0.31)', '(old)' while the
-    source is not answering; None when it is off or never read."""
-    if not reading or reading.get('pct') is None:
-        return None
-    text = f"{float(reading['pct']):.2f}%"
-    change = reading.get('change_24h')
-    if change is not None:
-        text += f' (24h {float(change):+.2f})'
-    if reading.get('error'):
-        text += ' (old)'
-    return text
 
 
 def level_at(block):
@@ -155,20 +134,6 @@ def mean_words(block):
     return plain(mean, 3, True) + (f'  (σ {plain(sigma, 2)})'
                                    if sigma is not None else '')
 
-
-def next_funding(now):
-    """Futures pay no funding: None."""
-    return None
-
-def maker_words(job):
-    """A W3 maker fill (or close) in one line."""
-    legs = ' · '.join(f"{leg.get('leg')} {plain(leg.get('filled'))}/"
-                      f"{plain(leg.get('planned'))}"
-                      for leg in job.get('legs') or ())
-    what = ('closing as maker' if job.get('kind') == 'close' else
-            'recovering one leg' if job.get('phase') == 'recovering' else
-            'both legs resting as maker')
-    return f"{what}: {legs}  ({int(job.get('age_sec') or 0)}s)"
 
 ADD_SIZES = [('SAME', 'Same as trade'), ('QTY', 'Qty'),
              ('MARGIN', 'Total margin $')]
@@ -792,19 +757,6 @@ def trade_entry_text(position, ladder, levels=None, block=None,
                   f'{ladder}') + '\n' + table(rows))
 
 
-def _okx_average_row(okx, gross, actual):
-    """OKX keeps ONE position per instrument and side, so with another
-    trade on it books a close against the average entry of both - a
-    figure that is not this trade's. Said when it differs, so the
-    numbers on OKX's own screen are not a surprise."""
-    booked = (okx or {}).get('okx_booked')
-    if not actual or booked is None or gross is None or \
-            abs(booked - gross) < 0.01:
-        return []
-    return [('OKX booked', f'{w3(booked, 4)}  (against its average entry '
-                           f'of every trade on - not this trade\u2019s)')]
-
-
 def trade_exit_text(record, ladder):
     """TRADE EXIT, row for row as Stat_Arb_W3 sends it, then ANALYSIS.
     A RECORDED trade: its prices are the touch at the record, or the TT
@@ -866,7 +818,6 @@ def trade_exit_text(record, ladder):
                                            'fills, both legs)'
                                            if actual else '')),
              fee_row,
-             *_okx_average_row(okx, gross, actual),
              ('Net PnL', w3(pnl, 4) + pnl_shares(pnl, position)),
              ('Slippage', f'in {plain(position.get("entry_slippage"), 4, True)}'
                           f' / out '
@@ -1393,13 +1344,7 @@ class Bot:
                  ('Session', self._session_words(row))]
         # The ladder's Fill, all three of them: anything not 'maker' used
         # to read as taker, so a Maker + taker ladder said "taker".
-        fill = {'maker': 'maker both legs (post-only, held to the level)',
-                'quote': 'maker + taker (one leg rests, the other crosses)',
-                'taker': 'taker both legs (at market)'}.get(
-                    row.get('fill_style'), 'maker both legs')
-        rows.append(('Fills', fill))
-        for job in row.get('maker_fills') or ():
-            rows.append(('Working', maker_words(job)))
+        rows.append(('Fills', 'RECORDED at the touch - you trade in TT'))
         on = row.get('algo_on')
         if on:
             rows.append(('State', (block.get('state') or 'WATCHING')
