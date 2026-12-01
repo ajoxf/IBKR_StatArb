@@ -1359,3 +1359,27 @@ def test_a_release_is_announced_ahead_and_again_when_it_lands():
     assert 'CPI m/m</b>  <code>0.4%  (previous 0.3%, forecast 0.3%)' in out
     assert 'Surprise</b>  <code>0.1 pt above forecast' in out
     assert 'Oil</b>  <code>-31.124' in out
+
+
+def test_a_long_dashboard_goes_as_several_messages_not_none():
+    """With five pairs /status was over Telegram's 4,096 characters and
+    Telegram refused it - the command answered nothing. Long text is
+    split between blocks, each piece under the limit, buttons on the
+    last. The control: a short message is one message."""
+    from ibtrader import telegram
+    api = FakeAPI()
+    bot = telegram.Bot(api, None, {1})
+    block = '<b>PAIR</b>\n' + '\n'.join(f'<code>row {i}</code>'
+                                        for i in range(60))
+    text = '\n\n'.join([block] * 8)
+    assert len(text) > 4096
+    bot.send(1, text, [[('Back', 'main', ())]])
+    sent = [p for m, p in api.calls if m == 'sendMessage']
+    assert len(sent) >= 2
+    assert all(len(p['text']) <= 4096 for p in sent)
+    assert all(p['text'].count('<b>') == p['text'].count('</b>')
+               for p in sent)
+    assert sent[-1]['reply_markup'] and not sent[0].get('reply_markup')
+    api.calls.clear()
+    bot.send(1, 'short', None)                               # CONTROL
+    assert len([1 for m, p in api.calls if m == 'sendMessage']) == 1

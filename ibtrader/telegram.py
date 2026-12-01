@@ -975,6 +975,41 @@ class TelegramAPI:
         return body.get('result')
 
 
+#: Telegram's limit is 4,096 characters a message; kept under it.
+MESSAGE_LIMIT = 3900
+
+
+def split_message(text, limit=MESSAGE_LIMIT):
+    """`text` as pieces under `limit`, cut between blocks (blank lines),
+    then between lines - never inside one, so no HTML tag is cut."""
+    text = text or ''
+    if len(text) <= limit:
+        return [text]
+    pieces, current = [], ''
+    for block in text.split('\n\n'):
+        parts = [block]
+        if len(block) > limit:                   # one block too long
+            parts, line_run = [], ''
+            for line in block.split('\n'):
+                if line_run and len(line_run) + 1 + len(line) > limit:
+                    parts.append(line_run)
+                    line_run = line
+                else:
+                    line_run = line_run + '\n' + line if line_run else line
+            if line_run:
+                parts.append(line_run)
+        for part in parts:
+            joined = current + '\n\n' + part if current else part
+            if current and len(joined) > limit:
+                pieces.append(current)
+                current = part
+            else:
+                current = joined
+    if current:
+        pieces.append(current)
+    return pieces
+
+
 class WebDesk:
     """The desk, through the web app's own routes.
 
@@ -1129,14 +1164,23 @@ class Bot:
         return len(updates)
 
     def send(self, chat, text, buttons=None):
-        return self.api.call('sendMessage', chat_id=chat, text=text,
-                             parse_mode='HTML',
-                             disable_web_page_preview=True,
-                             reply_markup=self._markup(buttons))
+        # Telegram refuses a message over 4,096 characters - with five
+        # pairs the dashboard was, and /status answered nothing. Long
+        # text goes as several messages, split between blocks (one pair
+        # each, so no HTML tag is cut), the buttons on the last.
+        pieces = split_message(text)
+        answer = None
+        for i, piece in enumerate(pieces):
+            last = i == len(pieces) - 1
+            answer = self.api.call(
+                'sendMessage', chat_id=chat, text=piece, parse_mode='HTML',
+                disable_web_page_preview=True,
+                reply_markup=self._markup(buttons if last else None))
+        return answer
 
     def show(self, chat, message_id, text, buttons=None):
         """Replace a menu in place, rather than stacking up messages."""
-        if message_id is None:
+        if message_id is None or len(text) > MESSAGE_LIMIT:
             return self.send(chat, text, buttons)
         try:
             return self.api.call('editMessageText', chat_id=chat,
