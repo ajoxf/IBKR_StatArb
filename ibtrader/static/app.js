@@ -766,8 +766,8 @@
     // Deliberately NOT scrollWidth — a floating window contributes to
     // that, so the ceiling would grow as the window approached it and
     // the window would never stop.
-    var rightStop = desktop.scrollLeft + desktop.clientWidth
-      - KEEP_VISIBLE_PX;
+    var rightStop = Math.max(desktop.scrollLeft + desktop.clientWidth,
+                             layout._wide || 0) - KEEP_VISIBLE_PX;
     var bottomStop = desktop.scrollTop + desktop.clientHeight - 24;
     return {
       left: Math.min(Math.max(left, KEEP_VISIBLE_PX - width),
@@ -1139,6 +1139,10 @@
 
   //: The width a ladder and an Algo window are given.
   var TILE_LADDER_W = 380;
+  //: Pair columns and the chart column never narrower than these: wider
+  //: than the screen, and the desk scrolls sideways.
+  var TILE_COLUMN_MIN_W = 360;
+  var TILE_CHART_MIN_W = 560;
   var TILE_ALGO_W = 380;
   //: The Monitor's width when there is no Algo window over it.
   var TILE_MONITOR_W = 760;
@@ -1204,10 +1208,14 @@
       Object.keys(algoOf).forEach(function (key) {
         columns.push({ladder: null, algo: algoOf[key]});
       });
+      // Each column and the charts keep a usable width. When they do
+      // not all fit, the desk SCROLLS sideways rather than squeezing
+      // them: the charts are to the right, a scroll away.
       var rightW2 = groups.right.length
-        ? Math.max(TILE_RIGHT_MIN_W, Math.round(W * 0.25)) : 0;
-      var colW = (W - rightW2 - (rightW2 ? gap : 0) -
-                  (columns.length - 1) * gap) / columns.length;
+        ? Math.max(TILE_CHART_MIN_W, Math.round(W * 0.25)) : 0;
+      var colW = Math.max(TILE_COLUMN_MIN_W,
+                          (W - rightW2 - (rightW2 ? gap : 0) -
+                           (columns.length - 1) * gap) / columns.length);
       var monitorH = groups.monitor.length ? Math.round(H * 0.3) : 0;
       var bottom = H - (monitorH ? monitorH + gap : 0);
       columns.forEach(function (column, i) {
@@ -1235,7 +1243,7 @@
         var rroom = H - (rn - 1) * gap, rtop = 0;
         groups.right.forEach(function (node, i) {
           var h = rroom * rweights[i] / rtotal;
-          put(node, rx, rtop, W - rx, h);
+          put(node, rx, rtop, Math.max(rightW2, W - rx), h);
           rtop += h + gap;
         });
       }
@@ -1295,6 +1303,11 @@
 
   function finishTile(placed, desktop) {
     layout = {};
+    // How far right Tidy laid the desk out. Past the screen's edge, the
+    // desk scrolls sideways to it, and nothing pulls those windows back.
+    var extent = 0;
+    placed.forEach(function (p) { extent = Math.max(extent, p.left + p.w); });
+    if (extent > desktop.clientWidth) { layout._wide = extent; }
     placed.forEach(function (p) {
       var id = panelIdOf(p.node);
       delete p.node.dataset.tidied;

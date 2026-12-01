@@ -8114,3 +8114,55 @@ def test_the_settings_windows_have_room(page):
     page.wait_for_selector('.window.settings.maximized', timeout=WAIT)
     page.locator('.window.settings .winbtn.max').dispatch_event('click')
     page.locator('.window.settings .close').dispatch_event('click')
+
+
+def test_with_charts_the_desk_scrolls_sideways_instead_of_squeezing(page):
+    """Tidy on a screen too narrow for the pair columns AND the charts:
+    each keeps a usable width and the desk scrolls sideways to the
+    charts - nothing is squeezed, and nothing is pulled back on screen.
+    The control: on a wide screen it all fits, with no scroll."""
+    open_ladder(page)
+    key = 'XAUUSD_|GC1226'
+    try:
+        _ladder_with_algo(page, 'SIGNALS')
+        page.wait_for_selector('.window.algowin', timeout=WAIT)
+        page.locator('.ladder[data-pair="%s"] .chart-btn' % key).click()
+        page.wait_for_selector('.window.chartwin', timeout=WAIT)
+        page.locator('.window.ladder .compact-btn').first.dispatch_event(
+            'click')
+        page.wait_for_selector('.window.ladder.compact', timeout=WAIT)
+
+        page.set_viewport_size({'width': 800, 'height': 900})
+        page.wait_for_timeout(200)
+        page.click('#tidy')
+        page.wait_for_timeout(400)
+        chart = page.locator('.window.chartwin').first
+        cw = chart.bounding_box()
+        assert cw['width'] >= 540, cw                    # not squeezed
+        algo = page.locator('.window.algowin').first.bounding_box()
+        assert algo['width'] >= 350, algo
+        assert page.evaluate(
+            "() => { const d = document.getElementById('desktop');"
+            " return d.scrollWidth > d.clientWidth + 50; }")
+        # Not pulled back on screen by the next redraw.
+        page.wait_for_timeout(600)
+        assert abs(chart.bounding_box()['x'] - cw['x']) <= 2
+
+        # CONTROL: wide enough, and it all fits on the screen.
+        page.set_viewport_size({'width': 1400, 'height': 900})
+        page.wait_for_timeout(200)
+        page.click('#tidy')
+        page.wait_for_timeout(400)
+        assert not page.evaluate(
+            "() => { const d = document.getElementById('desktop');"
+            " return d.scrollWidth > d.clientWidth + 5; }")
+    finally:
+        page.set_viewport_size({'width': 1400, 'height': 900})
+        page.evaluate("() => localStorage.removeItem('ibtrader.compact.v1')")
+        node = page.locator('.window.ladder.compact')
+        if node.count():
+            node.first.locator('.compact-btn').dispatch_event('click')
+        if page.locator('.window.chartwin').count():
+            page.locator('.ladder[data-pair="%s"] .chart-btn' % key).click()
+        _algo_off(page)
+        page.click('#tidy', modifiers=['Shift'])
