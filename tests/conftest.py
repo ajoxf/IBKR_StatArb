@@ -315,3 +315,8 @@ def _no_economic_calendar(monkeypatch):
     monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'CALENDAR_ON', False)
     monkeypatch.setattr(econcal, '_http_get', offline)
     monkeypatch.setattr(econcal, '_http_post_json', offline)
+
+
+def pytest_configure(config):
+    # Marks this suite uses, so pytest does not warn about them.
+    config.addinivalue_line('markers', 'quote: a test of the quoting path')

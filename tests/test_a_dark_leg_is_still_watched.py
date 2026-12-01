@@ -315,12 +315,33 @@ def test_going_dark_is_logged_and_re_subscribes_itself(engine, pair, legs,
     original = coordinator.refresh_feed
     coordinator.refresh_feed = lambda key: tried.append(key) or original(key)
 
+    # Past the first seconds after the start, when a leg that has not
+    # sent its first price yet is not a fault (the test below).
+    coordinator._started_clock -= 60.0
     go_dark(legs, 'acct_a')
     with caplog.at_level(logging.WARNING):
         coordinator.poll_once()
 
     assert tried == [pair.key]
     assert any('XAUUSD_' in line for line in said(caplog))
+
+
+def test_a_leg_with_no_first_price_yet_just_after_start_is_not_a_warning(
+        engine, pair, legs, caplog):
+    """In the first seconds after a start a leg has simply not sent its
+    first price: the screen says so, but it is no warning and no
+    re-subscribe (the trading PC's log said both on every start). The
+    control is the test above: past those seconds it is both."""
+    coordinator = engine
+    tried = []
+    original = coordinator.refresh_feed
+    coordinator.refresh_feed = lambda key: tried.append(key) or original(key)
+    go_dark(legs, 'acct_a')
+    with caplog.at_level(logging.WARNING):
+        coordinator.poll_once()
+    assert tried == []
+    assert not any('no spread' in line for line in said(caplog))
+    assert pair.key in coordinator._dark            # still said on screen
 
 
 def test_CONTROL_a_lit_pair_neither_warns_nor_re_subscribes(engine, pair,

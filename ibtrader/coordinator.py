@@ -328,6 +328,7 @@ class Coordinator:
         already here) and overwrite the report with "recovered 0"."""
         if getattr(self, '_started', None) is not None:
             return self._started
+        self._started_clock = self.clock()
         self.resolve_symbols()
         self.recover()
         self.algos_on_at_start()
@@ -703,11 +704,16 @@ class Coordinator:
             if hasattr(self.jumps, 'forget'):
                 self.jumps.forget(pair_key)
         alive = [name for name, tick in got.items() if tick]
+
+        def price(value):
+            # 106.3482, not 106.34819999999999: a leg read x 42 carries
+            # float noise that belongs in no message a person reads.
+            return value if value is None else float(f'{value:.10g}')
         return {'ok': bool(alive),
                 'reason': ('re-subscribed ' +
                            ', '.join(f"leg {name} "
-                                     f"{(got[name] or {}).get('bid')}"
-                                     f"/{(got[name] or {}).get('ask')}"
+                                     f"{price((got[name] or {}).get('bid'))}"
+                                     f"/{price((got[name] or {}).get('ask'))}"
                                      for name in ('A', 'B') if got.get(name))
                            if alive else
                            'neither leg answered — is IBKR connected?'),
@@ -2645,6 +2651,14 @@ class Coordinator:
         self._dark[key] = reason
         every = float(self.config.get('STALE_LOG_EVERY_SEC', 60.0))
         now = self.clock()
+        started = getattr(self, '_started_clock', None)
+        if started is not None and now - started < float(
+                self.config.get('STARTUP_QUIET_SEC', 10.0)):
+            # The first seconds after a start: a leg has not sent its
+            # first price yet. Said on the screen; not a warning, and no
+            # re-subscribe - a fresh subscription is already on its way.
+            self.quoter.watch_dark(pair, reason)
+            return
         if now - self._dark_logged.get(key, 0.0) >= every:
             self._dark_logged[key] = now
             logging.warning('%s: %s', key, reason)
