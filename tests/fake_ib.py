@@ -72,6 +72,9 @@ class FakeGateway:
         self.bars = {}
         self.no_midpoint = set()
         self.pacing_next = 0
+        #: Answer a history request with only its duration's bars (off:
+        #: every bar, as the older tests expect).
+        self.honour_duration = False
         self.clients = []
         self.calls = []
         self.history_calls = []
@@ -273,6 +276,20 @@ class FakeIB:
         if whatToShow == 'MIDPOINT' and con_id in self.gateway.no_midpoint:
             return []
         rows = self.gateway.bars.get(con_id) or []
+        if endDateTime:
+            # As IBKR: the bars before `endDateTime`, `durationStr` back.
+            end = endDateTime.timestamp() if hasattr(
+                endDateTime, 'timestamp') else float(endDateTime)
+            number, unit = str(durationStr).split()
+            span = int(number) * {'S': 1, 'D': 86400, 'W': 7 * 86400,
+                                  'M': 30 * 86400, 'Y': 365 * 86400}[unit]
+            rows = [r for r in rows if end - span <= r['date'] < end]
+        elif self.gateway.honour_duration:
+            number, unit = str(durationStr).split()
+            span = int(number) * {'S': 1, 'D': 86400, 'W': 7 * 86400,
+                                  'M': 30 * 86400, 'Y': 365 * 86400}[unit]
+            newest = max((r['date'] for r in rows), default=0)
+            rows = [r for r in rows if r['date'] > newest - span]
         return [SimpleNamespace(**row) for row in rows]
 
 

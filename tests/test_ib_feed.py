@@ -485,3 +485,55 @@ def test_the_band_is_warm_at_start_from_ibkr_history(gateway, tmp_path):
             block['params'].get('warmup_min') == 0
     finally:
         f.shutdown()
+
+
+# -- what a live Gateway taught us -------------------------------------------------
+
+def test_a_long_history_is_asked_for_in_week_pieces_and_joined(gateway,
+                                                              feed):
+    """A 44-day request of 15-minute bars timed out again and again on
+    the trading PC's Gateway. It is asked for a week at a time, each
+    piece ending where the next one began, and joined without a bar
+    twice."""
+    gateway.honour_duration = True
+    start = 1_800_000_000
+    gateway.bars[CL] = [{'date': start + i * 900, 'open': 70.0 + i,
+                         'high': 70.0 + i, 'low': 70.0 + i,
+                         'close': 70.0 + i, 'volume': 1}
+                        for i in range(30 * 96)]          # 30 days
+    bars = feed.rates(str(CL), 15, 30 * 92)
+    durations = [c[1] for c in gateway.history_calls if c[0] == CL]
+    assert durations and all(d == '7 D' for d in durations), durations
+    assert len(durations) >= 4
+    times = [b['time'] for b in bars]
+    assert times == sorted(times) and len(times) == len(set(times))
+    assert times[-1] == gateway.bars[CL][-1]['date']
+    assert len(bars) > 7 * 96                 # more than one piece's worth
+
+
+def test_CONTROL_a_short_history_is_one_request(gateway, feed):
+    gateway.bars[CL] = _bars(20)
+    feed.rates(str(CL), 15, 20)
+    assert len([c for c in gateway.history_calls if c[0] == CL]) == 1
+
+
+def test_listing_months_asks_liquidity_of_the_near_ones_only(gateway, feed):
+    """Asking all 120-odd CL months at once got "Error 101 Max number of
+    tickers has been reached" for most of them on a live Gateway, in a
+    line limit the engine's prices share. The near months are asked;
+    the rest are unmeasured (None, shown "—"), never 0."""
+    from ibtrader import ib_feed
+    ids = [CL, HO, GC, SI] * 5                       # 20 asks
+    before = len([c for c in gateway.calls if c[0] == 'reqMktData'])
+    out = feed.liquidity(ids, wait=0.0)
+    asked = [c for c in gateway.calls if c[0] == 'reqMktData'][before:]
+    assert len(asked) <= ib_feed.LIQUIDITY_MONTHS
+    assert set(out) == set(ids)
+
+
+def test_CONTROL_a_far_month_is_unmeasured_not_zero(gateway, feed):
+    from ibtrader import ib_feed
+    many = list(range(900000, 900000 + ib_feed.LIQUIDITY_MONTHS + 3))
+    out = feed.liquidity(many, wait=0.0)
+    far = out[many[-1]]
+    assert far == {'volume': None, 'open_interest': None}

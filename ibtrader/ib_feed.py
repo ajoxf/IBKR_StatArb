@@ -71,10 +71,37 @@ EMPTY_AFTER_SEC = 8.0
 REALTIME = 1
 
 #: Bar sizes IBKR accepts, by minutes.
+#: Months asked for today's volume / open interest when a product is
+#: listed. Each is a market-data line while it is asked, and IBKR's limit
+#: (100 on most accounts) is shared with the engine's live prices: asking
+#: for all 120-odd CL months got "Error 101 Max number of tickers has
+#: been reached" for most of them. The liquid month is a near one.
+LIQUIDITY_MONTHS = 8
+
+#: Long histories are asked for in pieces IBKR answers quickly: a 44-day
+#: request of 15-minute bars timed out again and again on a live Gateway
+#: (IBKR's own guideline for bars under 30 minutes is a week a request).
+#: (largest bar in minutes, days a request)
+HISTORY_CHUNKS = ((30, 7), (240, 30))
+
 BAR_SIZES = {1: '1 min', 2: '2 mins', 3: '3 mins', 5: '5 mins',
              10: '10 mins', 15: '15 mins', 20: '20 mins', 30: '30 mins',
              60: '1 hour', 120: '2 hours', 240: '4 hours', 480: '8 hours',
              1440: '1 day'}
+
+
+def _bar_epoch(bar):
+    """A bar's time as UTC epoch seconds, whatever IBKR stamped it with."""
+    stamp = bar.date
+    if isinstance(stamp, datetime.datetime):
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+        return int(stamp.timestamp())
+    if isinstance(stamp, datetime.date):
+        return int(datetime.datetime(stamp.year, stamp.month, stamp.day,
+                                     tzinfo=datetime.timezone.utc)
+                   .timestamp())
+    return int(stamp)
 
 
 def default_factory():
@@ -617,9 +644,11 @@ class IBFeed:
         if not self.is_alive():
             return {}
         added = []
+        con_ids = list(con_ids)
+        asked = con_ids[:LIQUIDITY_MONTHS]
 
         async def subscribe():
-            for con_id in con_ids:
+            for con_id in asked:
                 if con_id not in self._tickers:
                     await self._subscribe(con_id)
                     added.append(con_id)
@@ -627,7 +656,7 @@ class IBFeed:
         time.sleep(wait)
         out = {}
         for con_id in con_ids:
-            ticker = self._tickers.get(con_id)
+            ticker = self._tickers.get(con_id) if con_id in asked else None
             out[con_id] = {
                 'volume': self._price(getattr(ticker, 'volume', None)),
                 'open_interest': self._price(
@@ -762,10 +791,9 @@ class IBFeed:
         if days is None:
             # Futures trade ~23 hours a day, five days a week.
             days = max(1, int(minutes / (60 * 23) * 7 / 5) + 2)
-        duration = f'{min(days, 365)} D' if days < 365 else \
-            f'{max(1, days // 365)} Y'
         for what in ('MIDPOINT', 'BID_ASK'):
-            bars = self._history(con_id, duration, size, what)
+            bars = self._history_span(con_id, days, int(timeframe_min),
+                                      size, what)
             if bars:
                 self.history_source[str(con_id)] = what
                 out = []
@@ -779,35 +807,60 @@ class IBFeed:
                                'high': float(bar.high),
                                'low': float(bar.low),
                                'close': float(bar.close)}
-                    stamp = bar.date
-                    if isinstance(stamp, datetime.datetime):
-                        at = int(stamp.timestamp())
-                    elif isinstance(stamp, datetime.date):
-                        at = int(datetime.datetime(
-                            stamp.year, stamp.month, stamp.day,
-                            tzinfo=datetime.timezone.utc).timestamp())
-                    else:
-                        at = int(stamp)
+                    at = _bar_epoch(bar)
                     row.update(time=at, volume=getattr(bar, 'volume', 0)
                                or 0)
                     out.append(row)
                 return out[-int(count):]
         return None
 
+    def _history_span(self, con_id, days, bar_min, size, what):
+        """`days` of bars, in pieces IBKR answers quickly when the span
+        is long for the bar size, newest piece first, each ending where
+        the one after it began. Joined, oldest first, no bar twice."""
+        step = None
+        for largest, chunk in HISTORY_CHUNKS:
+            if bar_min <= largest:
+                step = chunk
+                break
+        if step is None or days <= step:
+            duration = f'{min(days, 365)} D' if days < 365 else \
+                f'{max(1, days // 365)} Y'
+            return self._history(con_id, duration, size, what)
+        seen = {}
+        end = None
+        left = days
+        while left > 0:
+            piece = self._history(con_id, f'{min(step, left)} D', size,
+                                  what, end=end)
+            if not piece:
+                break
+            older = [bar for bar in piece if _bar_epoch(bar) not in seen]
+            for bar in older:
+                seen[_bar_epoch(bar)] = bar
+            if not older:
+                break
+            first = min(_bar_epoch(bar) for bar in piece)
+            end = datetime.datetime.fromtimestamp(first,
+                                                  datetime.timezone.utc)
+            left -= step
+        return [seen[at] for at in sorted(seen)] or None
+
     def _history(self, con_id, duration, size, what, max_wait=120.0,
-                 tries=4):
+                 tries=4, end=None):
         """One paced request; a request IBKR answered with a pacing
         violation is asked AGAIN once the wait is over - never failed."""
         for _ in range(tries):
             seen = self.pacer.violations
             bars = self._history_once(con_id, duration, size, what,
-                                      max_wait)
+                                      max_wait, end)
             if self.pacer.violations == seen:
                 return bars
             time.sleep(0.05)
         return None
 
-    def _history_once(self, con_id, duration, size, what, max_wait):
+    def _history_once(self, con_id, duration, size, what, max_wait,
+                      end=None):
         waited = 0.0
         while True:
             pause = self.pacer.wait()
@@ -826,7 +879,7 @@ class IBFeed:
             if contract is None:
                 return None
             return await self.ib.reqHistoricalDataAsync(
-                contract, '', duration, size, what, False, 2)
+                contract, end or '', duration, size, what, False, 2)
         try:
             return self._run(ask(), timeout=90.0)
         except Exception as e:
