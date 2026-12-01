@@ -369,3 +369,58 @@ def test_the_launcher_says_when_it_is_the_one_opening_a_window():
     assert "print('[launcher] opening the screen now')" in source
     assert source.index('opening the screen now') < \
         source.index('appwindow.open_window(url)')
+
+
+def _batch_lines():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, 'START-TRADING.bat'), encoding='utf-8') as f:
+        return f.read().splitlines(), root
+
+
+def test_every_label_in_the_launcher_is_unique_and_every_goto_lands():
+    """`goto :x` jumps to the FIRST `:x`. A label written twice once sent
+    every start straight into "The engine has NOT been started" - with
+    nothing above it to read."""
+    import re
+    lines, _ = _batch_lines()
+    labels = [line.strip()[1:].lower() for line in lines
+              if re.match(r'^\s*:[A-Za-z_]', line)]
+    assert len(labels) == len(set(labels)), labels
+    targets = re.findall(r'goto\s+:?([A-Za-z_]\w*)', '\n'.join(lines),
+                         flags=re.I)
+    for target in targets:
+        if target.lower() == 'eof':
+            continue
+        assert target.lower() in labels, f'goto {target}: no such label'
+
+
+def test_CONTROL_a_duplicated_label_is_caught():
+    import re
+    lines = ['goto :tests', ':tests', 'echo refused', ':tests']
+    labels = [line.strip()[1:] for line in lines
+              if re.match(r'^\s*:[A-Za-z_]', line)]
+    assert len(labels) != len(set(labels))
+
+
+def test_the_launcher_reaches_the_safety_tests():
+    """Nothing between the dependency check and the safety tests may
+    stop the start: the lines that run are in order, and no `exit`
+    stands between them outside an error branch."""
+    lines, _ = _batch_lines()
+    text = '\n'.join(lines)
+    deps = text.index('Checking dependencies...')
+    tests = text.index('-m pytest tests -q')
+    between = text[deps:tests]
+    # Every exit in between sits inside an `if errorlevel` block.
+    depth = 0
+    for line in between.splitlines():
+        stripped = line.strip().lower()
+        depth += stripped.count('(') - stripped.count(')')
+        if stripped.startswith('exit'):
+            assert depth > 0, 'an exit outside an error branch'
+
+
+def test_batch_files_check_out_with_windows_line_endings():
+    _, root = _batch_lines()
+    with open(os.path.join(root, '.gitattributes'), encoding='utf-8') as f:
+        assert '*.bat text eol=crlf' in f.read()

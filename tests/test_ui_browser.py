@@ -391,7 +391,7 @@ def page(server):
             "try { if (!sessionStorage.getItem('bare-desk')) {"
             " sessionStorage.setItem('bare-desk', '1');"
             " localStorage.setItem('ibtrader.windows.v1',"
-            " JSON.stringify({_open: []})); } } catch (e) {}")
+            " JSON.stringify({_desk: 1})); } } catch (e) {}")
         page.goto(url)
         page.wait_for_selector('.ladder .grid tbody tr')
 
@@ -432,6 +432,24 @@ def test_a_first_load_opens_W3s_desk_beside_the_ladders(page):
     finally:
         context.close()
     assert page.locator('.window.chartwin').count() == 0
+
+    # The control that matters on the desk: a layout saved with every
+    # tool CLOSED reloads with them closed - not as a first load.
+    context = browser.new_context(viewport={'width': 1400, 'height': 900})
+    again = context.new_page()
+    try:
+        again.add_init_script(
+            "localStorage.setItem('ibtrader.windows.v1',"
+            " JSON.stringify({_desk: 1}))")
+        again.route('**/api/layout', lambda route: route.fulfill(
+            status=200, content_type='application/json', body='{}'))
+        again.goto(page.url)
+        again.wait_for_selector('.ladder .grid tbody tr', timeout=WAIT)
+        again.wait_for_timeout(800)
+        assert again.locator('.window.chartwin').count() == 0
+        assert again.locator('.window.monitor').count() == 0
+    finally:
+        context.close()
 
 
 def test_the_page_loads_without_a_single_script_error(page):
@@ -1712,9 +1730,12 @@ def test_tidy_puts_every_window_back_in_the_row(page):
     tidy(page)
 
     assert page.locator('.window.floating').count() == 0
+    # No window's place is kept - only the marker that this desk has a
+    # layout of its own, so a reload stays tidy instead of reopening the
+    # first-load desk.
     assert page.evaluate(
         "() => window.localStorage.getItem('ibtrader.windows.v1')") in (
-            None, '{}')
+            None, '{}', '{"_desk":1}')
 
 
 def test_tidy_keeps_the_fair_window_in_the_row_across_renders(page):

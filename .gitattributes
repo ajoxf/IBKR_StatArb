@@ -1,0 +1,5 @@
+# Windows runs these: cmd.exe misreads goto/labels in a batch file with
+# Unix line endings, so they are always checked out with CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

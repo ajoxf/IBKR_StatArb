@@ -644,6 +644,9 @@
       return SAVED_KINDS.indexOf(id.split(':')[0]) >= 0;
     });
     if (tools.length) { layout._open = tools; } else { delete layout._open; }
+    // This desk has a layout of its own now: a reload with every tool
+    // closed must stay closed, not reopen the first-load desk.
+    layout._desk = 1;
     try {
       window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
     } catch (e) {
@@ -688,6 +691,8 @@
         // gave; anything only those redraws know is kept.
         layout = Object.assign({}, layout, body.layout);
         layoutWasLocal = true;
+        // The desk had a layout: it wins over the first-load default.
+        state.deskLayout = false;
         try {
           window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
         } catch (e) { /* ignore */ }
@@ -702,7 +707,7 @@
      * is still on the desk. */
     if (state.layoutRestored) { return; }
     state.layoutRestored = true;
-    if (!layout._open) {
+    if (!layout._open && !layout._desk) {
       // FIRST LOAD, no layout saved: W3's desk. Each pair's ladder, its
       // Algo window (it opens with the Algo, which starts on) and its
       // chart, and the Trading Monitor - all reading and calculating

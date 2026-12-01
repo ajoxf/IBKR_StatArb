@@ -152,18 +152,7 @@ REM  IB Gateway (or TWS) must be running and logged in on this PC, with
 REM  the API enabled, "Read-Only API" ticked and 127.0.0.1 trusted. The
 REM  connection is set on the Exchanges page (it goes to .env), and its
 REM  Test button says what answered. No IBKR password is kept here.
-goto :tests
 
-:tests
-
-:refused
-echo.
-echo   [X] The engine has NOT been started - see above.
-echo.
-pause
-exit /b 1
-
-:tests
 
 REM --- 5. The safety tests ---------------------------------------------
 echo   Running the safety tests (about 20 seconds)...
