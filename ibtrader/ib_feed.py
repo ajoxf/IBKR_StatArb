@@ -188,7 +188,12 @@ class IBFeed:
         self.accounts = []
         self.history_source = {}
         self.pacing_note = None
-        self.pacer = Pacer()
+        # IBKR's 60-requests-in-10-minutes rule is for bars of 30 seconds
+        # or less, which this desk never asks for. Applied to every
+        # request it made Pair checks wait minutes on a live Gateway for
+        # a limit IBKR was not applying. The burst rule, and IBKR's own
+        # "pacing violation", still hold everything up.
+        self.pacer = Pacer(window=10 ** 6)
         self._wanted = set()
         self._stop = False
         self._loop = None

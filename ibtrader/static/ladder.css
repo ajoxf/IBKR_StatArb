@@ -1883,6 +1883,10 @@ td.bid.ticked, td.ask.ticked { animation: size-tick 320ms ease-out; }
   padding: 0 2px;
 }
 .ladder-settings .lsf input[type="checkbox"] { flex: 0 0 auto; }
+.ladder-settings .lsf input[type="date"] {
+  flex: 0 0 110px; width: 110px; font: 11px var(--mono); padding: 0 2px;
+}
+.ladder-settings h4 small { font-weight: normal; color: var(--muted, #666); }
 .ladder-settings .ls-actions {
   display: flex;
   align-items: center;

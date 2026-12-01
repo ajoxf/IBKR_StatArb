@@ -4884,27 +4884,18 @@ def test_the_Algo_has_a_window_of_its_own_with_the_three_panels(page):
         assert 'Mean-rev' in text and '42 min' in text
         assert page.locator('.window.algowin .aw-tile.sell.hit').count() == 1
         assert page.text_content('.window.algowin .aw-mode') == 'SIGNALS'
-        # Each leg's account number and broker, across the top.
-        publisher.accounts_extra = {
-            'acct_a': {'login': 19514405, 'server': 'CFI3-Real',
-                       'company': 'CFI Financial Group'},
-            'acct_b': None}               # a leg that could not be read
-        publisher.publish()
+        # Each leg's live bid / ask across the top, in TT's own price -
+        # not W3's account number and server, which this desk has not got.
         page.wait_for_function(
-            "() => document.querySelector('.window.algowin .aw-legs')"
-            ".textContent.includes('#19514405')", timeout=WAIT)
+            "() => /A XAUUSD_.*\\d+ \\/ \\d+/.test((document.querySelector("
+            "'.window.algowin .aw-legs') || {}).textContent || '')",
+            timeout=WAIT)
         legs = page.text_content('.window.algowin .aw-legs')
-        assert 'A XAUUSD_ \u00b7 #19514405 \u00b7 CFI Financial Group' in legs
-        # Control: unread is said, not left blank or shown as a number.
-        assert 'B GC1226 \u00b7 not read' in legs
-        # No company reported: the server's name stands in for it.
-        publisher.accounts_extra = {
-            'acct_a': {'login': 19514405, 'server': 'CFI3-Real',
-                       'company': None}}
-        publisher.publish()
-        page.wait_for_function(
-            "() => document.querySelector('.window.algowin .aw-legs')"
-            ".textContent.includes('CFI3-Real')", timeout=WAIT)
+        assert '#' not in legs and 'not read' not in legs
+        market = page.evaluate(
+            "() => window.MT5Trader.state.snapshot.pairs['XAUUSD_|GC1226']"
+            ".market")
+        assert str(market['leg_b_bid']).rstrip('0').rstrip('.') in legs
         # The Fair Spread window no longer carries the Algo.
         assert 'H to L signal' not in (page.text_content('.window.fairwin')
                                      if page.locator('.window.fairwin').count()

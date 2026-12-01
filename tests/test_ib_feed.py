@@ -552,3 +552,19 @@ def test_closing_it_ourselves_is_not_a_disconnect_warning(gateway, caplog):
         time.sleep(0.3)
     assert not [r for r in caplog.records
                 if 'reconnecting' in r.getMessage()]
+
+
+def test_history_is_not_held_by_the_small_bar_ten_minute_rule(gateway,
+                                                             feed):
+    """IBKR's 60-in-10-minutes rule covers bars of 30 seconds or less;
+    this desk asks for 1 minute and up. Held to it, five Pair checks
+    (about 15 requests each) waited minutes. The control: the burst rule
+    still spaces requests out."""
+    assert feed.pacer.window > 1000
+    for _ in range(80):
+        feed.pacer.mark()
+    feed.pacer.sent = [t - 3.0 for t in feed.pacer.sent]   # past the burst
+    assert feed.pacer.wait() == 0
+    for _ in range(feed.pacer.burst):
+        feed.pacer.mark()
+    assert feed.pacer.wait() > 0                            # CONTROL

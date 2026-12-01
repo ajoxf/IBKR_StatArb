@@ -126,9 +126,15 @@ except ImportError:            # dotenv optional; the shell can set them
 #: Defaults for every tunable the engine reads. Each one is a visible
 #: setting in the UI — the spec's rule is that guessed numbers get
 #: corrected from measurement, which needs them on screen first.
+#: The poll every config copied from the example carried until 0.1 s.
+STALE_EXAMPLE_POLL_SEC = 0.3
+
 DEFAULT_SETTINGS = {
     # --- the loop -----------------------------------------------------
-    'POLL_INTERVAL_SEC': 0.3,
+    # 0.1: a price IBKR sends is on the ladder within ~0.1-0.25 s. Held
+    # steady with four pairs at ~20% of one core; 0.3 (W3's) read as slow
+    # against TT.
+    'POLL_INTERVAL_SEC': 0.1,
     #: How often the coordinator drains clicks, on its own thread. This
     #: is the click-to-order latency the trader actually feels, and it
     #: is deliberately far shorter than the poll: waiting for the next
@@ -1032,7 +1038,18 @@ class TraderConfig:
         self.accounts = dict(accounts or {})
         self.pairs = dict(pairs or {})
         self.settings = dict(DEFAULT_SETTINGS)
-        self.settings.update(settings or {})
+        settings = dict(settings or {})
+        # A config copied from the example before the loop went to 0.1 s
+        # carries the example's 0.3 - not a choice anyone made. Exactly
+        # that value goes back to the default; any other number is the
+        # desk's own and stays.
+        if settings.get('POLL_INTERVAL_SEC') == STALE_EXAMPLE_POLL_SEC:
+            logging.info('POLL_INTERVAL_SEC %s came from an older example '
+                         'config - using the default %s',
+                         STALE_EXAMPLE_POLL_SEC,
+                         DEFAULT_SETTINGS['POLL_INTERVAL_SEC'])
+            settings.pop('POLL_INTERVAL_SEC')
+        self.settings.update(settings)
         self.path = path
 
     def get(self, key, default=None):

@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  var REFRESH_MS = 300;
+  var REFRESH_MS = 150;     // the engine publishes every 0.1 s
   var DASH = '—';
 
   var state = {
@@ -5166,24 +5166,39 @@
   }
 
   function algoLegsHtml(row) {
-    /* "A USOIL_F7 · #19514405 · CFI Financial Group", and B's. The
-     * login and broker are the terminal's own, read live; a leg that
-     * could not be read says so rather than showing nothing. */
-    var accounts = (state.snapshot && state.snapshot.accounts) || {};
-    function leg(letter, account, symbol) {
-      var info = accounts[account];
-      var who = info
-        ? '#' + escapeHtml(info.login || DASH) + ' \u00b7 ' +
-          escapeHtml(info.company || info.server || DASH)
-        : '<span class="down">not read</span>';
-      return '<div class="aw-leg" title="Leg ' + letter + ': account \u2018' +
-        escapeHtml(account || '?') + '\u2019' +
-        (info && info.server ? ', server ' + escapeHtml(info.server) : '') +
-        '"><b>' + letter + '</b> ' + escapeHtml(symbol || '?') + ' \u00b7 ' +
-        who + '</div>';
+    /* "A CLF7 NYMEX · 83.61 / 83.62": each leg's contract, exchange and
+     * live bid / ask in TT's own price - the numbers to hold against TT.
+     * A leg quoted x k on this desk (the crack's HO in $/bbl) also shows
+     * what the ladder reads. A leg with no price says why, in IBKR's
+     * words, never a blank. */
+    var market = row.market || {};
+    function price(x) {
+      return x === null || x === undefined ? DASH
+        : String(Number(Number(x).toPrecision(7)));
     }
-    return leg('A', row.account_a, row.symbol_a) +
-      leg('B', row.account_b, row.symbol_b);
+    function leg(letter, symbol, bid, ask, scale, meta, feed) {
+      scale = Number(scale) || 1;
+      var where = (meta && meta.exchange) ? ' ' + escapeHtml(meta.exchange)
+        : '';
+      var quote;
+      if (bid === null || bid === undefined || ask === null ||
+          ask === undefined) {
+        quote = '<span class="down">no price' +
+          (feed && feed.text ? ' \u2014 ' + escapeHtml(feed.text) : '') +
+          '</span>';
+      } else {
+        quote = price(bid / scale) + ' / ' + price(ask / scale) +
+          (scale !== 1 ? ' <small>(\u00d7' + scale + ' = ' + price(bid) +
+            ' / ' + price(ask) + ')</small>' : '');
+      }
+      return '<div class="aw-leg" title="Leg ' + letter + ': bid / ask ' +
+        'from IBKR, in TT\u2019s own price"><b>' + letter + '</b> ' +
+        escapeHtml(symbol || '?') + where + ' \u00b7 ' + quote + '</div>';
+    }
+    return leg('A', row.symbol_a, market.leg_a_bid, market.leg_a_ask,
+               row.quote_scale_a, row.meta_a, row.feed_a) +
+      leg('B', row.symbol_b, market.leg_b_bid, market.leg_b_ask,
+          row.quote_scale_b, row.meta_b, row.feed_b);
   }
 
   function marginShare(position) {

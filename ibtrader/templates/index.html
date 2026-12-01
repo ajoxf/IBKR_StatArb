@@ -921,26 +921,24 @@
             alert stays until you acknowledge it. OFF again after a
             restart.</div>
         </div>
-      </div>
-      <div class="lsf-group ls-margin">
-        <div class="lsf-head">Margin <small>Orient's figures, per contract
-          - TP and SL are a % of this. Blank is "not entered": no levels,
-          never 0</small></div>
-        <label class="lsf">Leg A initial <input class="ls-m-a" type="number" min="0" step="any"></label>
-        <label class="lsf">Leg A maint. <input class="ls-m-a-maint" type="number" min="0" step="any"></label>
-        <label class="lsf">Leg B initial <input class="ls-m-b" type="number" min="0" step="any"></label>
-        <label class="lsf">Leg B maint. <input class="ls-m-b-maint" type="number" min="0" step="any"></label>
-        <label class="lsf" title="Outright: both legs' margins added, no benefit. Spread rate: the broker's margin per spread unit (calendars). Credit %: CME's inter-commodity credit off the two outright margins.">Basis
+        <div class="ls-group ls-margin">
+        <h4 title="Orient's figures, per contract. TP and SL are a % of this. Blank is &quot;not entered&quot;: no levels, never 0.">Margin <small>Orient's, per contract</small></h4>
+        <label class="lsf"><span>Leg A initial</span><input class="ls-m-a" type="number" min="0" step="any" placeholder="—"></label>
+        <label class="lsf"><span>Leg A maint.</span><input class="ls-m-a-maint" type="number" min="0" step="any" placeholder="—"></label>
+        <label class="lsf"><span>Leg B initial</span><input class="ls-m-b" type="number" min="0" step="any" placeholder="—"></label>
+        <label class="lsf"><span>Leg B maint.</span><input class="ls-m-b-maint" type="number" min="0" step="any" placeholder="—"></label>
+        <label class="lsf" title="Outright: both legs' margins added, no benefit. Spread rate: the broker's margin per spread unit (calendars). Credit %: CME's inter-commodity credit off the two outright margins."><span>Basis</span>
           <select class="ls-m-basis"><option value="OUTRIGHT">Outright</option>
           <option value="SPREAD_RATE">Spread rate</option>
           <option value="CREDIT_PCT">Credit %</option></select></label>
-        <label class="lsf">Spread rate (per 1:1) <input class="ls-m-rate" type="number" min="0" step="any"></label>
-        <label class="lsf">Credit % <input class="ls-m-credit" type="number" min="0" max="99" step="any"></label>
-        <label class="lsf">Source <select class="ls-m-source"><option value="">—</option>
+        <label class="lsf"><span>Spread rate (1:1)</span><input class="ls-m-rate" type="number" min="0" step="any"></label>
+        <label class="lsf"><span>Credit %</span><input class="ls-m-credit" type="number" min="0" max="99" step="any"></label>
+        <label class="lsf"><span>Source</span><select class="ls-m-source"><option value="">—</option>
           <option>Orient</option><option>CME</option><option>IBKR</option></select></label>
-        <label class="lsf">Checked on <input class="ls-m-checked" type="date"></label>
-        <label class="lsf"><input class="ls-m-confirmed" type="checkbox"> confirmed with Orient</label>
-        <label class="lsf" title="Warn this many days before a leg's last trade date. Blank: the desk's.">Roll warning (days) <input class="ls-roll-days" type="number" min="0" step="1"></label>
+        <label class="lsf"><span>Checked on</span><input class="ls-m-checked" type="date"></label>
+        <label class="lsf"><span>Confirmed with Orient</span><input class="ls-m-confirmed" type="checkbox"></label>
+        <label class="lsf" title="Warn this many days before a leg's last trade date. Blank: the desk's."><span>Roll warning (days)</span><input class="ls-roll-days" type="number" min="0" step="1"></label>
+        </div>
       </div>
       <div class="ls-actions">
         <button type="button" class="btn ls-roll" title="Roll to new contract months: a new pair with this one's settings, picked from IBKR; this one is switched off and the band starts afresh. Refused while a recorded position is open.">Roll…</button>

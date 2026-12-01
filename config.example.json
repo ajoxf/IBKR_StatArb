@@ -6,7 +6,6 @@
   },
   "pairs": {},
   "settings": {
-    "POLL_INTERVAL_SEC": 0.3,
     "MARKET_PROTECTION_TICKS": 3.0,
     "CLICK_CONVENTION": "TT",
     "MAX_QUOTE_AGE_SEC": 15.0,
