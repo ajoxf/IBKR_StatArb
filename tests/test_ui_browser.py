@@ -7929,3 +7929,84 @@ def test_the_TT_fills_dialog_saves_each_leg_through_amend_fill(page):
         page.evaluate('() => { window.fetch = window.__realFetch || '
                       'window.fetch; }')
         page.evaluate("() => window.MT5Trader.closePanel('monitor:')")
+
+
+# -- the pair picker, clicked -------------------------------------------------
+
+def _picker_months(symbol, first_con, count=60):
+    """A list as long as IBKR's real one (HO and CL list 60-odd months)."""
+    rows = []
+    for i in range(count):
+        rows.append({'con_id': first_con + i,
+                     'local_symbol': f'{symbol}{"FGHJKMNQUVXZ"[i % 12]}'
+                                     f'{7 + i // 12}',
+                     'last_trade_date': f'{2027 + i // 12}{(i % 12) + 1:02d}20',
+                     'days_left': 30 + 30 * i, 'volume': 100, 'open_interest':
+                     1000, 'trading_class': symbol, 'multiplier': 1000.0,
+                     'exchange': 'NYMEX', 'currency': 'USD',
+                     'liquid': i == 0})
+    return rows
+
+
+def test_a_picked_month_shows_at_once_and_both_picked_runs_the_check(page):
+    """On the trading PC a click on a month did not appear to pick it:
+    the "Picked" line sat under 60-odd months, off the screen. It is above
+    the list now, the row lights up, and with both legs picked the check
+    runs by itself. Nothing on the desk is changed by picking."""
+    import json as _json
+    calls = []
+
+    def catalogue(route):
+        q = route.request.url.split('q=')[-1].upper()
+        body = {'ok': True, 'products': [
+            {'code': q, 'name': q + ' future', 'exchange': 'NYMEX',
+             'ib_symbol': q}]}
+        route.fulfill(status=200, content_type='application/json',
+                      body=_json.dumps(body))
+
+    def contracts(route):
+        symbol = route.request.url.split('symbol=')[-1].split('&')[0]
+        first = 600000000 if symbol == 'HO' else 300000000
+        route.fulfill(status=200, content_type='application/json',
+                      body=_json.dumps({'ok': True, 'product': {},
+                                        'months': _picker_months(symbol,
+                                                                 first)}))
+
+    def check(route):
+        calls.append(route.request.post_data)
+        route.fulfill(status=200, content_type='application/json',
+                      body=_json.dumps({'ok': False,
+                                        'error': 'checked (test)'}))
+
+    page.route('**/api/catalogue*', catalogue)
+    page.route('**/api/contracts*', contracts)
+    page.route('**/api/pair_check*', check)
+    try:
+        page.evaluate('() => window.NexusPicker.open()')
+        for leg, symbol, row in (('a', 'HO', 0), ('b', 'CL', 0)):
+            box = f'#picker .picker-leg[data-leg="{leg}"]'
+            page.fill(box + ' .picker-q', symbol)
+            page.click(box + ' .picker-product', timeout=WAIT)
+            page.wait_for_selector(box + ' .picker-month', timeout=WAIT)
+            assert page.locator(box + ' .picker-month').count() == 60
+            page.locator(box + ' .picker-month').nth(row).click()
+            chosen = page.locator(box + ' .picker-chosen')
+            assert 'Picked:' in chosen.text_content()
+            assert chosen.is_visible()
+            # On screen, not under the list.
+            top = chosen.bounding_box()['y']
+            assert top < page.viewport_size['height'], top
+            assert page.locator(box + ' .picker-month.picked').count() == 1
+        page.wait_for_function('() => true')
+        page.wait_for_timeout(300)
+        assert calls, 'both legs picked, and the check never ran'
+        # The CONTROL: a click on another month moves the pick.
+        box = '#picker .picker-leg[data-leg="a"]'
+        page.locator(box + ' .picker-month').nth(1).click()
+        assert page.locator(box + ' .picker-month.picked').count() == 1
+        assert 'HOG7' in page.text_content(box + ' .picker-chosen')
+    finally:
+        page.unroute('**/api/catalogue*')
+        page.unroute('**/api/contracts*')
+        page.unroute('**/api/pair_check*')
+        page.evaluate('() => window.NexusPicker.close()')

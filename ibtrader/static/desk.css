@@ -531,6 +531,10 @@
 #picker .picker-table { width: 100%; font-size: 11px; border-collapse: collapse; }
 #picker .picker-table td, #picker .picker-table th { padding: 2px 5px; border-bottom: 1px solid #2a2a2a; }
 #picker .picker-month { cursor: pointer; }
+#picker .picker-months { max-height: 42vh; overflow-y: auto; }
+#picker .picker-month.picked td { background: #2563eb; color: #fff;
+  font-weight: 600; }
+#picker .picker-chosen { margin: 6px 0; font-size: 13px; }
 #picker .picker-month:hover { background: #1d2b3a; }
 #picker .picker-month.liquid td { background: rgba(60, 160, 80, .18); }
 #picker .picker-options, #picker .picker-save-row { margin: 8px 0; }

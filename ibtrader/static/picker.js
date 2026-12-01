@@ -71,8 +71,11 @@
           '</h3><input type="search" class="picker-q" placeholder="' +
           'product: gold, GC, crude, COMEX…">' +
           '<div class="picker-products"></div>' +
-          '<div class="picker-months"></div>' +
-          '<div class="picker-chosen"></div></div>';
+          // ABOVE the months: IBKR lists 60-odd months of a product,
+          // and a "Picked" line under them was off the bottom of the
+          // screen - a pick looked like nothing happened.
+          '<div class="picker-chosen"></div>' +
+          '<div class="picker-months"></div></div>';
       }).join('') + '</div>' +
       '<div class="picker-options">History <select class="picker-days">' +
       '<option value="10">10 days</option><option value="30" selected>' +
@@ -173,7 +176,10 @@
       '">Vol</th><th title="open interest, where IBKR gives it">OI</th>' +
       '<th>Class · mult</th><th>conId</th></tr></thead><tbody>' +
       rows.map(function (row) {
+        var picked = local.legs[leg] &&
+          String(local.legs[leg].con_id) === String(row.con_id);
         return '<tr class="picker-month' + (row.liquid ? ' liquid' : '') +
+          (picked ? ' picked' : '') +
           '" data-con="' + esc(row.con_id) + '"><td><b>' +
           esc(row.local_symbol) + '</b>' + (row.liquid
             ? ' <small class="up">liquid</small>' : '') + '</td><td>' +
@@ -369,13 +375,23 @@
     var month = target.closest('.picker-month');
     if (month) {
       var which = month.closest('.picker-leg').dataset.leg;
-      var con = Number(month.dataset.con);
+      var con = String(month.dataset.con);
       local.legs[which] = (local.months[which] || []).filter(function (r) {
-        return r.con_id === con;
+        return String(r.con_id) === con;
       })[0] || null;
       local.check = null;
       renderLegs();
+      renderMonths(which);
       renderCheck();
+      // Both legs picked: check the pair straight away - the button is
+      // below two long lists.
+      if (local.legs.a && local.legs.b) {
+        runCheck();
+        var panel = node().querySelector('.picker-check');
+        if (panel && panel.scrollIntoView) {
+          panel.scrollIntoView({block: 'start', behavior: 'smooth'});
+        }
+      }
       return;
     }
     if (target.closest('.picker-run')) { return runCheck(); }
