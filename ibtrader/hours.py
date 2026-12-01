@@ -20,7 +20,11 @@ def _tz(name):
         aliases = {'US/Central': 'America/Chicago',
                    'US/Eastern': 'America/New_York',
                    'CST': 'America/Chicago', 'CST (Central Standard Time)':
-                   'America/Chicago', 'EST': 'America/New_York'}
+                   'America/Chicago', 'EST': 'America/New_York',
+                   # ICE Futures Europe (Brent) reports London time.
+                   'GB-Eire': 'Europe/London', 'GB': 'Europe/London',
+                   'GMT': 'Europe/London', 'BST': 'Europe/London',
+                   'Europe/London': 'Europe/London'}
         return ZoneInfo(aliases.get(name, name or 'America/Chicago'))
     except Exception:
         return datetime.timezone.utc

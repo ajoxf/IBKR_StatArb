@@ -249,3 +249,45 @@ def test_CONTROL_a_pair_the_market_does_not_define_picks_from_history(leg):
     result = check(leg, SI, GC)
     assert 'market' not in result
     assert not any(r.get('market') for r in result['ratios'])
+
+
+# -- the desk's oil spreads ------------------------------------------------------------
+
+@pytest.mark.parametrize('a, b, leg_b, scale, name', [
+    ('BZ', 'CL', 'CL', None, 'WTI - Brent: CL - BZ, $/bbl'),
+    ('BRN', 'CL', 'CL', None, 'WTI - Brent: CL - ICE Brent, $/bbl'),
+    ('BZ', 'RB', 'RB', 42, 'RBOB - Brent crack: 42 x RB - BZ'),
+    ('COIL', 'RB', 'RB', 42, 'RBOB - Brent crack: 42 x RB - ICE Brent'),
+])
+def test_the_oil_spreads_are_the_markets_own(a, b, leg_b, scale, name):
+    """WTI - Brent and the RBOB - Brent crack, as the market quotes them:
+    which leg is bought, 1 : 1, and RB read x 42 into $/bbl. ICE Brent is
+    found by IBKR's trading class (COIL) as well as its code (BRN)."""
+    row = catalogue.recognised_spread(a, b)
+    assert row['leg_b'] == leg_b and row['ratio'] == (1, 1)
+    assert row['market_name'] == name
+    assert (row.get('quote_scale') or {}).get('RB') == scale
+
+
+@pytest.mark.parametrize('code', ['BZ', 'BRN', 'COIL', 'CL'])
+def test_each_crude_has_a_calendar(code):
+    assert catalogue.recognised_spread(code, code)['kind'] == 'calendar'
+
+
+def test_CONTROL_an_unrelated_pair_is_not_a_market_spread():
+    assert catalogue.recognised_spread('CL', 'GC') is None
+
+
+def test_ice_brent_is_asked_for_as_COIL_on_IPE():
+    row = catalogue.product('BRN')
+    assert (row['ib_symbol'], row['exchange']) == ('COIL', 'IPE')
+    assert catalogue.product('COIL')['code'] == 'BRN'
+    assert 'BRN' in [p['code'] for p in catalogue.search('brent')]
+
+
+def test_london_hours_are_read_on_londons_clock():
+    from ibtrader import hours
+    sessions = hours.parse('20261202:0100-20261202:2300', 'GB-Eire')
+    start, end = sessions[0]
+    assert start.utcoffset().total_seconds() == 0          # GMT in winter
+    assert (end - start).total_seconds() == 22 * 3600

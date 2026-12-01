@@ -44,8 +44,13 @@ PRODUCTS = [
      'crude oil wti'),
     ('MCL', 'MCL', 'NYMEX', 'Micro WTI Crude Oil', 'Energy', None,
      'crude oil wti micro'),
-    ('BZ', 'BZ', 'NYMEX', 'Brent Crude Oil (last day)', 'Energy', None,
-     'brent crude oil'),
+    ('BZ', 'BZ', 'NYMEX', 'Brent Crude Oil (NYMEX last day)', 'Energy',
+     None, 'brent crude oil nymex'),
+    # ICE Brent, the benchmark most desks trade in TT. IBKR calls it COIL
+    # on exchange IPE (ICE Futures Europe), which needs IBKR's ICE
+    # Futures Europe market-data subscription.
+    ('BRN', 'COIL', 'IPE', 'Brent Crude Oil (ICE)', 'Energy', None,
+     'brent crude oil ice ipe coil'),
     ('HO', 'HO', 'NYMEX', 'NY Harbor ULSD (heating oil)', 'Energy', None,
      'heating oil diesel ulsd'),
     ('RB', 'RB', 'NYMEX', 'RBOB Gasoline', 'Energy', None,
@@ -102,6 +107,8 @@ SPREADS = [
     {'legs': ('NG', 'NG'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('HO', 'HO'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('RB', 'RB'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('BZ', 'BZ'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('BRN', 'BRN'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('ZC', 'ZC'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('ZW', 'ZW'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('ZS', 'ZS'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
@@ -118,7 +125,24 @@ SPREADS = [
     {'legs': ('CL', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT',
      'quote_scale': {'RB': 42}, 'quote_unit': '$/bbl', 'leg_b': 'RB',
      'ratio': (1, 1), 'market_name': 'the RB crack: 42 x RB - CL'},
-    {'legs': ('CL', 'BZ'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    # WTI - Brent, as the market quotes it: CL minus Brent, $/bbl, 1 : 1
+    # (both 1,000 bbl). Buying it buys WTI.
+    {'legs': ('CL', 'BZ'), 'kind': 'inter', 'basis': 'CREDIT_PCT',
+     'leg_b': 'CL', 'ratio': (1, 1),
+     'market_name': 'WTI - Brent: CL - BZ, $/bbl'},
+    # Across two exchanges (NYMEX and ICE) there is no CME credit: margin
+    # is both outrights unless Orient says otherwise.
+    {'legs': ('CL', 'BRN'), 'kind': 'inter', 'basis': 'OUTRIGHT',
+     'leg_b': 'CL', 'ratio': (1, 1),
+     'market_name': 'WTI - Brent: CL - ICE Brent, $/bbl'},
+    # The RBOB - Brent crack: 42 x RB ($/gal) - Brent, $/bbl, 1 : 1.
+    {'legs': ('BZ', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT',
+     'quote_scale': {'RB': 42}, 'quote_unit': '$/bbl', 'leg_b': 'RB',
+     'ratio': (1, 1), 'market_name': 'RBOB - Brent crack: 42 x RB - BZ'},
+    {'legs': ('BRN', 'RB'), 'kind': 'inter', 'basis': 'OUTRIGHT',
+     'quote_scale': {'RB': 42}, 'quote_unit': '$/bbl', 'leg_b': 'RB',
+     'ratio': (1, 1),
+     'market_name': 'RBOB - Brent crack: 42 x RB - ICE Brent'},
     {'legs': ('HO', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZC', 'ZW'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZS', 'ZM'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
@@ -204,7 +228,12 @@ def active_month(month_code, product_row):
 def recognised_spread(code_a, code_b):
     """The catalogue's recognised-spread row for two product codes, or
     None. Always marked check_with_orient."""
-    pair = (str(code_a).upper(), str(code_b).upper())
+    # IBKR reports a TRADING CLASS (COIL for ICE Brent); the table uses
+    # the code the trader knows (BRN).
+    def known(code):
+        row = product(code)
+        return row['code'] if row else str(code).upper()
+    pair = (known(code_a), known(code_b))
     for row in SPREADS:
         if row['legs'] == pair or row['legs'] == pair[::-1]:
             return dict(row, check_with_orient=True)

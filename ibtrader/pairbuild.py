@@ -62,6 +62,12 @@ def _wait_for_prices(leg, symbol, seconds):
         time.sleep(0.1)
 
 
+def _code(trading_class):
+    """The catalogue's code for an IBKR trading class (COIL -> BRN)."""
+    row = catalogue.product(trading_class or '')
+    return row['code'] if row else str(trading_class or '').upper()
+
+
 def check(leg, con_a, con_b, window_days=30, bar_min=15, cap=5,
           fee_a=None, fee_b=None, lots_a=None, lots_b=None, today=None,
           wait_sec=3.0, history=True):
@@ -199,7 +205,7 @@ def check(leg, con_a, con_b, window_days=30, bar_min=15, cap=5,
     if market.get('ratio'):
         want_b, want_a = market['ratio']
         flipped = bool(market.get('leg_b')) and \
-            (b['trading_class'] or '') != market['leg_b']
+            _code(b['trading_class']) != market['leg_b']
         if flipped:
             want_b, want_a = want_a, want_b
         out['market'] = {
@@ -259,8 +265,8 @@ def check(leg, con_a, con_b, window_days=30, bar_min=15, cap=5,
     # per leg, offered; the trader can change it before saving.
     scales = (out['recognised'] or {}).get('quote_scale') or {}
     out['quote_scale'] = {
-        'a': float(scales.get(a['trading_class'] or '', 1.0)),
-        'b': float(scales.get(b['trading_class'] or '', 1.0)),
+        'a': float(scales.get(_code(a['trading_class']), 1.0)),
+        'b': float(scales.get(_code(b['trading_class']), 1.0)),
         'unit': (out['recognised'] or {}).get('quote_unit')}
     out['ok'] = not out['refusals']
     return out
