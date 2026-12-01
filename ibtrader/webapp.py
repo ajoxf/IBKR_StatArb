@@ -1336,6 +1336,103 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             _feeds[name] = leg
             return leg, None
 
+    # -- Telegram, set from the Exchanges page --------------------------------
+    #
+    # The bot token and the allowed user ids go to .env, as every
+    # credential does - typed on the screen, never shown back, never
+    # logged. Saving starts the bot at once when none is running.
+
+    TOKEN_SHAPE = re.compile(r'^\d{5,}:[A-Za-z0-9_-]{30,}$')
+
+    def telegram_status(note=None):
+        from . import telegram
+        bot = app.config.get('TELEGRAM_BOT')
+        users = sorted(telegram.allowed_users(
+            os.environ.get('TELEGRAM_ALLOWED_USERS')))
+        body = {'ok': True,
+                'token_set': bool((os.environ.get('TELEGRAM_BOT_TOKEN')
+                                   or '').strip()),
+                'users': users, 'running': bot is not None,
+                'username': getattr(bot, 'username', None)}
+        if note:
+            body['note'] = note
+        return body
+
+    @app.get('/api/telegram')
+    def api_telegram():
+        return jsonify(telegram_status())
+
+    @app.post('/api/telegram')
+    def api_save_telegram():
+        from . import telegram
+        payload = request.get_json(silent=True) or {}
+        token = str(payload.get('token') or '').strip()
+        if token and not TOKEN_SHAPE.match(token):
+            return jsonify({'ok': False, 'error': (
+                'that is not a bot token - it looks like 123456789:AAE... '
+                'and comes from @BotFather')}), 400
+        raw_users = str(payload.get('users') or '').replace(',', ' ').split()
+        bad = [u for u in raw_users if not u.isdigit()]
+        if bad:
+            return jsonify({'ok': False, 'error': (
+                f"{', '.join(bad)}: a Telegram user id is a number - ask "
+                f"@userinfobot for yours")}), 400
+        users = ','.join(raw_users)
+        if token:
+            cfg.write_env_value(env_path, 'TELEGRAM_BOT_TOKEN', token)
+            os.environ['TELEGRAM_BOT_TOKEN'] = token
+        cfg.write_env_value(env_path, 'TELEGRAM_ALLOWED_USERS', users)
+        os.environ['TELEGRAM_ALLOWED_USERS'] = users
+        logging.info('[telegram] settings saved from the screen '
+                     '(%d allowed user(s))', len(raw_users))
+        bot = app.config.get('TELEGRAM_BOT')
+        note = None
+        if bot is not None:
+            bot.allowed = set(telegram.allowed_users(users))
+            if token and token != app.config.get('TELEGRAM_TOKEN_IN_USE'):
+                note = ('saved - restart the desk to use the new bot token; '
+                        'the allowed users apply now')
+            else:
+                note = 'saved - the allowed users apply now'
+        elif (os.environ.get('TELEGRAM_BOT_TOKEN') or '').strip():
+            factory = app.config.get('TELEGRAM_API_FACTORY')
+            try:
+                bot = telegram.start(app, api=factory(
+                    os.environ['TELEGRAM_BOT_TOKEN']) if factory else None)
+            except Exception as e:
+                return jsonify(dict(telegram_status(), ok=False, error=(
+                    f'saved, but the bot did not start: {e}'))), 502
+            note = ('saved - the bot is running' if bot is not None
+                    else 'saved')
+        else:
+            note = 'saved - enter the bot token to start the bot'
+        return jsonify(telegram_status(note))
+
+    @app.post('/api/telegram/test')
+    def api_test_telegram():
+        bot = app.config.get('TELEGRAM_BOT')
+        if bot is None:
+            return jsonify({'ok': False, 'error': (
+                'no bot is running - save the token and your user id '
+                'first')}), 409
+        if not bot.allowed:
+            return jsonify({'ok': False, 'error': (
+                'no allowed user - add your Telegram user id')}), 409
+        sent, failed = [], []
+        for chat in sorted(bot.allowed):
+            try:
+                bot.send(chat, 'NEXUS IB: Telegram is connected. Alerts '
+                               'and the desk menu come here. Nothing here '
+                               'places an order.')
+                sent.append(chat)
+            except Exception as e:
+                failed.append(f'{chat}: {e}')
+        if failed:
+            return jsonify({'ok': False, 'sent': sent, 'error': (
+                'not delivered to ' + '; '.join(failed) + ' - each user '
+                'must open the bot in Telegram and press Start once')}), 502
+        return jsonify({'ok': True, 'sent': sent})
+
     @app.get('/api/catalogue')
     def api_catalogue():
         from . import catalogue

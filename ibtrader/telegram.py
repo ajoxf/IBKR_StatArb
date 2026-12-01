@@ -2374,6 +2374,7 @@ def start(app, env=None, api=None):
     bot = Bot(api or TelegramAPI(token), WebDesk(app, secret), users)
     try:
         me = bot.api.call('getMe') or {}
+        bot.username = me.get('username')
         logging.info('[telegram] connected as @%s', me.get('username') or '?')
     except TelegramError as e:
         logging.error('[telegram] the token was refused by Telegram: %s - '
@@ -2411,4 +2412,6 @@ def start(app, env=None, api=None):
     threading.Thread(target=loop, args=(alerts, 5.0, 'alerts'),
                      name='telegram-alerts', daemon=True).start()
     logging.info('[telegram] bot started for %d allowed user(s)', len(users))
+    app.config['TELEGRAM_BOT'] = bot
+    app.config['TELEGRAM_TOKEN_IN_USE'] = token
     return bot

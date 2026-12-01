@@ -6379,7 +6379,12 @@ def test_the_price_source_is_IBKR_saved_from_its_row_with_no_key_asked(
     # Nothing to type a secret into. (The screen-lock PIN, elsewhere on
     # the page, is this desk's own and not a credential.)
     settings = page.locator('.window.settings .accounts')
-    assert settings.locator('input[type="password"]').count() == 0
+    # No IBKR password, anywhere. The one masked box on the page is the
+    # Telegram bot token, kept in .env and never shown back.
+    assert settings.locator('.ib-accounts input[type="password"]').count() \
+        == 0
+    assert settings.locator('input[type="password"]:not(.tg-token)') \
+        .count() == 0
     for gone in ('.f-key', '.f-secret', '.f-passphrase', '.f-baseurl'):
         assert settings.locator(gone).count() == 0, gone
     sources = page.eval_on_selector(

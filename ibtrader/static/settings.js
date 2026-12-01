@@ -69,8 +69,9 @@
   function refresh() {
     return Promise.all([
       api('/api/accounts'), api('/api/pairs'), api('/api/settings'),
-      api('/api/lock')
+      api('/api/lock'), api('/api/telegram')
     ]).then(function (results) {
+      local.telegram = results[4].body || {};
       local.accounts = results[0].body.accounts || [];
       local.pairs = results[1].body.pairs || {};
       local.settings = results[2].body.settings || {};
@@ -579,7 +580,70 @@
       'TWS on this PC</small></h3>';
     html += connectionHtml();
     html += ibkrAccountsHtml(local.accounts);
+    html += telegramHtml(local.telegram || {});
     return html;
+  }
+
+  function telegramHtml(tg) {
+    /* The bot token and who may use it, saved to .env. The token is
+     * never shown back - only whether one is set. */
+    var state = tg.running
+      ? '<b class="ok-text">RUNNING</b>' + (tg.username
+        ? ' as @' + escape(tg.username) : '')
+      : (tg.token_set ? '<b class="problem-text">NOT RUNNING</b>'
+        : '<b>OFF</b> — no bot token yet');
+    return '<h3>Telegram <small>alerts and the desk menu on your phone; ' +
+      'it can switch an Algo OFF / SIGNALS and change its settings, ' +
+      'never place an order</small></h3>' +
+      '<table class="grid-form tg-form"><thead><tr><th>Bot token</th>' +
+      '<th>Allowed Telegram user ids</th><th>Status</th><th></th></tr>' +
+      '</thead><tbody><tr>' +
+      '<td><input type="password" class="tg-token" autocomplete="off" ' +
+      'placeholder="' + (tg.token_set ? 'set - type a new one to replace' :
+        'from @BotFather: 123456789:AAE…') + '"></td>' +
+      '<td><input class="tg-users" value="' +
+      escape((tg.users || []).join(', ')) + '" placeholder="your id from ' +
+      '@userinfobot, e.g. 123456789"></td>' +
+      '<td class="tg-state">' + state + '</td>' +
+      '<td class="actions"><button class="btn tg-save">Save</button> ' +
+      '<button class="btn tg-test"' + (tg.running ? '' : ' disabled') +
+      '>Send test</button></td></tr></tbody></table>' +
+      '<div class="tg-note hint">' + escape(tg.note || '') + '</div>' +
+      '<div class="hint"><b>Setting it up:</b> in Telegram, talk to ' +
+      '<b>@BotFather</b>, send /newbot and copy the token it gives. Talk to ' +
+      '<b>@userinfobot</b> for your own user id. Paste both here, Save, ' +
+      'then open your new bot in Telegram, press <b>Start</b>, and press ' +
+      '<b>Send test</b>. The token is kept in .env on this PC and never ' +
+      'shown again.</div>';
+  }
+
+  function saveTelegram(panel) {
+    var token = panel.querySelector('.tg-token').value.trim();
+    var users = panel.querySelector('.tg-users').value.trim();
+    var note = panel.querySelector('.tg-note');
+    note.textContent = 'saving…';
+    return api('/api/telegram', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({token: token, users: users})
+    }).then(function (result) {
+      if (!result.ok) {
+        note.textContent = 'Not saved: ' + (result.body.error || '');
+        note.className = 'tg-note problem-text';
+        return;
+      }
+      local.telegram = result.body;
+      render();
+    });
+  }
+
+  function testTelegram(panel) {
+    var note = panel.querySelector('.tg-note');
+    note.textContent = 'sending…';
+    return api('/api/telegram/test', {method: 'POST'}).then(function (r) {
+      note.className = 'tg-note ' + (r.ok ? 'ok-text' : 'problem-text');
+      note.textContent = r.ok ? 'sent - check Telegram'
+        : (r.body.error || 'not sent');
+    });
   }
 
   function checklistHtml(result) {
@@ -1013,6 +1077,12 @@
     }
     if (button.classList.contains('save-account')) {
       return saveAccount(row);
+    }
+    if (button.classList.contains('tg-save')) {
+      return saveTelegram(button.closest('.window'));
+    }
+    if (button.classList.contains('tg-test')) {
+      return testTelegram(button.closest('.window'));
     }
     if (button.classList.contains('connect-account')) {
       return runCheck(row.dataset.account, 'connect', button);
