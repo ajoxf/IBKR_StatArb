@@ -49,10 +49,10 @@ def parse_hhmm(value):
     text = str(value).strip()
     parts = text.split(':')
     if len(parts) != 2 or not all(p.strip().isdigit() for p in parts):
-        raise ValueError(f'{text!r} is not a time - use HH:MM, broker time')
+        raise ValueError(f'{text!r} is not a time - use HH:MM, exchange time (US Central)')
     hour, minute = int(parts[0]), int(parts[1])
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        raise ValueError(f'{text!r} is not a time - use HH:MM, broker time')
+        raise ValueError(f'{text!r} is not a time - use HH:MM, exchange time (US Central)')
     return hour, minute
 
 
@@ -209,10 +209,10 @@ class PairSession:
                     'entries wait')
         if state == 'BREAK':
             return (f'session: daily break until '
-                    f'{self.brk[1][0]:02d}:{self.brk[1][1]:02d} broker time')
+                    f'{self.brk[1][0]:02d}:{self.brk[1][1]:02d} CT')
         if state == 'CLOSED' and self.open is not None:
             return (f'session: closed - opens {self.open[0]:02d}:'
-                    f'{self.open[1]:02d} broker time')
+                    f'{self.open[1]:02d} CT')
         # No open set: past the close is the cutoff buffer's to hold,
         # as it was before ladders had hours of their own.
         return None
@@ -326,14 +326,14 @@ class SessionClock:
                             'Central)'}
         if offset is None:
             return {'broker_time': None, 'offset_sec': None, 'cutoff': cutoff,
-                    'note': ('the broker clock has not been measured yet — '
+                    'note': ('the exchange clock has not been measured yet — '
                              'the session cutoff will not fire until it is')}
         hours = offset / 3600.0
         return {'broker_time': broker.strftime('%H:%M:%S'),
                 'offset_sec': offset,
                 'cutoff': cutoff,
-                'note': (f'broker time, {hours:+.1f}h from this machine — '
-                         f'the {cutoff} cutoff is on the broker\'s clock')}
+                'note': (f'{hours:+.1f}h from this machine — the {cutoff} '
+                         f'cutoff is on the exchange clock (US Central)')}
 
     def due(self, pair_key, close=None):
         """Has this pair's cutoff come today? `close` is its own (hour,

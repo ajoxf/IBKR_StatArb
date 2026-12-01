@@ -1910,8 +1910,8 @@ class Bot:
             self._waiting[chat] = (self.clock() + INPUT_TTL_SEC, key, field)
             how = {'side': 'Send the new value - or "same" for the '
                             'ladder\'s own.',
-                   'time': 'Send HH:MM, broker time - or "none" to clear.',
-                   'range': 'Send HH:MM-HH:MM, broker time - or "none".'} \
+                   'time': 'Send HH:MM, exchange time (US Central) - or "none" to clear.',
+                   'range': 'Send HH:MM-HH:MM, exchange time (US Central) - or "none".'} \
                 .get(kind, 'Send the new value as a message.')
             return self.show(chat, message_id,
                              f'<b>{esc(label)}</b>\nCurrent value: '
@@ -2023,7 +2023,7 @@ class Bot:
         span = f'{hours.get("open") or "any"} to {hours.get("close")}'
         if hours.get('break'):
             span += f', break {hours["break"]}'
-        return f'{state}  ({span} broker time)'
+        return f'{state}  ({span} CT)'
 
     def alert_once(self):
         """Look once, and push what is new to every allowed user."""

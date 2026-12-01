@@ -972,7 +972,7 @@ def test_the_dashboard_shows_each_ladders_session(bot):
         'state': 'OPEN'}
     say(bot, '/status')
     assert ('Session</b>  <code>open  (01:05 to 23:45, break 12:00-12:30 '
-            'broker time)') in bot.api.texts()[-1]
+            'CT)') in bot.api.texts()[-1]
 
 
 # -- the ATR stop and target -------------------------------------------------------
