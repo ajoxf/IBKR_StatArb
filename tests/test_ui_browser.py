@@ -8033,3 +8033,71 @@ def test_a_ladder_can_be_compacted_to_its_figures_and_legs(page):
         ".contains('compact')", timeout=WAIT)
     assert page.locator('.window.ladder .body').first.is_visible()
     page.evaluate("() => localStorage.removeItem('ibtrader.compact.v1')")
+
+
+def test_tidy_with_compact_ladders_puts_each_algo_under_its_ladder(page):
+    """The trader's layout: every ladder folded, each pair a column - its
+    ladder on top and its Algo window under it - the charts down the
+    right. The control: a full ladder keeps the Algo beside it."""
+    open_ladder(page)
+    try:
+        _ladder_with_algo(page, 'SIGNALS')
+        page.wait_for_selector('.window.algowin', timeout=WAIT)
+        ladder = page.locator('.window.ladder').first
+        algo = page.locator('.window.algowin').first
+
+        # CONTROL first: a full ladder - the Algo goes beside it.
+        page.click('#tidy')
+        page.wait_for_timeout(300)
+        lb, ab = ladder.bounding_box(), algo.bounding_box()
+        assert ab['x'] >= lb['x'] + lb['width'] - 2
+
+        ladder.locator('.compact-btn').dispatch_event('click')
+        page.wait_for_selector('.window.ladder.compact', timeout=WAIT)
+        page.click('#tidy')
+        page.wait_for_timeout(300)
+        lb, ab = ladder.bounding_box(), algo.bounding_box()
+        assert abs(ab['x'] - lb['x']) <= 2, (lb, ab)            # one column
+        assert abs(ab['y'] - (lb['y'] + lb['height'])) <= 12, (lb, ab)
+        assert abs(ab['width'] - lb['width']) <= 2
+    finally:
+        page.evaluate("() => localStorage.removeItem('ibtrader.compact.v1')")
+        ladder_node = page.locator('.window.ladder.compact')
+        if ladder_node.count():
+            ladder_node.first.locator('.compact-btn').dispatch_event('click')
+        _algo_off(page)
+        page.evaluate('() => window.MT5Trader && 0')
+
+
+def test_the_settings_windows_have_room(page):
+    """The ladder's settings opened INSIDE the ladder - 380px wide, and on
+    a compact ladder a few lines tall. They open as a panel of their own,
+    resizable; the Exchanges window maximizes like the others. The
+    control: closed, the panel takes no room at all."""
+    open_ladder(page)
+    ladder = page.locator('.window.ladder').first
+    panel = ladder.locator('.ladder-settings')
+    assert not panel.is_visible()                         # CONTROL
+    ladder.locator('.compact-btn').dispatch_event('click')
+    page.wait_for_selector('.window.ladder.compact', timeout=WAIT)
+    try:
+        ladder.locator('.ladder-cog').dispatch_event('click')
+        page.wait_for_selector('.ladder .ladder-settings:not([hidden])',
+                               timeout=WAIT)
+        box = panel.bounding_box()
+        assert box['width'] >= 600 and box['height'] >= 400, box
+        assert page.evaluate(
+            "() => getComputedStyle(document.querySelector("
+            "'.ladder .ladder-settings')).resize") == 'both'
+        ladder.locator('.ls-close').dispatch_event('click')
+    finally:
+        page.evaluate("() => localStorage.removeItem('ibtrader.compact.v1')")
+        node = page.locator('.window.ladder.compact')
+        if node.count():
+            node.first.locator('.compact-btn').dispatch_event('click')
+    page.click('#open-settings')
+    page.wait_for_selector('.window.settings .winbtn.max', timeout=WAIT)
+    page.locator('.window.settings .winbtn.max').dispatch_event('click')
+    page.wait_for_selector('.window.settings.maximized', timeout=WAIT)
+    page.locator('.window.settings .winbtn.max').dispatch_event('click')
+    page.locator('.window.settings .close').dispatch_event('click')

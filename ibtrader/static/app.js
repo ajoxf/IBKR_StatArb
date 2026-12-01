@@ -1184,6 +1184,63 @@
                    w: Math.max(240, Math.round(w)),
                    h: Math.max(120, Math.round(h))});
     }
+    // EVERY LADDER COMPACT: one column per pair - the folded ladder on
+    // top, that pair's Algo window under it - the charts stacked down
+    // the right, and the Trading Monitor along the bottom of the pair
+    // columns if it is open.
+    var compactAll = groups.ladder.length && groups.ladder.every(
+      function (node) { return node.classList.contains('compact'); });
+    if (compactAll) {
+      var algoOf = {};
+      groups.algo.forEach(function (node) {
+        algoOf[panelIdOf(node).split(':').slice(1).join(':')] = node;
+      });
+      var columns = groups.ladder.map(function (node) {
+        var key = panelIdOf(node).split(':').slice(1).join(':');
+        var algo = algoOf[key];
+        delete algoOf[key];
+        return {ladder: node, algo: algo};
+      });
+      Object.keys(algoOf).forEach(function (key) {
+        columns.push({ladder: null, algo: algoOf[key]});
+      });
+      var rightW2 = groups.right.length
+        ? Math.max(TILE_RIGHT_MIN_W, Math.round(W * 0.25)) : 0;
+      var colW = (W - rightW2 - (rightW2 ? gap : 0) -
+                  (columns.length - 1) * gap) / columns.length;
+      var monitorH = groups.monitor.length ? Math.round(H * 0.3) : 0;
+      var bottom = H - (monitorH ? monitorH + gap : 0);
+      columns.forEach(function (column, i) {
+        var left = i * (colW + gap), top = 0;
+        if (column.ladder) {
+          var natural = Math.ceil(
+            column.ladder.getBoundingClientRect().height) || 240;
+          put(column.ladder, left, 0, colW, natural);
+          top = natural + gap;
+        }
+        if (column.algo) {
+          put(column.algo, left, top, colW, bottom - top);
+        }
+      });
+      var columnsW = columns.length * (colW + gap) - gap;
+      groups.monitor.forEach(function (node) {
+        put(node, 0, bottom + gap, columnsW, monitorH);
+      });
+      if (groups.right.length) {
+        var rx = columnsW + gap, rn = groups.right.length;
+        var rweights = groups.right.map(function (node) {
+          return TILE_WEIGHT[panelIdOf(node).split(':')[0]] || 1;
+        });
+        var rtotal = rweights.reduce(function (a, b) { return a + b; }, 0);
+        var rroom = H - (rn - 1) * gap, rtop = 0;
+        groups.right.forEach(function (node, i) {
+          var h = rroom * rweights[i] / rtotal;
+          put(node, rx, rtop, W - rx, h);
+          rtop += h + gap;
+        });
+      }
+      return finishTile(placed, desktop);
+    }
     // EVERYTHING ON ONE SCREEN where it can be: with two ladders, two
     // Algo windows and the charts, the right-hand column would start
     // past the edge - so the ladders and the middle column give up to
@@ -1233,6 +1290,10 @@
         top += h + gap;
       });
     }
+    return finishTile(placed, desktop);
+  }
+
+  function finishTile(placed, desktop) {
     layout = {};
     placed.forEach(function (p) {
       var id = panelIdOf(p.node);
@@ -10161,7 +10222,8 @@ function anHeld(seconds) {
   // puts it back where it was. Per panel, kept across redraws.
 
   //: The windows that can be maximized, by the class they carry.
-  var MAXIMIZABLE = ['monitor', 'chartwin', 'calcwin', 'econcal', 'managed'];
+  var MAXIMIZABLE = ['monitor', 'chartwin', 'calcwin', 'econcal', 'managed',
+                     'settings'];
 
   function canMaximize(node) {
     return MAXIMIZABLE.some(function (cls) {
