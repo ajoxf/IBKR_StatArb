@@ -1000,8 +1000,13 @@
     // From the FIRST ladder, not the last: a tool window not placed yet
     // still sits in the row between ladders and pushes the later ones
     // along, so their edges are not where they will end up.
-    var first = ladders[0].getBoundingClientRect();
-    var free = first.left - origin.left + n * (first.width + 2);
+    // No pair yet (a fresh install): no ladder to sit beside - the tools
+    // start at the left edge.
+    var free = 0;
+    if (ladders.length) {
+      var first = ladders[0].getBoundingClientRect();
+      free = first.left - origin.left + keys.length * (first.width + 2);
+    }
     var room = Math.max(desktop.width - free - 2, 640);
     var chartW = Math.max(380, Math.min(520, Math.round(room * 0.3)));
     var algoArea = Math.max(room - chartW - 2, 300);

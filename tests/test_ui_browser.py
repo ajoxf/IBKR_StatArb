@@ -452,6 +452,38 @@ def test_a_first_load_opens_W3s_desk_beside_the_ladders(page):
         context.close()
 
 
+def test_a_first_load_with_NO_pair_yet_opens_without_an_error(page):
+    """A fresh install has no pair: the first-load desk measured the
+    first ladder and there was none - "Cannot read properties of
+    undefined (reading 'getBoundingClientRect')" on the trading PC's
+    first start. The control is the test above: with a pair it lays out
+    beside the ladder."""
+    import json as _json
+    browser = page.context.browser
+    context = browser.new_context(viewport={'width': 1400, 'height': 900})
+    fresh = context.new_page()
+    errors = []
+    fresh.on('pageerror', lambda error: errors.append(str(error)))
+
+    def no_pairs(route):
+        response = route.fetch()
+        body = _json.loads(response.text())
+        body['pairs'] = {}
+        route.fulfill(response=response, body=_json.dumps(body))
+    try:
+        fresh.route('**/api/layout', lambda route: route.fulfill(
+            status=200, content_type='application/json', body='{}'))
+        fresh.route('**/api/status*', no_pairs)
+        fresh.goto(page.url)
+        fresh.wait_for_selector('.window.monitor', timeout=WAIT)
+        fresh.wait_for_timeout(800)
+        assert errors == []
+        assert 'not answering' not in (fresh.text_content('body') or '')
+        assert fresh.locator('.window.ladder').count() == 0
+    finally:
+        context.close()
+
+
 def test_the_page_loads_without_a_single_script_error(page):
     """A TDZ ReferenceError aborts the whole script block and silently
     unregisters every handler after it. Nothing in Python can see that."""
