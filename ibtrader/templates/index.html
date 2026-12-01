@@ -927,7 +927,7 @@
         <label class="lsf"><span>Leg A maint.</span><input class="ls-m-a-maint" type="number" min="0" step="any" placeholder="—"></label>
         <label class="lsf"><span>Leg B initial</span><input class="ls-m-b" type="number" min="0" step="any" placeholder="—"></label>
         <label class="lsf"><span>Leg B maint.</span><input class="ls-m-b-maint" type="number" min="0" step="any" placeholder="—"></label>
-        <label class="lsf" title="Outright: both legs' margins added, no benefit. Spread rate: the broker's margin per spread unit (calendars). Credit %: CME's inter-commodity credit off the two outright margins."><span>Basis</span>
+        <label class="lsf" title="How one spread's margin M is worked out from Orient's figures (L = contracts a leg, m = initial margin a contract). Outright: M = L_A x m_A + L_B x m_B. Credit %: M = (L_A x m_A + L_B x m_B) x (1 - credit %), CME's inter-commodity credit. Spread rate: M = rate x spreads, Orient's figure per calendar. Not the futures-minus-spot basis."><span>Margin method</span>
           <select class="ls-m-basis"><option value="OUTRIGHT">Outright</option>
           <option value="SPREAD_RATE">Spread rate</option>
           <option value="CREDIT_PCT">Credit %</option></select></label>

@@ -2678,8 +2678,8 @@
                       CREDIT_PCT: 'Credit %'};
     return '<div class="aw-head">Margin</div>' +
       '<div class="aw-grid aw-margin">' +
-      kv('Basis', m.money === null || m.money === undefined
-         ? DASH + ' not entered' : (basisWords[m.basis_used] || m.basis_used) +
+      kv('Margin method', m.money === null || m.money === undefined
+         ? DASH + ' not entered — Orient\u2019s figures in \u2699 \u2192 Margin' : (basisWords[m.basis_used] || m.basis_used) +
            (m.benefit ? ' · benefit ' + money(m.benefit) + ' (' +
              fmt(m.benefit_pct, 0) + '% off ' + money(m.outright) + ')' : '') +
            (m.check_with_orient ? ' · check with Orient' : ''),
@@ -9782,7 +9782,8 @@ function anHeld(seconds) {
     var html = '<div class="note">Recorded trades only. Margins are the ' +
       'figures you entered from Orient; a default stays marked ' +
       '<b>check with Orient</b> until you confirm it.</div>';
-    html += '<table><thead><tr><th>Pair</th><th>Qty</th><th>Basis</th>' +
+    html += '<table><thead><tr><th>Pair</th><th>Qty</th>' +
+      '<th>Margin method</th>' +
       '<th>Outright</th><th>Spread margin</th><th>Benefit</th>' +
       '<th>Source</th><th>Checked</th></tr></thead><tbody>';
     keys.forEach(function (key) {
