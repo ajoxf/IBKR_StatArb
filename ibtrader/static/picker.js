@@ -291,6 +291,13 @@
       legRow('A', legs.a) + legRow('B', legs.b) + '</tbody></table>';
     html += '<table class="picker-table"><tbody>' + checkRows(check) +
       '</tbody></table>';
+    if (check.market) {
+      html += '<div class="note' + (check.market.flipped ? ' mismatch' :
+        '') + '"><b>' + (check.market.flipped ? 'Legs reversed' :
+        'Market spread') + ':</b> ' + esc(check.market.say) +
+        (check.market.flipped ? ' <button type="button" class="btn ' +
+          'picker-swap">Swap legs</button>' : '') + '</div>';
+    }
     if (check.calendar) {
       html += '<div class="note">Calendar: ' + esc(check.calendar_sign) +
         (check.swap_for_cme ? ' <button type="button" class="btn ' +
@@ -317,7 +324,9 @@
           local.choice.lots_b === row.lots_b;
         return '<tr><td><input type="radio" name="picker-ratio" ' +
           'data-i="' + i + '"' + (picked ? ' checked' : '') + '></td><td>' +
-          esc(row.label) + '</td><td>' + num(row.effective_beta, 4) +
+          esc(row.label) + (row.market ? ' <small class="up">as the ' +
+            'market trades it</small>' : '') + '</td><td>' +
+          num(row.effective_beta, 4) +
           '</td><td>' + num(100 * row.error, 1) + '%</td><td>' +
           (row.hedge_error_money === null ||
            row.hedge_error_money === undefined ? DASH

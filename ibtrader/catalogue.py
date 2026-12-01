@@ -109,10 +109,15 @@ SPREADS = [
     {'legs': ('GC', 'SI'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     # The cracks are quoted in $/bbl: 42 x HO (or RB, $/gal) - CL. The
     # gallon leg is read x 42 so the ladder shows the market's number.
+    # `leg_b`: the product that is BOUGHT when the crack is bought (+42
+    # HO - 1 CL), so it belongs on leg B of B - beta x A. `ratio`: the
+    # contracts the market trades it in, lots_b : lots_a.
     {'legs': ('CL', 'HO'), 'kind': 'inter', 'basis': 'CREDIT_PCT',
-     'quote_scale': {'HO': 42}, 'quote_unit': '$/bbl'},
+     'quote_scale': {'HO': 42}, 'quote_unit': '$/bbl', 'leg_b': 'HO',
+     'ratio': (1, 1), 'market_name': 'the HO crack: 42 x HO - CL'},
     {'legs': ('CL', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT',
-     'quote_scale': {'RB': 42}, 'quote_unit': '$/bbl'},
+     'quote_scale': {'RB': 42}, 'quote_unit': '$/bbl', 'leg_b': 'RB',
+     'ratio': (1, 1), 'market_name': 'the RB crack: 42 x RB - CL'},
     {'legs': ('CL', 'BZ'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('HO', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZC', 'ZW'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},

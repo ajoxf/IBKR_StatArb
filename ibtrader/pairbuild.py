@@ -186,6 +186,39 @@ def check(leg, con_a, con_b, window_days=30, bar_min=15, cap=5,
     if calendar:
         one = [r for r in out['ratios'] if (r['lots_a'], r['lots_b']) == (1, 1)]
         out['ratios'] = one + [r for r in out['ratios'] if r not in one]
+    # A spread the market defines (the crack: +42 HO - 1 CL, 1 : 1): its
+    # ratio is offered FIRST and picked, marked as the market's - the
+    # history's best fit stays in the list beside it. Which leg the
+    # market BUYS belongs on B; picked the other way round the desk would
+    # read the spread with its sign flipped, and says so.
+    market = catalogue.recognised_spread(a['trading_class'] or '',
+                                         b['trading_class'] or '') or {}
+    if market.get('ratio'):
+        want_b, want_a = market['ratio']
+        flipped = bool(market.get('leg_b')) and \
+            (b['trading_class'] or '') != market['leg_b']
+        if flipped:
+            want_b, want_a = want_a, want_b
+        out['market'] = {
+            'name': market.get('market_name'), 'flipped': flipped,
+            'say': (f"picked the other way round: this reads "
+                    f"-({market.get('market_name')}). Swap the legs so "
+                    f"buying the spread buys {market['leg_b']}"
+                    if flipped else market.get('market_name'))}
+        same = [r for r in out['ratios']
+                if (r['lots_b'], r['lots_a']) == (want_b, want_a)]
+        if not same and a['contract_size'] and b['contract_size']:
+            eff = pairstats.effective_beta(want_a, want_b,
+                                           a['contract_size'],
+                                           b['contract_size'])
+            same = [{'lots_a': want_a, 'lots_b': want_b,
+                     'label': f'{want_b} : {want_a}',
+                     'effective_beta': eff,
+                     'error': (abs(eff / beta - 1) if beta else None),
+                     'hedge_error_money': None}]
+        for row in same:
+            row['market'] = True
+        out['ratios'] = same + [r for r in out['ratios'] if r not in same]
     chosen = None
     if lots_a and lots_b:
         eff = pairstats.effective_beta(lots_a, lots_b, a['contract_size'],

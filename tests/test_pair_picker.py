@@ -223,3 +223,29 @@ def test_with_no_fees_entered_the_round_trip_is_unpriced_not_zero():
     assert pairstats.round_trip(0.1, 0.1, 1, 1, 100, 100, None, 2.5) is None
     assert pairstats.round_trip(0.1, 0.1, 1, 1, 100, 100, 2.5, 2.5) == \
         pytest.approx(10 + 10 + 10)
+
+
+# -- a spread the market defines: the crack ------------------------------------------
+
+def test_the_crack_offers_the_markets_1_1_first_and_picks_it(leg):
+    result = check(leg, CL, HO)          # A = CL, B = HO: +HO - CL
+    assert result['market']['flipped'] is False
+    first = result['ratios'][0]
+    assert (first['lots_b'], first['lots_a']) == (1, 1) and first['market']
+    assert result['chosen'] is first
+    # Quoted x42 on HO, so the 1 : 1 reads 42 x HO - 1 x CL in $/bbl.
+    assert result['quote_scale']['b'] == 42.0
+    assert result['quote_scale']['a'] == 1.0
+
+
+def test_CONTROL_the_crack_picked_back_to_front_is_told_to_swap(leg):
+    result = check(leg, HO, CL)          # A = HO, B = CL: CL - 42 HO
+    assert result['market']['flipped'] is True
+    assert 'Swap the legs' in result['market']['say']
+    assert 'buys HO' in result['market']['say']
+
+
+def test_CONTROL_a_pair_the_market_does_not_define_picks_from_history(leg):
+    result = check(leg, SI, GC)
+    assert 'market' not in result
+    assert not any(r.get('market') for r in result['ratios'])
