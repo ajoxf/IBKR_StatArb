@@ -219,6 +219,13 @@ def check(leg, con_a, con_b, window_days=30, bar_min=15, cap=5,
     # -- recognised spread (margin) -----------------------------------------------
     out['recognised'] = catalogue.recognised_spread(
         a['trading_class'] or '', b['trading_class'] or '')
+    # How the market QUOTES it (the crack: 42 x HO - CL, $/bbl): a scale
+    # per leg, offered; the trader can change it before saving.
+    scales = (out['recognised'] or {}).get('quote_scale') or {}
+    out['quote_scale'] = {
+        'a': float(scales.get(a['trading_class'] or '', 1.0)),
+        'b': float(scales.get(b['trading_class'] or '', 1.0)),
+        'unit': (out['recognised'] or {}).get('quote_unit')}
     out['ok'] = not out['refusals']
     return out
 
@@ -246,8 +253,24 @@ def liquid_month(rows):
     return 0 if rows else None
 
 
+def scaled_symbol(con_id, scale):
+    scale = float(scale or 1.0)
+    return str(con_id) if scale == 1.0 else f'{con_id}*{scale:g}'
+
+
+def quoted_name(a, b, scale_a, scale_b, unit=None):
+    """'42 x HOF7 - CLF7 ($/bbl)' for a scaled pair, 'HOF7 / CLF7' else."""
+    if scale_a == 1.0 and scale_b == 1.0:
+        return f"{b['local_symbol']} / {a['local_symbol']}"
+    def part(scale, row):
+        return (row['local_symbol'] if scale == 1.0
+                else f"{scale:g} x {row['local_symbol']}")
+    return (f"{part(scale_b, b)} - {part(scale_a, a)}"
+            + (f' ({unit})' if unit else ''))
+
+
 def pair_config(result, name=None, account='ibkr', lots_a=None, lots_b=None,
-                margin=None):
+                margin=None, scale_a=1.0, scale_b=1.0):
     """The pair as it is SAVED, from a passing check and the ratio the
     trader picked: beta is that ratio's EFFECTIVE beta - never a
     fractional beta the account cannot trade. (None, why) when the check
@@ -269,7 +292,19 @@ def pair_config(result, name=None, account='ibkr', lots_a=None, lots_b=None,
     calendar = result.get('calendar')
     tick_a, tick_b = a['tick_size'] or 0, b['tick_size'] or 0
     increment = max(tick_b, beta * tick_a) if beta else None
-    key = f"{a['con_id']}|{b['con_id']}"
+    # QUOTED units: leg A read x s_a, leg B x s_b. The spread is then
+    # s_b x (B - beta A) = (s_b B) - (beta s_b / s_a)(s_a A): beta and
+    # the increment are carried over, the money is unchanged.
+    scale_a = float(scale_a or 1.0)
+    scale_b = float(scale_b or 1.0)
+    if scale_a <= 0 or scale_b <= 0:
+        return None, 'a quote scale is a number above 0'
+    beta = beta * scale_b / scale_a
+    if increment is not None:
+        increment = increment * scale_b
+    symbol_a = scaled_symbol(a['con_id'], scale_a)
+    symbol_b = scaled_symbol(b['con_id'], scale_b)
+    key = f"{symbol_a}|{symbol_b}"
     recognised = result.get('recognised') or {}
     block = dict(margin or {})
     block.setdefault('basis', recognised.get('basis') or 'OUTRIGHT')
@@ -277,9 +312,11 @@ def pair_config(result, name=None, account='ibkr', lots_a=None, lots_b=None,
     block.setdefault('ratio', [1, 1])
     return {
         'key': key,
-        'name': name or f"{b['local_symbol']} / {a['local_symbol']}",
-        'leg_a': {'account': account, 'symbol': str(a['con_id'])},
-        'leg_b': {'account': account, 'symbol': str(b['con_id'])},
+        'name': name or quoted_name(a, b, scale_a, scale_b,
+                                    (result.get('quote_scale') or {})
+                                    .get('unit')),
+        'leg_a': {'account': account, 'symbol': symbol_a},
+        'leg_b': {'account': account, 'symbol': symbol_b},
         'pair_type': 'FUTURE_FUTURE' if calendar else 'RELATED',
         'hedge_ratio': beta, 'hedge_ratio_for': key,
         'clip_lots_a': float(lots_a), 'clip_lots_b': float(lots_b),

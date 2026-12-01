@@ -29,6 +29,7 @@ import logging
 import time
 
 from . import costs, sizing
+from .contracts import quote_scale
 from .models import (LegFill, OrderSide, OrderType, SpreadPosition,
                      SpreadSide)
 from .spread import closing_prices, executable_spread
@@ -428,6 +429,10 @@ class Recorder:
             return {'ok': False, 'reason': f'{price!r} is not a price'}
         if price <= 0 and not pair_allows_negative(pair, leg):
             return {'ok': False, 'reason': 'a fill price must be above 0'}
+        # The TT fill is in TT's own units (HO in $/gal); a leg quoted
+        # x k on this desk (the crack's HO in $/bbl) is booked x k.
+        price = price * quote_scale(pair.symbol_a if leg == 'a'
+                                    else pair.symbol_b)
         fill = position.leg_a if leg == 'a' else position.leg_b
         if fill is None:
             return {'ok': False, 'reason': f'leg {leg.upper()} is not on '

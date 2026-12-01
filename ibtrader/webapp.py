@@ -1437,9 +1437,24 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                                  wait_sec=1.0)
         raw = cfg.load_raw(config_path)
         account = next(iter(raw.get('accounts') or {}), 'ibkr')
+        scales = {}
+        for leg in ('a', 'b'):
+            value = payload.get('scale_' + leg)
+            if value in (None, ''):
+                value = (result.get('quote_scale') or {}).get(leg, 1.0)
+            try:
+                scales[leg] = float(value)
+            except (TypeError, ValueError):
+                scales[leg] = 0.0
+            if not 0 < scales[leg] <= 10000:
+                return jsonify({'ok': False, 'error': (
+                    f'the quote scale of leg {leg.upper()} is a number '
+                    f'above 0 (1 = as IBKR quotes it; 42 = $/gal to '
+                    f'$/bbl)')}), 400
         config, why = pairbuild.pair_config(
             result, name=payload.get('name') or None, account=account,
-            lots_a=lots_a, lots_b=lots_b, margin=payload.get('margin'))
+            lots_a=lots_a, lots_b=lots_b, margin=payload.get('margin'),
+            scale_a=scales['a'], scale_b=scales['b'])
         if config is None:
             return jsonify({'ok': False, 'error': why,
                             'check': result}), 409

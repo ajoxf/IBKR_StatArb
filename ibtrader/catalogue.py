@@ -107,8 +107,12 @@ SPREADS = [
     {'legs': ('ZS', 'ZS'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('ES', 'ES'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('GC', 'SI'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
-    {'legs': ('CL', 'HO'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
-    {'legs': ('CL', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    # The cracks are quoted in $/bbl: 42 x HO (or RB, $/gal) - CL. The
+    # gallon leg is read x 42 so the ladder shows the market's number.
+    {'legs': ('CL', 'HO'), 'kind': 'inter', 'basis': 'CREDIT_PCT',
+     'quote_scale': {'HO': 42}, 'quote_unit': '$/bbl'},
+    {'legs': ('CL', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT',
+     'quote_scale': {'RB': 42}, 'quote_unit': '$/bbl'},
     {'legs': ('CL', 'BZ'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('HO', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZC', 'ZW'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},

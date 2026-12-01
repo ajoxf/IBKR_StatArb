@@ -108,6 +108,45 @@ def days_left(last_trade_date, today=None):
     return (day - today).days
 
 
+#: A leg quoted in other units than it trades in: `conId*k` reads the
+#: contract's prices x k (HO in $/gal x 42 = $/bbl) and its contract size
+#: / k, so price x size - the money - is unchanged. Used for a spread
+#: quoted the way the market quotes it: the crack 42 x HO - CL in $/bbl.
+SCALE_MARK = '*'
+
+
+def split_symbol(symbol):
+    """'600696482*42' -> ('600696482', 42.0); '600696482' -> (.., 1.0)."""
+    text = str(symbol)
+    if SCALE_MARK not in text:
+        return text, 1.0
+    raw, _, scale = text.partition(SCALE_MARK)
+    try:
+        value = float(scale)
+    except ValueError:
+        return raw, 1.0
+    return raw, (value if value > 0 else 1.0)
+
+
+def quote_scale(symbol):
+    return split_symbol(symbol)[1]
+
+
+def scaled_report(report_row, scale):
+    """A symbol report in the quoted units: prices x scale, size / scale.
+    tick_value (money per tick) is unchanged."""
+    if not report_row or scale == 1.0:
+        return report_row
+    row = dict(report_row)
+    for key in ('bid', 'ask', 'point', 'tick_size'):
+        if row.get(key) is not None:
+            row[key] = float(row[key]) * scale
+    if row.get('contract_size') is not None:
+        row['contract_size'] = float(row['contract_size']) / scale
+    row['quote_scale'] = scale
+    return row
+
+
 def report(contract, bid=None, ask=None):
     """A feed's `symbol_report` for one contract dict: the facts the
     coordinator's `_meta_from_report` reads, with IBKR's own fields

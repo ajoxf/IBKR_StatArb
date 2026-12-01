@@ -323,6 +323,22 @@
            row.hedge_error_money === undefined ? DASH
             : '$' + num(row.hedge_error_money, 2)) + '</td></tr>';
       }).join('') + '</tbody></table>';
+    // How the spread is QUOTED: each leg's price x a scale (the crack:
+    // HO x 42, so the ladder reads 42 x HO - CL in $/bbl). The money is
+    // the same; only the number on the screen changes.
+    var qs = check.quote_scale || {a: 1, b: 1};
+    var legA = (check.legs || {}).a || {}, legB = (check.legs || {}).b || {};
+    html += '<div class="note picker-quote"><b>Quoted as</b> ' +
+      '<label>leg B ' + esc(legB.local_symbol || 'B') + ' &times; ' +
+      '<input type="number" class="picker-scale-b" min="0.0001" step="any" ' +
+      'value="' + esc(qs.b) + '" style="width:5em"></label> &minus; β &times; ' +
+      '<label>leg A ' + esc(legA.local_symbol || 'A') + ' &times; ' +
+      '<input type="number" class="picker-scale-a" min="0.0001" step="any" ' +
+      'value="' + esc(qs.a) + '" style="width:5em"></label>' +
+      (qs.unit ? ' — <b>' + esc(qs.unit) + '</b>, as the market quotes it' :
+        '') + '. 1 is IBKR\u2019s own price. A scale changes the number ' +
+      'on the ladder, never the money; TT orders and TT fills stay in ' +
+      'TT\u2019s own prices.</div>';
     var worth = check.worth || {};
     html += '<div class="note ' + (worth.clears === false ? 'mismatch' : '') +
       '"><b>Is it worth trading?</b> ' + esc(worth.say || DASH) + '</div>';
@@ -341,6 +357,12 @@
     why.className = 'picker-why ' + (refusals.length ? 'down' : '');
   }
 
+  function scaleOf(leg) {
+    var input = node().querySelector('.picker-scale-' + leg);
+    var value = input ? Number(input.value) : 1;
+    return value > 0 ? value : 1;
+  }
+
   function save() {
     var name = node().querySelector('.picker-name').value.trim();
     getJson('/api/pairs/build', {
@@ -348,6 +370,7 @@
       body: JSON.stringify({a: local.legs.a.con_id, b: local.legs.b.con_id,
                             lots_a: local.choice.lots_a,
                             lots_b: local.choice.lots_b, name: name,
+                            scale_a: scaleOf('a'), scale_b: scaleOf('b'),
                             roll_from: local.rollFrom})
     }).then(function (body) {
       if (!body.ok) {

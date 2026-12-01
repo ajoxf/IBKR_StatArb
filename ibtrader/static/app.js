@@ -6016,10 +6016,18 @@
       // a glance: 0.0460 + 0.0480 = 0.0940.
       '<th class="c-width" title="the bid-ask each leg is charging — and on the spread row, one round turn of both books">Spread</th>' +
       '<th class="c-age">Age</th></tr></thead><tbody>';
-    html += line('A', row.symbol_a, market.leg_a_bid, market.leg_a_ask,
+    // A leg read x k (the crack's HO, $/gal x 42 = $/bbl) says so beside
+    // its name: its bid and ask here are x k, not TT's own price.
+    function scaledName(symbol, scale) {
+      scale = Number(scale) || 1;
+      return scale === 1 ? symbol : symbol + ' \u00d7' + scale;
+    }
+    html += line('A', scaledName(row.symbol_a, row.quote_scale_a),
+                 market.leg_a_bid, market.leg_a_ask,
                  market.leg_a_quote_age_sec, market.leg_a_visible,
                  market.leg_a_tick_time);
-    html += line('B', row.symbol_b, market.leg_b_bid, market.leg_b_ask,
+    html += line('B', scaledName(row.symbol_b, row.quote_scale_b),
+                 market.leg_b_bid, market.leg_b_ask,
                  market.leg_b_quote_age_sec, market.leg_b_visible,
                  market.leg_b_tick_time);
     /*
@@ -6077,26 +6085,27 @@
                                           maximumFractionDigits: 2});
     }
     function signed2(x) { return (x >= 0 ? '+' : '\u2212') + two(Math.abs(x)); }
+    // A leg read x k shows as "42 x HOF7 2.3010": TT's own price, so the
+    // sum checks against TT with a calculator.
+    function legSum(symbol, price, scale) {
+      scale = Number(scale) || 1;
+      if (scale === 1) { return coin(symbol) + ' ' + two(price); }
+      return scale + ' \u00d7 ' + coin(symbol) + ' ' +
+        Number((price / scale).toPrecision(6));
+    }
     // Line 1: the sum, with today's prices, that a calculator agrees with.
     var html = '<div class="spread-math" title="The spread is leg B minus ' +
       '\u03b2 times leg A, at the middle of each leg\u2019s bid and ask">' +
-      '<div>Spread <b>' + signed2(spread) + '</b> = ' + coin(row.symbol_b) +
-      ' ' + two(b) + ' \u2212 ' + beta + ' \u00d7 ' + coin(row.symbol_a) +
-      ' ' + two(a) + '</div>';
+      '<div>Spread <b>' + signed2(spread) + '</b> = ' +
+      legSum(row.symbol_b, b, row.quote_scale_b) + ' \u2212 ' +
+      Number(Number(beta).toPrecision(6)) + ' \u00d7 ' +
+      legSum(row.symbol_a, a, row.quote_scale_a) + '</div>';
     // Line 2: how far it has moved without anyone trading.
     var bits = [];
-    var betaDrift = beta ? ((b / a) / beta - 1) * 100 : null;
-    var big = betaDrift !== null && isFinite(betaDrift) &&
-      Math.abs(betaDrift) >= 5;
-    if (betaDrift !== null && isFinite(betaDrift)) {
-      bits.push('<span' + (big ? ' class="sm-warn"' : '') + ' title="How ' +
-        'far ' + coin(row.symbol_b) + '\u00f7' + coin(row.symbol_a) +
-        ' is now (' + (b / a).toFixed(6) + ') from \u03b2. Past 5% the ' +
-        'spread starts to follow one coin\u2019s own price: fix \u03b2 in ' +
-        'Pairs > Edit.">\u03b2 drift ' + (betaDrift >= 0 ? '+' : '\u2212') +
-        Math.abs(betaDrift).toFixed(1) + '%' +
-        (big ? ' \u2014 fix \u03b2 in Pairs' : '') + '</span>');
-    }
+    // No "beta drift" here (W3 had one): beta on this desk is a WHOLE-
+    // CONTRACT ratio - 1 HO : 1 CL for the crack - not the legs' price
+    // ratio, so the price ratio drifting from it is not a fault, and a
+    // red "fix beta" on every pair would teach the trader to ignore red.
     var session = market.session || {};
     if (session.source === '24h' && session.open !== null &&
         session.open !== undefined) {
@@ -7061,12 +7070,18 @@
       var fill = position ? (position['leg_' + leg] || {}) : {};
       var input = el('tt-' + leg);
       var price = which === 'exit' ? fill.exit_price : fill.price;
-      input.value = price === null || price === undefined ? '' : price;
+      // TT's own price: a leg quoted x k here (the crack's HO in $/bbl)
+      // is entered as TT shows it ($/gal); the engine books it x k.
+      var scale = Number(pairRow['quote_scale_' + leg]) || 1;
+      input.value = price === null || price === undefined ? ''
+        : Number((price / scale).toPrecision(10));
       el('tt-' + leg + '-label').textContent = 'Leg ' + leg.toUpperCase() +
         ' ' + (fill.side ? (which === 'exit'
           ? (fill.side === 'BUY' ? 'SELL' : 'BUY') : fill.side) : '') +
         ' ' + ((leg === 'a' ? pairRow.symbol_a : pairRow.symbol_b) ||
-               fill.symbol || '');
+               fill.symbol || '') +
+        (scale !== 1 ? ' — TT price (this desk reads it × ' + scale + ')'
+          : '');
     });
     el('tt-error').textContent = '';
     box.classList.remove('hidden');

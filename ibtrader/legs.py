@@ -14,6 +14,8 @@ symbol, trading class and multiplier the feed reports beside it.
 
 import time
 
+from .contracts import scaled_report, split_symbol
+
 
 class LocalLeg:
     def __init__(self, broker):
@@ -48,55 +50,89 @@ class LocalLeg:
             return None
         return dict(info, account=self.name)
 
+    # A symbol may carry a quote scale (`conId*42`): the feed is asked for
+    # the contract itself, and every PRICE coming back is x scale, every
+    # contract size / scale. Nothing past this class knows the difference.
+
     def ensure_symbol(self, symbol):
-        info = self.broker.ensure_symbol(symbol)
+        raw, scale = split_symbol(symbol)
+        info = self.broker.ensure_symbol(raw)
         if not info:
-            return {'ok': False, 'error': f'contract {symbol} not found'}
+            return {'ok': False, 'error': f'contract {raw} not found'}
+        point = getattr(info, 'point', None)
+        tick = (getattr(info, 'trade_tick_size', 0) or point)
         return {
             'ok': True,
             'volume_min': getattr(info, 'volume_min', 1.0),
             'volume_max': getattr(info, 'volume_max', 1000.0),
             'volume_step': getattr(info, 'volume_step', 1.0),
-            'point': getattr(info, 'point', None),
-            'tick_size': (getattr(info, 'trade_tick_size', 0)
-                          or getattr(info, 'point', None)),
+            'point': None if point is None else point * scale,
+            'tick_size': None if tick is None else tick * scale,
         }
 
     def tick(self, symbol):
-        t = self.broker.symbol_tick(symbol)
+        raw, scale = split_symbol(symbol)
+        t = self.broker.symbol_tick(raw)
         if not t:
             return None
-        return {'bid': t.bid, 'ask': t.ask, 'last': t.last,
+
+        def x(value):
+            return None if value is None else value * scale
+        return {'bid': x(t.bid), 'ask': x(t.ask), 'last': x(t.last),
                 'time': getattr(t, 'time', time.time()),
                 'time_msc': getattr(t, 'time_msc', None),
                 'bid_size': getattr(t, 'bid_size', None),
                 'ask_size': getattr(t, 'ask_size', None),
                 'visible': getattr(self.broker, 'last_visible',
-                                   {}).get(symbol)}
+                                   {}).get(raw)}
 
     def feed_state(self, symbol):
         """Why this leg has (or has no) prices, in IBKR's words:
         {'state': LIVE | EMPTY | REFUSED | NO_SUCH_CONTRACT | NO_SESSION,
         'code', 'text'}. None when the feed cannot say."""
         reader = getattr(self.broker, 'feed_state', None)
-        return reader(symbol) if reader else None
+        return reader(split_symbol(symbol)[0]) if reader else None
 
     def session_stats(self, symbol):
-        return self.broker.session_stats(symbol)
+        """Volume and open interest: counts of contracts, not prices."""
+        return self.broker.session_stats(split_symbol(symbol)[0])
 
     def depth(self, symbol):
-        return self.broker.depth(symbol)
+        raw, scale = split_symbol(symbol)
+        book = self.broker.depth(raw)
+        if not book or scale == 1.0:
+            return book
+        try:
+            return [dict(level, price=level['price'] * scale)
+                    if isinstance(level, dict) and 'price' in level
+                    else level for level in book]
+        except TypeError:
+            return book
 
     def rates(self, symbol, timeframe_min, count):
         """History bars, oldest first, or None when there are none."""
+        raw, scale = split_symbol(symbol)
         reader = getattr(self.broker, 'rates', None)
-        return reader(symbol, timeframe_min, count) if reader else None
+        bars = reader(raw, timeframe_min, count) if reader else None
+        if not bars or scale == 1.0:
+            return bars
+        out = []
+        for bar in bars:
+            row = dict(bar)
+            for key in ('open', 'high', 'low', 'close'):
+                if row.get(key) is not None:
+                    row[key] = row[key] * scale
+            out.append(row)
+        return out
 
     def resubscribe(self, symbol):
-        tick = self.broker.resubscribe(symbol)
+        raw, scale = split_symbol(symbol)
+        tick = self.broker.resubscribe(raw)
         if not tick:
             return None
-        return {'bid': tick.bid, 'ask': tick.ask, 'last': tick.last,
+        def x(value):
+            return None if value is None else value * scale
+        return {'bid': x(tick.bid), 'ask': x(tick.ask), 'last': x(tick.last),
                 'time': getattr(tick, 'time', time.time())}
 
     def terminal_report(self):
@@ -107,7 +143,9 @@ class LocalLeg:
         return self.broker.server_time_offset_sec()
 
     def symbol_report(self, symbol):
-        return dict(self.broker.symbol_report(symbol), account=self.name)
+        raw, scale = split_symbol(symbol)
+        report_row = scaled_report(self.broker.symbol_report(raw), scale)
+        return dict(report_row, account=self.name)
 
     def find_symbols(self, pattern, limit=40):
         return self.broker.find_symbols(pattern, limit)

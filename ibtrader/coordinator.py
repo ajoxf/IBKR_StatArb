@@ -27,6 +27,7 @@ from . import algo as algo_module, algofilters, analysis, atomicfile, \
     depth as depth_book, fairvalue, hedgeratio, signals, sizing, \
     takeprofit
 from . import book as book_module
+from .contracts import quote_scale
 from . import algodesk
 from .algodesk import AlgoDesk
 from .book import Book
@@ -3541,6 +3542,10 @@ class Coordinator:
                 'symbol_b': (pair.meta_b or {}).get('local_symbol')
                 or pair.symbol_b,
                 'con_a': pair.symbol_a, 'con_b': pair.symbol_b,
+                # A leg read x k (the crack's HO: $/gal x 42 = $/bbl):
+                # the screen shows TT's own price as price / k.
+                'quote_scale_a': quote_scale(pair.symbol_a),
+                'quote_scale_b': quote_scale(pair.symbol_b),
                 # What one LOT is on each leg - MT5's, or the trader's
                 # override - so a fill can be priced as notional.
                 'contract_size_a': (pair.meta_a or {}).get('contract_size'),
