@@ -374,6 +374,12 @@
 
   function save() {
     var name = node().querySelector('.picker-name').value.trim();
+    var button = node().querySelector('.picker-save');
+    var why = node().querySelector('.picker-why');
+    // Said at once: a save checks the contracts with IBKR again first.
+    button.disabled = true;
+    why.className = 'picker-why';
+    why.textContent = 'saving — checking both contracts with IBKR…';
     getJson('/api/pairs/build', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({a: local.legs.a.con_id, b: local.legs.b.con_id,
@@ -383,9 +389,13 @@
                             roll_from: local.rollFrom})
     }).then(function (body) {
       if (!body.ok) {
-        node().querySelector('.picker-why').textContent = body.error;
+        button.disabled = false;
+        why.className = 'picker-why down';
+        why.textContent = 'Not saved: ' + (body.error || 'no answer');
         return;
       }
+      button.disabled = false;
+      why.textContent = '';
       if (UI.toast) {
         UI.toast('saved ' + (name || body.pair) + ' — ' + body.note,
                  'ok');

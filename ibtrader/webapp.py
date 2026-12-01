@@ -1434,7 +1434,7 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         fee_a, fee_b = _desk_fees()
         result = pairbuild.check(leg, con_a, con_b, fee_a=fee_a,
                                  fee_b=fee_b, lots_a=lots_a, lots_b=lots_b,
-                                 wait_sec=1.0)
+                                 wait_sec=1.0, history=False)
         raw = cfg.load_raw(config_path)
         account = next(iter(raw.get('accounts') or {}), 'ibkr')
         scales = {}

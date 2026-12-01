@@ -281,6 +281,11 @@ class IBFeed:
 
     def _on_disconnected(self):
         self.connected = False
+        if self._stop:
+            # Closed by us (a Test, a picker request done): nothing to
+            # reconnect, and nothing to warn about.
+            logging.info('IBKR connection closed')
+            return
         self.session_error = {'state': 'NO_SESSION', 'code': None,
                               'text': 'IBKR disconnected — is IB Gateway / '
                                       'TWS running and logged in?'}

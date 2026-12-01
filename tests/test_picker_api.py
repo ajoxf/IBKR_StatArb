@@ -178,3 +178,25 @@ def test_CONTROL_a_pair_holding_a_recorded_trade_is_not_rolled(client,
     assert not body['ok'] and 'still holds 1 recorded' in body['error']
     assert cfg.load_raw(client.config_path)['pairs'][old_key].get(
         'enabled', True) is not False
+
+
+def test_a_save_asks_IBKR_for_no_history(client):
+    """On a live Gateway the save re-ran the whole Pair check, 30 days of
+    history included, and the button said nothing for over a minute. A
+    save re-checks what can refuse a pair - not the history. The control:
+    the Pair check itself still reads it."""
+    gc = first(client.feed, 'GC')[0]['con_id']
+    si = first(client.feed, 'SI')[0]['con_id']
+    asked = []
+    real = client.feed.rates
+
+    def counting(*args, **kwargs):
+        asked.append(args)
+        return real(*args, **kwargs)
+    client.feed.rates = counting
+    body = client.post('/api/pairs/build', json={
+        'a': si, 'b': gc, 'lots_a': 2, 'lots_b': 5}).get_json()
+    assert body['ok'], body
+    assert asked == []
+    client.post('/api/pair_check', json={'a': si, 'b': gc})
+    assert asked, 'the Pair check no longer reads history'

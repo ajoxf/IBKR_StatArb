@@ -537,3 +537,18 @@ def test_CONTROL_a_far_month_is_unmeasured_not_zero(gateway, feed):
     out = feed.liquidity(many, wait=0.0)
     far = out[many[-1]]
     assert far == {'volume': None, 'open_interest': None}
+
+
+def test_closing_it_ourselves_is_not_a_disconnect_warning(gateway, caplog):
+    """The Exchanges page's Test opens a short connection and closes it.
+    That said "IBKR disconnected - reconnecting with backoff" on the
+    trading PC - a fault that was not one. The control is the test above:
+    a drop by IB Gateway still reconnects."""
+    import logging
+    short = gateway_feed(gateway, client_id=18)
+    assert short.is_alive()
+    with caplog.at_level(logging.INFO):
+        short.shutdown()
+        time.sleep(0.3)
+    assert not [r for r in caplog.records
+                if 'reconnecting' in r.getMessage()]

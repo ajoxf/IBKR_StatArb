@@ -64,7 +64,7 @@ def _wait_for_prices(leg, symbol, seconds):
 
 def check(leg, con_a, con_b, window_days=30, bar_min=15, cap=5,
           fee_a=None, fee_b=None, lots_a=None, lots_b=None, today=None,
-          wait_sec=3.0):
+          wait_sec=3.0, history=True):
     """The Pair check for leg A = `con_a`, leg B = `con_b` (IBKR conIds),
     on one price leg (the IBKR connection)."""
     out = {'checks': [], 'refusals': [], 'legs': {}, 'ok': False}
@@ -169,8 +169,11 @@ def check(leg, con_a, con_b, window_days=30, bar_min=15, cap=5,
     # -- history ------------------------------------------------------------------
     bars_per_day = 23 * 60 / float(bar_min)
     count = int(window_days * bars_per_day * 5 / 7) + 10
-    history_a = leg.rates(str(con_a), bar_min, count)
-    history_b = leg.rates(str(con_b), bar_min, count)
+    # SAVING re-checks what can refuse a pair (contracts, market data,
+    # hours, currency) - not the history, which refuses nothing and took
+    # over a minute on a live Gateway while the Save button said nothing.
+    history_a = leg.rates(str(con_a), bar_min, count) if history else None
+    history_b = leg.rates(str(con_b), bar_min, count) if history else None
     stats = pairstats.regress(history_a or [], history_b or [],
                               bars_per_day=bars_per_day)
     out['stats'] = stats
