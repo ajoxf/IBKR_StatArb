@@ -320,12 +320,19 @@ class Coordinator:
     def start(self):
         """Resolve the contracts, recover the recorded book, then poll.
 
-        Nothing is swept: nothing of ours rests anywhere."""
+        Nothing is swept: nothing of ours rests anywhere.
+
+        Once per engine: `run()` calls it, and so may whoever built the
+        engine first. A second pass would recover nothing (the book is
+        already here) and overwrite the report with "recovered 0"."""
+        if getattr(self, '_started', None) is not None:
+            return self._started
         self.resolve_symbols()
         self.recover()
         self.algos_on_at_start()
-        return {'when': 'startup', 'cancelled': [], 'failed': [],
-                'unknown': []}
+        self._started = {'when': 'startup', 'cancelled': [], 'failed': [],
+                         'unknown': []}
+        return self._started
 
     def algos_on_at_start(self):
         """ALGO_ON_AT_START (default on): every enabled pair's Algo starts

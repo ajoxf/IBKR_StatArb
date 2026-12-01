@@ -843,3 +843,4 @@ def test_a_session_with_nothing_traded_is_not_a_slippage_of_zero(desk,
     assert body['ok'] and body['counts']['positions'] == 0
     assert body['overall']['entry']['measured'] == 0
     assert body['overall']['entry']['points_mean'] is None
+
