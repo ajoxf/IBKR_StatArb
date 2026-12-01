@@ -128,6 +128,7 @@ except ImportError:            # dotenv optional; the shell can set them
 #: corrected from measurement, which needs them on screen first.
 #: The poll every config copied from the example carried until 0.1 s.
 STALE_EXAMPLE_POLL_SEC = 0.3
+_STALE_POLL_SAID = False
 
 DEFAULT_SETTINGS = {
     # --- the loop -----------------------------------------------------
@@ -1044,10 +1045,15 @@ class TraderConfig:
         # that value goes back to the default; any other number is the
         # desk's own and stays.
         if settings.get('POLL_INTERVAL_SEC') == STALE_EXAMPLE_POLL_SEC:
-            logging.info('POLL_INTERVAL_SEC %s came from an older example '
-                         'config - using the default %s',
-                         STALE_EXAMPLE_POLL_SEC,
-                         DEFAULT_SETTINGS['POLL_INTERVAL_SEC'])
+            # Said ONCE a process: the launcher re-reads the config every
+            # second to see changes, and said it every time.
+            global _STALE_POLL_SAID
+            if not _STALE_POLL_SAID:
+                _STALE_POLL_SAID = True
+                logging.info('POLL_INTERVAL_SEC %s came from an older '
+                             'example config - using the default %s',
+                             STALE_EXAMPLE_POLL_SEC,
+                             DEFAULT_SETTINGS['POLL_INTERVAL_SEC'])
             settings.pop('POLL_INTERVAL_SEC')
         self.settings.update(settings)
         self.path = path

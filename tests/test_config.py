@@ -175,3 +175,16 @@ def test_a_config_copied_from_the_old_example_gets_the_faster_loop():
         'POLL_INTERVAL_SEC'] == 0.1
     own = TraderConfig(pairs={}, settings={'POLL_INTERVAL_SEC': 0.25})
     assert own.get('POLL_INTERVAL_SEC') == 0.25
+
+
+def test_the_old_example_poll_is_said_once_not_every_second(caplog):
+    """The launcher re-reads config.json every second; the note filled the
+    trading PC's console. Said once a process."""
+    import logging
+    from ibtrader import config as cfg
+    cfg._STALE_POLL_SAID = False
+    with caplog.at_level(logging.INFO):
+        for _ in range(5):
+            cfg.TraderConfig(pairs={}, settings={'POLL_INTERVAL_SEC': 0.3})
+    said = [r for r in caplog.records if 'older example' in r.getMessage()]
+    assert len(said) == 1
