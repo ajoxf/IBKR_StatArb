@@ -4062,7 +4062,9 @@
     var pane = node.querySelector('.ladder-settings');
     if (!pane) { return; }
     pane.hidden = false;
-    node.querySelector('.ls-pair').textContent = key;
+    // The pair's NAME, as the trader knows it - not its conIds.
+    var named = ((state.snapshot || {}).pairs || {})[key] || {};
+    node.querySelector('.ls-pair').textContent = named.name || key;
     // A FRESH OPEN OWES NOTHING TO THE LAST ONE. Cleared here, before
     // the reads go out, so that only an edit made during THIS open can
     // hold off the fill below.

@@ -679,10 +679,12 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                    'broker': ('IBKR ' + str((info or {}).get('app') or ''))
                    .strip()}
             for name, info in (snapshot.get('accounts') or {}).items()}
-        # The journal over the SAME window, on the broker's stamps, as
-        # the check on coverage: positions we know about against deals
-        # the account actually saw.
-        shift = (offset or 0) * 1000.0
+        # The journal over the SAME window, as the check on coverage.
+        # Recorded fills are stamped in UTC (server offset 0) - W3 shifted
+        # this window by an MT5 broker's clock, which on this desk moved
+        # it off the fills for part of every day and failed the start-up
+        # tests at those hours.
+        shift = 0.0
         from_ms = None if window['from'] is None else \
             (window['from'] * 1000.0 + shift)
         try:

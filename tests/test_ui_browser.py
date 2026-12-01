@@ -2842,7 +2842,7 @@ def test_the_settings_behind_the_exit_are_one_click_from_it(page):
     page.click('.fairwin .exit .open-exits')
     page.wait_for_selector('.ladder .ladder-settings .ls-tp', timeout=WAIT)
 
-    assert page.text_content('.ladder .ls-pair') == 'XAUUSD_|GC1226'
+    assert page.text_content('.ladder .ls-pair') == 'Gold basis'
     page.click('.ladder .ls-close')
     assert page.locator('.ladder .ladder-settings').is_hidden()
 
@@ -8089,6 +8089,19 @@ def test_the_settings_windows_have_room(page):
         assert page.evaluate(
             "() => getComputedStyle(document.querySelector("
             "'.ladder .ladder-settings')).resize") == 'both'
+        # In FRONT of every other window: what is at the panel's middle,
+        # and at its right-hand side, is the panel itself.
+        page.evaluate("() => window.MT5Trader && 0")
+        for fx in (0.5, 0.9):
+            on_top = page.evaluate(
+                """(fx) => { const p = document.querySelector(
+                     '.ladder .ladder-settings');
+                   const r = p.getBoundingClientRect();
+                   const hit = document.elementFromPoint(
+                     r.left + r.width * fx, r.top + r.height * 0.5);
+                   return !!(hit && hit.closest('.ladder-settings')); }""",
+                fx)
+            assert on_top, fx
         ladder.locator('.ls-close').dispatch_event('click')
     finally:
         page.evaluate("() => localStorage.removeItem('ibtrader.compact.v1')")

@@ -1991,6 +1991,11 @@ td.bid.ticked, td.ask.ticked { animation: size-tick 320ms ease-out; }
 .window.ladder.compact .body,
 .window.ladder.compact .algo-lock { display: none !important; }
 .window.ladder .compact-btn.on { background: #2563eb; color: #fff; }
+/* Its settings open: the ladder comes to the FRONT, so the settings
+ * panel - drawn inside it - is in front of every other window too. */
+.window.ladder:has(> .ladder-settings:not([hidden])) {
+  z-index: 5000 !important;
+}
 
 /* The Algo LIVE, said in the title bar. It changes who may trade this
  * ladder, so it is not something to discover by opening a panel. */
