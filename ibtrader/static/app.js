@@ -1481,10 +1481,7 @@
       cog.addEventListener('click', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        var ladder = document.querySelector(
-          '.ladder[data-pair="' + cssEscape(key) + '"]');
-        if (ladder) { openLadderSettings(ladder, key); }
-        else { toast('open the ' + key + ' ladder to reach its settings'); }
+        settingsFor(key);
       });
     });
     el('desktop').appendChild(node);
@@ -4070,6 +4067,25 @@
                                     mode: 'SIGNALS'}, extra || {}));
   }
 
+  function settingsFor(key) {
+    /* A pair's settings from its Algo or fair window. The settings live
+     * on the ladder: a ladder the trader closed is opened again first,
+     * rather than a toast asking them to find it. */
+    function ladderNode() {
+      return document.querySelector(
+        '.window.ladder[data-pair="' + cssEscape(key) + '"]');
+    }
+    var ladder = ladderNode();
+    if (!ladder) {
+      openPanel(panelId('ladder', key));
+      render();
+      ladder = ladderNode();
+    }
+    if (ladder) { openLadderSettings(ladder, key); return; }
+    var name = (((state.snapshot || {}).pairs || {})[key] || {}).name || key;
+    toast(name + ': its ladder could not be opened - use + to open it');
+  }
+
   function openLadderSettings(node, key) {
     /* THIS ladder's settings, showing what is ACTUALLY IN FORCE.
      *
@@ -5167,10 +5183,7 @@
     node.querySelector('.aw-cog').addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
-      var ladder = document.querySelector(
-        '.ladder[data-pair="' + cssEscape(key) + '"]');
-      if (ladder) { openLadderSettings(ladder, key); }
-      else { toast('open the ' + key + ' ladder to reach its settings'); }
+      settingsFor(key);
     });
     node.querySelector('.aw-bt-run').addEventListener('click', function (e) {
       e.preventDefault();

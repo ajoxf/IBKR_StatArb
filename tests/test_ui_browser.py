@@ -8201,3 +8201,24 @@ def test_a_compact_ladder_can_be_stretched_from_its_corner(page):
         if node.count():
             node.first.locator('.compact-btn').dispatch_event('click')
         page.click('#tidy', modifiers=['Shift'])
+
+
+def test_the_algo_gear_reopens_a_closed_ladder_with_its_settings(page):
+    """With the ladder closed, the Algo window's gear said 'open the
+    <conIds> ladder to reach its settings'. It opens the ladder again and
+    its settings at once. The control: the closed ladder is really gone
+    first."""
+    open_ladder(page)
+    try:
+        _ladder_with_algo(page, 'SIGNALS')
+        page.wait_for_selector('.window.algowin', timeout=WAIT)
+        page.locator('.window.ladder .titlebar .close').first.click()
+        page.wait_for_function(
+            "() => !document.querySelector('.window.ladder')", timeout=WAIT)
+        page.locator('.window.algowin .aw-cog').first.click()
+        page.wait_for_selector('.window.ladder .ladder-settings:not([hidden])',
+                               timeout=WAIT)
+        assert page.text_content('.window.ladder .ls-pair') == 'Gold basis'
+        page.locator('.window.ladder .ls-close').first.click()
+    finally:
+        _algo_off(page)
