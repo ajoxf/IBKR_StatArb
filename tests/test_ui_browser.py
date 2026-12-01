@@ -8166,3 +8166,38 @@ def test_with_charts_the_desk_scrolls_sideways_instead_of_squeezing(page):
             page.locator('.ladder[data-pair="%s"] .chart-btn' % key).click()
         _algo_off(page)
         page.click('#tidy', modifiers=['Shift'])
+
+
+def test_a_compact_ladder_can_be_stretched_from_its_corner(page):
+    """Folded, the ladder fitted its content and ignored its corner grip
+    - it could not be made taller or shorter. A height dragged now holds
+    through the redraws. The control: folding again fits the content."""
+    open_ladder(page)
+    ladder = page.locator('.window.ladder').first
+    try:
+        ladder.locator('.compact-btn').dispatch_event('click')
+        page.wait_for_selector('.window.ladder.compact', timeout=WAIT)
+        page.wait_for_timeout(200)
+        before = ladder.bounding_box()
+        grip = ladder.locator('.grip').bounding_box()
+        x, y = grip['x'] + grip['width'] / 2, grip['y'] + grip['height'] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + 60, steps=4)
+        page.mouse.move(x, y + 150, steps=6)
+        page.mouse.up()
+        page.wait_for_timeout(700)                 # several redraws
+        after = ladder.bounding_box()
+        assert after['height'] >= before['height'] + 120, (before, after)
+        # CONTROL: unfold and fold again - it fits its content once more.
+        ladder.locator('.compact-btn').dispatch_event('click')
+        page.wait_for_timeout(200)
+        ladder.locator('.compact-btn').dispatch_event('click')
+        page.wait_for_timeout(300)
+        assert ladder.bounding_box()['height'] <= before['height'] + 4
+    finally:
+        page.evaluate("() => localStorage.removeItem('ibtrader.compact.v1')")
+        node = page.locator('.window.ladder.compact')
+        if node.count():
+            node.first.locator('.compact-btn').dispatch_event('click')
+        page.click('#tidy', modifiers=['Shift'])

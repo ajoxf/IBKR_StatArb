@@ -3337,6 +3337,18 @@
 
   function applyCompact(node, key) {
     var on = !!state.compact[key];
+    if (on !== node.classList.contains('compact')) {
+      // Folding or unfolding: the height it had belongs to the other
+      // shape. Let it fit its content; a height dragged after this is
+      // kept.
+      node.style.height = '';
+      var id = panelIdOf(node);
+      if (layout[id] && layout[id].h) {
+        layout[id] = Object.assign({}, layout[id]);
+        delete layout[id].h;
+        writeLayout();
+      }
+    }
     node.classList.toggle('compact', on);
     var button = node.querySelector('.compact-btn');
     if (button) {

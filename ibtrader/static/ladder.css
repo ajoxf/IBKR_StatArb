@@ -1985,8 +1985,10 @@ td.bid.ticked, td.ask.ticked { animation: size-tick 320ms ease-out; }
 /* COMPACT: the spread figures on top, the legs' books below, nothing
  * between - the price ladder and the order controls are hidden. */
 .window.ladder.compact {
+  /* Fits its content when folded; a height dragged from the corner (or
+   * given by Tidy) is kept - the window can be stretched or shortened. */
   min-height: 0 !important;
-  height: auto !important;
+  height: auto;
 }
 .window.ladder.compact .body,
 .window.ladder.compact .algo-lock { display: none !important; }
