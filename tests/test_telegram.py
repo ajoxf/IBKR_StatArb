@@ -1383,3 +1383,45 @@ def test_a_long_dashboard_goes_as_several_messages_not_none():
     api.calls.clear()
     bot.send(1, 'short', None)                               # CONTROL
     assert len([1 for m, p in api.calls if m == 'sendMessage']) == 1
+
+
+def test_status_asks_which_pair_then_shows_that_one_and_remembers(bot):
+    """One pair at a time: with several pairs, /status asks which one,
+    shows that pair alone, and the next /status goes straight to it.
+    'All pairs' brings every one back. The control: with one pair there
+    is nothing to ask."""
+    second = dict(row(), name='Gas')
+    bot.desk.snapshot['pairs']['GAS|KEY'] = second
+    say(bot, '/status')
+    assert 'Which pair?' in bot.api.texts()[-1]
+    assert set(bot.api.buttons()) >= {'Oil', 'Gas', 'All pairs'}
+    press(bot, 'Gas')
+    text = bot.api.texts()[-1]
+    assert '<b>Gas</b>' in text and '<b>Oil</b>' not in text
+    assert 'Other pair' in bot.api.buttons()
+    say(bot, '/status')                        # remembered
+    text = bot.api.texts()[-1]
+    assert '<b>Gas</b>' in text and '<b>Oil</b>' not in text
+    press(bot, 'Other pair')
+    press(bot, 'All pairs')
+    text = bot.api.texts()[-1]
+    assert '<b>Gas</b>' in text and '<b>Oil</b>' in text
+
+
+def test_CONTROL_one_pair_needs_no_question(bot):
+    say(bot, '/status')
+    text = bot.api.texts()[-1]
+    assert 'Which pair?' not in text and '<b>Oil</b>' in text
+
+
+def test_settings_of_the_focused_pair_keep_their_number_for_set(bot):
+    """/settings shows the focused pair only - under its number in the
+    FULL list, the number /set takes. Numbered 1 when it is second would
+    send a /set to the other pair."""
+    bot.desk.snapshot['pairs']['ZZZ|KEY'] = dict(row(), name='Gas')
+    say(bot, '/status')
+    press(bot, 'Gas')
+    say(bot, '/settings')
+    sent = [t for t in bot.api.texts() if 'SETTINGS' in t]
+    assert sent and '2. Gas' in sent[-1]
+    assert not any('1. Oil' in t for t in sent[-1:])

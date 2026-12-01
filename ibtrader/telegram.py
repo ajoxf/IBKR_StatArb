@@ -1110,6 +1110,9 @@ class Bot:
         self._waiting = {}          # chat -> (expires, pair key, field)
         self._ignored = set()
         self.alerts_off = set()     # chats that turned alerts off
+        #: The pair each chat is FOCUSED on: /status and /settings show
+        #: that one pair. Chosen from a list; kept until switched.
+        self.focus = {}
         self.watch = AlertWatch(clock)
         self.lock = threading.Lock()
 
@@ -1335,8 +1338,28 @@ class Bot:
         note = snapshot.get('engine_note')
         return state.upper() + (f' - {note}' if note else '')
 
-    def on_dashboard(self, chat, message_id):
+    def on_pick_pair(self, chat, message_id):
+        """Which pair to look at: one button each, and all of them."""
+        _, pairs = self._snapshot()
+        buttons = [[(row.get('name') or key, 'dashboard', (key,))]
+                   for key, row in sorted(pairs.items())]
+        buttons.append([('All pairs', 'dashboard', ('*',)),
+                        ('Main menu', 'main', ())])
+        self.show(chat, message_id, title('STATUS', self.clock()) +
+                  '\nWhich pair? The desk shows that one, and remembers '
+                  'it for /status and /settings.', buttons)
+
+    def on_dashboard(self, chat, message_id, key=None):
         snapshot, pairs = self._snapshot()
+        if key is not None:
+            self.focus[chat] = key
+        key = self.focus.get(chat)
+        if key != '*' and key not in pairs:
+            if len(pairs) > 1:
+                return self.on_pick_pair(chat, message_id)
+            key = next(iter(pairs), '*')
+        if key != '*':
+            pairs = {key: pairs[key]}
         rows = [('Engine', self._engine_plain(snapshot))]
         clock = snapshot.get('broker_clock') or {}
         if clock.get('broker_time'):
@@ -1358,6 +1381,7 @@ class Bot:
         if not pairs:
             parts.append('No ladders are configured.')
         buttons.append([('Refresh', 'dashboard', ()),
+                        ('Other pair', 'pick_pair', ()),
                         ('Main menu', 'main', ())])
         self.show(chat, message_id, '\n\n'.join(parts), buttons)
 
@@ -1772,7 +1796,13 @@ class Bot:
         ladders = self._ladders(pairs)
         if not ladders:
             return self.send(chat, 'No ladders are configured.')
+        focus = self.focus.get(chat)
         for number, (key, row) in enumerate(ladders, 1):
+            # Only the pair this chat is looking at ('All pairs' on
+            # /status lists every one) - keeping its number in the FULL
+            # list, which is the number /set takes.
+            if focus in pairs and key != focus:
+                continue
             saved = self.desk.config_pair(key)
             lines = [title(f'SETTINGS  ·  {number}. '
                            f'{row.get("name") or key}', self.clock()),
