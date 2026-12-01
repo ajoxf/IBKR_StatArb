@@ -763,13 +763,19 @@
     }
     // The contract as the trader knows it - local symbol, trading class
     // and multiplier - with IBKR's conId beside it, never the conId alone.
+    // A leg read x k (the crack's HO in $/bbl) is keyed `conId*k`: the
+    // conId is IBKR's, the x k is this desk's quoting, said apart.
+    var parts = String(leg.symbol).split('*');
+    var conId = parts[0];
+    var quoted = parts.length > 1 && Number(parts[1]) !== 1
+      ? ' · <b>quoted ×' + escape(parts[1]) + '</b>' : '';
     var name = meta && meta.local_symbol
       ? '<b>' + escape(meta.local_symbol) + '</b> ' +
         escape(meta.exchange || '') + ' · ' +
-        escape(meta.trading_class || '') + ' · ×' +
-        escape(meta.multiplier) + ' <span class="hint">conId ' +
-        escape(leg.symbol) + '</span>'
-      : 'conId ' + escape(leg.symbol) +
+        escape(meta.trading_class || '') + ' · mult ' +
+        escape(meta.multiplier) + quoted + ' <span class="hint">conId ' +
+        escape(conId) + '</span>'
+      : 'conId ' + escape(conId) + quoted +
         ' <span class="hint">(contract details when IBKR answers)</span>';
     return name + '<div class="hint">prices from ' + detail + '</div>';
   }
