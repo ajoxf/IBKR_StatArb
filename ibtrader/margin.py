@@ -106,7 +106,12 @@ def price(pair, lots_a=None, lots_b=None, today=None, stale_days=None):
         ratio_a, ratio_b = block['ratio']
         units = lots_a / ratio_a if ratio_a else None
         if block['spread_rate'] is None:
-            note = 'the spread rate is not entered'
+            # Priced as Outright until Orient's rate is entered: the
+            # larger margin, so a level is never nearer than it should
+            # be - and never a level priced off nothing.
+            used = OUTRIGHT
+            note = ('the spread rate is not entered — priced as Outright '
+                    '(no spread benefit) until you enter Orient\'s rate')
         elif units is None or abs(units - round(units)) > 1e-9 or \
                 abs(lots_b - units * ratio_b) > 1e-9:
             used = OUTRIGHT
@@ -117,7 +122,9 @@ def price(pair, lots_a=None, lots_b=None, today=None, stale_days=None):
             spread = block['spread_rate'] * units
     elif basis == CREDIT_PCT:
         if block['credit_pct'] is None:
-            note = 'the credit % is not entered'
+            used = OUTRIGHT
+            note = ('the credit % is not entered — priced as Outright (no '
+                    'credit) until you enter Orient\'s %')
         elif outright is not None:
             spread = outright * (1.0 - block['credit_pct'] / 100.0)
     if used == OUTRIGHT:
