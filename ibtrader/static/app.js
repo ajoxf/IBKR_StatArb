@@ -3245,10 +3245,44 @@
     note.title = note.textContent;
   }
 
+  //: Ladders the trader has COMPACTED: the price ladder and the order
+  //: controls hidden, the spread figures and the legs' books kept. A
+  //: screen preference, remembered in this browser.
+  var COMPACT_KEY = 'ibtrader.compact.v1';
+  state.compact = (function () {
+    try { return JSON.parse(window.localStorage.getItem(COMPACT_KEY)) || {}; }
+    catch (e) { return {}; }
+  })();
+
+  function setCompact(key, on) {
+    if (on) { state.compact[key] = true; } else { delete state.compact[key]; }
+    try {
+      window.localStorage.setItem(COMPACT_KEY, JSON.stringify(state.compact));
+    } catch (e) { /* a preference: never in the way */ }
+  }
+
+  function applyCompact(node, key) {
+    var on = !!state.compact[key];
+    node.classList.toggle('compact', on);
+    var button = node.querySelector('.compact-btn');
+    if (button) {
+      button.classList.toggle('on', on);
+      button.innerHTML = on ? '&#9707;' : '&#9644;';
+    }
+  }
+
   function wireLadder(node, key) {
     node.querySelector('.close').addEventListener('click', function () {
       closePanel(panelId('ladder', key));
     });
+    var compact = node.querySelector('.compact-btn');
+    if (compact) {
+      compact.addEventListener('click', function (e) {
+        e.stopPropagation();
+        setCompact(key, !state.compact[key]);
+        applyCompact(node, key);
+      });
+    }
     // The chart: one click opens it, the next closes it.
     node.querySelector('.chart-btn').addEventListener('click', function (e) {
       e.stopPropagation();
@@ -4504,6 +4538,9 @@
   }
 
   function renderLadder(key, row) {
+    var compactNode = document.querySelector(
+      '.window.ladder[data-pair="' + cssEscape(key) + '"]');
+    if (compactNode) { applyCompact(compactNode, key); }
     var node = ladderNode(key);
     var market = row.market || {};
     // The ENGINE holds the lock; the browser only shows it. On the

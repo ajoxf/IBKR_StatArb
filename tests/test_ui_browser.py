@@ -8006,3 +8006,30 @@ def test_a_picked_month_shows_at_once_and_both_picked_runs_the_check(page):
         page.unroute('**/api/contracts*')
         page.unroute('**/api/pair_check*')
         page.evaluate('() => window.NexusPicker.close()')
+
+
+def test_a_ladder_can_be_compacted_to_its_figures_and_legs(page):
+    """Screen room: with the Algo signalling the ladder takes no click, so
+    the trader can fold it to the spread figures on top and each leg's
+    bid / ask below. Remembered across a reload. The control: unfolded,
+    the price ladder is back."""
+    open_ladder(page)
+    ladder = page.locator('.window.ladder').first
+    tall = ladder.bounding_box()['height']
+    ladder.locator('.compact-btn').dispatch_event('click')
+    page.wait_for_function(
+        "() => document.querySelector('.window.ladder').classList"
+        ".contains('compact')", timeout=WAIT)
+    assert not ladder.locator('.body').is_visible()
+    assert ladder.locator('.quotestrip').is_visible()
+    assert ladder.locator('.footer .legs').is_visible()
+    assert ladder.bounding_box()['height'] < tall / 2
+    page.reload()
+    page.wait_for_selector('.window.ladder.compact', timeout=WAIT)
+    # The control: unfold it and the ladder is back.
+    page.locator('.window.ladder .compact-btn').first.dispatch_event('click')
+    page.wait_for_function(
+        "() => !document.querySelector('.window.ladder').classList"
+        ".contains('compact')", timeout=WAIT)
+    assert page.locator('.window.ladder .body').first.is_visible()
+    page.evaluate("() => localStorage.removeItem('ibtrader.compact.v1')")

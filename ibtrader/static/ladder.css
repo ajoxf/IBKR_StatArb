@@ -1974,6 +1974,15 @@ td.bid.ticked, td.ask.ticked { animation: size-tick 320ms ease-out; }
  * against, and a rail that fits by 4px in one place scrolls in the
  * other. `fitLadderFloor` writes the measured number over this. */
 .window.ladder { min-height: 420px; }
+/* COMPACT: the spread figures on top, the legs' books below, nothing
+ * between - the price ladder and the order controls are hidden. */
+.window.ladder.compact {
+  min-height: 0 !important;
+  height: auto !important;
+}
+.window.ladder.compact .body,
+.window.ladder.compact .algo-lock { display: none !important; }
+.window.ladder .compact-btn.on { background: #2563eb; color: #fff; }
 
 /* The Algo LIVE, said in the title bar. It changes who may trade this
  * ladder, so it is not something to discover by opening a panel. */
