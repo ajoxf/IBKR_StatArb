@@ -10834,6 +10834,10 @@ function anHeld(seconds) {
 
   var pollTimer = null;
   var pollBusy = false;
+  //: When the last poll was asked for, by the page's own clock.
+  var polledAt = 0;
+  //: How long without a poll before the watchdog starts them again.
+  var POLL_STALL_MS = MAX_WAIT_MS + 2000;
 
   function schedulePoll(ms) {
     if (pollTimer) { window.clearTimeout(pollTimer); }
@@ -10851,6 +10855,7 @@ function anHeld(seconds) {
   function poll() {
     if (pollBusy) { return; }
     pollBusy = true;
+    polledAt = performance.now();
     var began = performance.now();
     var hidden = document.hidden;
     fetch('/api/status', { cache: 'no-store' })
@@ -11175,6 +11180,16 @@ function anHeld(seconds) {
       if (e.shiftKey) { tidyWindows(); render(); } else { tileWindows(); }
     });
     poll();
+    // The polls are a chain of timeouts, one scheduled as the last one
+    // finishes: a single timeout lost - delayed or dropped by anything
+    // that touches the page's timers - and the screen never asks again,
+    // frozen on its last prices with nothing saying so. A separate,
+    // repeating timer starts the chain again if it has gone quiet.
+    window.setInterval(function () {
+      if (!pollBusy && performance.now() - polledAt > POLL_STALL_MS) {
+        schedulePoll(0);
+      }
+    }, 1000);
     // Coming back to the tab draws at once instead of waiting out the
     // slow hidden-tab poll.
     document.addEventListener('visibilitychange', function () {
@@ -11215,6 +11230,7 @@ function anHeld(seconds) {
     showFairWindow: showFairWindow, setAlgo: setAlgo,
     calcPosition: calcPosition,
     toastOutcome: toastOutcome, nextWait: nextWait, REFRESH_MS: REFRESH_MS,
+    POLL_STALL_MS: POLL_STALL_MS,
     renderLadder: renderLadder, tileRight: tileRight, planRight: planRight,
     TILE_CHART_MIN_H: TILE_CHART_MIN_H
   };

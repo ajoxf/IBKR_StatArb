@@ -6551,9 +6551,14 @@ def test_an_error_toast_is_given_a_timer_so_refusals_stop_stacking(page):
     page.evaluate("""() => {
         window.__delays = [];
         window.__realTimeout = window.setTimeout;
+        // Recorded, and passed through at the delay asked for. Every
+        // timer used to be pushed out to 999999 ms, the page's own
+        // included: the status poll or the layout save scheduled in
+        // that moment then did not run for 17 minutes, and every
+        // browser test after this one failed waiting for it.
         window.setTimeout = function (fn, ms) {
             window.__delays.push(ms);
-            return window.__realTimeout(fn, 999999);
+            return window.__realTimeout.apply(window, arguments);
         };
     }""")
     try:
@@ -7236,8 +7241,18 @@ def _close_algo_window(page, deleted):
     publisher.algo = 'ALGO'
     publisher.algo_block = _algo_block()
     try:
+        page.evaluate("""() => { const T = window.MT5Trader;
+            const key = Object.keys(T.state.snapshot.pairs)[0];
+            delete T.state.closed[T.panelId('algo', key)]; }""")
         publisher.publish()
-        page.wait_for_selector('.window.algowin', timeout=WAIT)
+        # THIS publish's Algo, not a window the last test left behind
+        # on its way out.
+        page.wait_for_function(
+            "() => { const s = window.MT5Trader.state.snapshot;"
+            " const k = Object.keys(s.pairs)[0];"
+            " return s.pairs[k].algo_on &&"
+            " !!document.querySelector('.window.algowin .close'); }",
+            timeout=WAIT)
         before = command_count(page)
         still_open = page.evaluate("""(deleted) => {
             const T = window.MT5Trader, state = T.state;
@@ -8212,6 +8227,116 @@ def test_a_picked_month_shows_at_once_and_both_picked_runs_the_check(page):
         page.evaluate('() => window.NexusPicker.close()')
 
 
+def _picker_with_check(page, legs, flipped=False):
+    """The picker with both legs picked and the check answered with
+    `legs` (CL as leg A, RB as leg B, quoted x42 - the crack): returns
+    once the check is drawn. The caller closes the picker."""
+    import json as _json
+
+    def catalogue(route):
+        q = route.request.url.split('q=')[-1].upper()
+        route.fulfill(status=200, content_type='application/json',
+                      body=_json.dumps({'ok': True, 'products': [
+                          {'code': q, 'name': q + ' future',
+                           'exchange': 'NYMEX', 'ib_symbol': q}]}))
+
+    def contracts(route):
+        symbol = route.request.url.split('symbol=')[-1].split('&')[0]
+        route.fulfill(status=200, content_type='application/json',
+                      body=_json.dumps({'ok': True, 'product': {},
+                                        'months': _picker_months(
+                                            symbol, 300000000)}))
+    chosen = {'lots_a': 1, 'lots_b': 1, 'label': '1 : 1',
+              'effective_beta': 1000.0 / 42000.0}
+
+    def check(route):
+        route.fulfill(status=200, content_type='application/json',
+                      body=_json.dumps({
+                          'ok': True, 'passes': True, 'checks': [],
+                          'refusals': [], 'legs': legs, 'stats': {},
+                          'ratios': [dict(chosen, market=True, error=0,
+                                          hedge_error_money=None)],
+                          'chosen': chosen,
+                          'market': {'name': 'RBOB crack',
+                                     'flipped': flipped, 'say': 'test'},
+                          'quote_scale': {'a': 1, 'b': 42,
+                                          'unit': '$/bbl'},
+                          'worth': {}}))
+    page.route('**/api/catalogue*', catalogue)
+    page.route('**/api/contracts*', contracts)
+    page.route('**/api/pair_check*', check)
+    page.evaluate('() => window.NexusPicker.open()')
+    for leg, symbol in (('a', 'CL'), ('b', 'RB')):
+        box = f'#picker .picker-leg[data-leg="{leg}"]'
+        page.fill(box + ' .picker-q', symbol)
+        page.click(box + ' .picker-product', timeout=WAIT)
+        page.wait_for_selector(box + ' .picker-month', timeout=WAIT)
+        page.locator(box + ' .picker-month').nth(0).click()
+    page.wait_for_selector('#picker .picker-now', timeout=WAIT)
+
+
+def _close_picker(page):
+    page.unroute('**/api/catalogue*')
+    page.unroute('**/api/contracts*')
+    page.unroute('**/api/pair_check*')
+    page.evaluate('() => window.NexusPicker.close()')
+
+
+_CL = {'local_symbol': 'CLG7', 'con_id': 304037415, 'contract_size': 1000,
+       'multiplier': 1000, 'bid': 87.50, 'ask': 87.51,
+       'feed': {'state': 'LIVE', 'text': 'LIVE'}}
+_RB = {'local_symbol': 'RBG7', 'con_id': 400000001, 'contract_size': 42000,
+       'multiplier': 42000, 'bid': 2.6000, 'ask': 2.6010,
+       'feed': {'state': 'LIVE', 'text': 'LIVE'}}
+
+
+def test_the_pair_check_shows_each_legs_price_and_the_spread_now(page):
+    """To see the right months were picked before saving: each leg's bid
+    / ask from IBKR, and the spread as its ladder will read it - here the
+    crack, 42 x RB - CL - to lay beside TT."""
+    _picker_with_check(page, {'a': _CL, 'b': _RB})
+    try:
+        rows = page.locator('#picker .picker-bidask')
+        assert rows.nth(0).text_content() == '87.5 / 87.51'
+        assert rows.nth(1).text_content() == '2.6 / 2.601'
+        now = page.text_content('#picker .picker-now')
+        # sell: 42 x 2.6000 - 87.51 = 21.69; buy: 42 x 2.6010 - 87.50
+        # = 21.742; mid 21.716.
+        assert '21.7160 mid' in now, now
+        assert 'sell 21.6900 / buy 21.7420' in now, now
+        assert 'β 1.0000' in now, now
+        assert 'other way round' not in now
+        # A scale typed in moves the line with it: x1 is IBKR's own
+        # price, RB - beta x CL with beta = 1/42.
+        page.fill('#picker .picker-scale-b', '1')
+        now = page.text_content('#picker .picker-now')
+        assert '0.5170 mid' in now, now          # 21.716 / 42
+    finally:
+        _close_picker(page)
+
+
+def test_CONTROL_a_leg_with_no_price_shows_no_spread_and_says_why(page):
+    _picker_with_check(page, {'a': dict(_CL, bid=None, ask=None),
+                              'b': _RB}, flipped=True)
+    try:
+        assert page.locator('#picker .picker-bidask').nth(0) \
+            .text_content() == 'no price'
+        now = page.text_content('#picker .picker-now')
+        assert 'leg A has no price from IBKR' in now, now
+        assert 'mid' not in now
+    finally:
+        _close_picker(page)
+
+
+def test_legs_picked_the_wrong_way_round_say_the_markets_sign(page):
+    _picker_with_check(page, {'a': _CL, 'b': _RB}, flipped=True)
+    try:
+        now = page.text_content('#picker .picker-now')
+        assert 'other way round (≈ -21.7160)' in now, now
+    finally:
+        _close_picker(page)
+
+
 def test_a_ladder_can_be_compacted_to_its_figures_and_legs(page):
     """Screen room: with the Algo signalling the ladder takes no click, so
     the trader can fold it to the spread figures on top and each leg's
@@ -8668,6 +8793,39 @@ def test_a_size_that_moves_flashes_without_forcing_a_layout(page):
     }""")
     assert seen['ticked'], f'the size moved and did not flash: {seen}'
     assert seen['reads'] == 0, f'the flash forced a layout: {seen}'
+
+
+def test_a_lost_poll_timer_does_not_stop_the_screen_for_good(page):
+    """The polls are a chain of timeouts. One timeout lost - here every
+    timeout is swallowed for 1.5 s, as a test that stubbed setTimeout
+    once did to the whole browser suite - and the screen never polled
+    again. A repeating watchdog starts the chain again."""
+    open_ladder(page)
+    stall = page.evaluate('window.MT5Trader.POLL_STALL_MS')
+    seen = page.evaluate("""(stall) => new Promise(done => {
+        const real = window.__realFetch || window.fetch;
+        window.__realFetch = real;
+        let polls = 0;
+        window.fetch = function (url, opts) {
+            if (String(url).indexOf('/api/status') >= 0) { polls += 1; }
+            return real.apply(this, arguments);
+        };
+        const realTimeout = window.setTimeout;
+        window.setTimeout = function () { return 0; };   // lost
+        realTimeout(() => {
+            const during = polls;
+            window.setTimeout = realTimeout;
+            realTimeout(() => {
+                window.fetch = real;
+                done({during: during, after: polls - during});
+            }, stall + 2500);
+        }, 1500);
+    })""", stall)
+    # CONTROL: with the timers swallowed the chain really was cut (one
+    # poll at most, already in flight when they went).
+    assert seen['during'] <= 1, seen
+    # ...and the watchdog started it again once timers work.
+    assert seen['after'] >= 2, seen
 
 
 def test_a_slow_redraw_makes_the_next_poll_wait_longer(page):

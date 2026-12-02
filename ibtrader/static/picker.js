@@ -125,6 +125,13 @@
   var searchTimer = {};
 
   function onInput(e) {
+    if (e.target.closest('.picker-scale-a, .picker-scale-b')) {
+      // Kept across a redraw (a ratio picked after a scale was typed),
+      // and the spread line follows it as it is typed.
+      local.scales = {a: scaleOf('a'), b: scaleOf('b'),
+                      unit: ((local.check || {}).quote_scale || {}).unit};
+      return renderSpreadNow();
+    }
     var input = e.target.closest('.picker-q');
     if (!input) { return; }
     var leg = input.closest('.picker-leg').dataset.leg;
@@ -233,6 +240,7 @@
       else {
         local.check = body;
         local.choice = body.chosen || null;
+        local.scales = null;            // the new pair's own quoting
       }
       renderCheck();
     });
@@ -247,6 +255,63 @@
     }).join('');
   }
 
+  function price(x) {
+    /* A price as IBKR gave it: up to 7 significant figures, nothing
+     * rounded away that TT would show. */
+    if (x === null || x === undefined || x !== x) { return DASH; }
+    return String(Number(Number(x).toPrecision(7)));
+  }
+
+  function bidAsk(leg) {
+    if (!leg || !leg.bid || !leg.ask) {
+      return '<span class="down">no price</span>';
+    }
+    return price(leg.bid) + ' / ' + price(leg.ask);
+  }
+
+  function spreadNow() {
+    /* The spread this pair would read NOW, the way its ladder reads it:
+     * B x scale - beta x A x scale, from IBKR's live bid / ask, at the
+     * chosen ratio. Shown to compare with TT before saving: a wrong
+     * month or a leg the wrong way round is a number that does not
+     * match. Selling the spread sells B at its bid and buys A at its
+     * ask; buying it pays B's ask and sells A at its bid. */
+    var check = local.check || {};
+    var a = (check.legs || {}).a || {}, b = (check.legs || {}).b || {};
+    var choice = local.choice;
+    var sa = scaleOf('a'), sb = scaleOf('b');
+    var head = '<b>Spread now</b> ' + esc(b.local_symbol || 'B') +
+      (sb !== 1 ? ' &times; ' + sb : '') + ' &minus; β &times; ' +
+      esc(a.local_symbol || 'A') + (sa !== 1 ? ' &times; ' + sa : '');
+    if (!choice || !choice.effective_beta) {
+      return head + ': ' + DASH + ' — pick a ratio';
+    }
+    if (!a.bid || !a.ask || !b.bid || !b.ask) {
+      return head + ': ' + DASH + ' — ' + (!a.bid || !a.ask
+        ? 'leg A' : 'leg B') + ' has no price from IBKR';
+    }
+    // The ratio's beta is in IBKR's own prices; quoted with scales it
+    // is beta x sB / sA (each leg's size is divided by its scale).
+    var beta = choice.effective_beta * sb / sa;
+    var sell = sb * b.bid - beta * sa * a.ask;
+    var buy = sb * b.ask - beta * sa * a.bid;
+    var mid = (sell + buy) / 2;
+    var digits = 4;
+    var say = head + ' (β ' + num(beta, 4) + '): <b>' + num(mid, digits) +
+      '</b> mid · sell ' + num(sell, digits) + ' / buy ' +
+      num(buy, digits) + ' — check it against TT before saving.';
+    if (check.market && check.market.flipped) {
+      say += ' <span class="down">The market quotes this the other way ' +
+        'round (≈ ' + num(-mid, digits) + ').</span>';
+    }
+    return say;
+  }
+
+  function renderSpreadNow() {
+    var line = node().querySelector('.picker-now');
+    if (line) { line.innerHTML = spreadNow(); }
+  }
+
   function legRow(label, leg) {
     leg = leg || {};
     var feed = leg.feed || {};
@@ -255,7 +320,8 @@
       '</td><td>' + esc(leg.trading_class) + '</td><td>' +
       esc(leg.multiplier) + '</td><td>' + esc(leg.tick_words) + '</td><td>' +
       esc(leg.currency) + '</td><td>' + esc(leg.last_trade_date) + ' (' +
-      num(leg.days_left) + 'd)</td><td class="' + (feed.state === 'LIVE'
+      num(leg.days_left) + 'd)</td><td class="picker-bidask">' +
+      bidAsk(leg) + '</td><td class="' + (feed.state === 'LIVE'
         ? 'up' : 'down') + '">' + esc(feed.text || feed.state || DASH) +
       '</td></tr>';
   }
@@ -287,7 +353,7 @@
     var html = '<h3>Pair check</h3><table class="picker-table"><thead><tr>' +
       '<th></th><th>Contract</th><th>conId</th><th>Exchange</th>' +
       '<th>Class</th><th>Mult</th><th>Tick</th><th>Ccy</th><th>Expiry</th>' +
-      '<th>Market data</th></tr></thead><tbody>' +
+      '<th>Bid / Ask</th><th>Market data</th></tr></thead><tbody>' +
       legRow('A', legs.a) + legRow('B', legs.b) + '</tbody></table>';
     html += '<table class="picker-table"><tbody>' + checkRows(check) +
       '</tbody></table>';
@@ -335,7 +401,7 @@
     // How the spread is QUOTED: each leg's price x a scale (the crack:
     // HO x 42, so the ladder reads 42 x HO - CL in $/bbl). The money is
     // the same; only the number on the screen changes.
-    var qs = check.quote_scale || {a: 1, b: 1};
+    var qs = local.scales || check.quote_scale || {a: 1, b: 1};
     var legA = (check.legs || {}).a || {}, legB = (check.legs || {}).b || {};
     html += '<div class="note picker-quote"><b>Quoted as</b> ' +
       '<label>leg B ' + esc(legB.local_symbol || 'B') + ' &times; ' +
@@ -348,6 +414,7 @@
         '') + '. 1 is IBKR\u2019s own price. A scale changes the number ' +
       'on the ladder, never the money; TT orders and TT fills stay in ' +
       'TT\u2019s own prices.</div>';
+    html += '<div class="note picker-now"></div>';
     var worth = check.worth || {};
     html += '<div class="note ' + (worth.clears === false ? 'mismatch' : '') +
       '"><b>Is it worth trading?</b> ' + esc(worth.say || DASH) + '</div>';
@@ -359,6 +426,7 @@
         'pair’s settings.</div>';
     }
     box.innerHTML = html;
+    renderSpreadNow();
     var refusals = check.refusals || [];
     save.disabled = !!refusals.length || !local.choice;
     why.textContent = refusals.length ? 'Cannot be saved: ' +
