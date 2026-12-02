@@ -82,7 +82,7 @@ LIQUIDITY_MONTHS = 8
 #: request of 15-minute bars timed out again and again on a live Gateway
 #: (IBKR's own guideline for bars under 30 minutes is a week a request).
 #: (largest bar in minutes, days a request)
-HISTORY_CHUNKS = ((30, 7), (240, 30))
+HISTORY_CHUNKS = ((1, 1), (5, 3), (30, 7), (240, 30))
 
 BAR_SIZES = {1: '1 min', 2: '2 mins', 3: '3 mins', 5: '5 mins',
              10: '10 mins', 15: '15 mins', 20: '20 mins', 30: '30 mins',

@@ -199,6 +199,46 @@ def rows_for(trades):
     return out
 
 
+def leg_bars(coordinator, pair, start_epoch, tf_min):
+    """Each leg's own candle closes from IBKR over the replay, as the
+    desk reads them (a quoted leg x its scale) - {time: close}."""
+    days = max(1, int((time.time() - start_epoch) // 86400) + 2)
+    count = int(days * 1440 / tf_min) + 50
+    out = {}
+    for name, account, symbol in (('a', pair.account_a, pair.symbol_a),
+                                  ('b', pair.account_b, pair.symbol_b)):
+        leg = coordinator.legs.get(account)
+        bars = leg.rates(symbol, tf_min, count) if leg else None
+        out[name] = {int(b['time']): b['close'] for b in bars or ()}
+    return out
+
+
+def write_candles(path, pair, answer, bars):
+    beta = float(pair.hedge_ratio)
+    with open(path, 'w', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        writer.writerow(['candle opens (CT)', 'leg A close', 'leg B close',
+                         'B - beta x A', 'spread the replay used',
+                         'trade'])
+        opened = {int(t['opened_at']): f"enter {t['side']}"
+                  for t in answer['trades'] if t.get('opened_at')}
+        closed = {int(t['closed_at']): f"exit ({t.get('reason')})"
+                  for t in answer['trades'] if t.get('closed_at')}
+        for at, spread in answer.get('candles') or ():
+            key = int(at)
+            a = (bars.get('a') or {}).get(key)
+            b = (bars.get('b') or {}).get(key)
+            own = None if a is None or b is None else b - beta * a
+            note = ' '.join(x for x in (opened.get(key + 900),
+                                        closed.get(key + 900)) if x)
+            writer.writerow([
+                datetime.datetime.fromtimestamp(at, CT).strftime(
+                    '%Y-%m-%d %H:%M'),
+                '' if a is None else f'{a:.6g}',
+                '' if b is None else f'{b:.6g}',
+                '' if own is None else f'{own:.4f}', f'{spread:.4f}', note])
+
+
 def write_csv(path, trades):
     rows = rows_for(trades)
     with open(path, 'w', newline='', encoding='utf-8') as f:
@@ -374,6 +414,8 @@ def main():
         print(f'Replaying "{pair.name}" {start} -> {end or "now"} CT...')
         with_stop = run(coordinator, pair, start, end, overrides)
         saved = run(coordinator, pair, start, end) if overrides else None
+        legs_bars = leg_bars(coordinator, pair, with_stop['window']['from']
+                             - 86400, saved_params['timeframe_min'])
     finally:
         for leg in legs.values():
             leg.close()
@@ -441,6 +483,12 @@ def main():
           'candles)'.format(**params))
     print(f"Stop / target used: {with_stop.get('levels')}")
     print()
+    # THE CANDLES the replay read - each leg's close and the spread, on
+    # the exchange's clock - to lay beside a chart candle by candle.
+    candles_path = os.path.join(args.out, stem + '_candles.csv')
+    write_candles(candles_path, pair, with_stop, legs_bars)
+    print(f'Candles:       {candles_path}  (compare the spread with your '
+          f'chart, candle by candle)')
     print(f'Trader report: {trader_path}')
     print(f'Trade list:    {html_path}')
     print(f'CSV:           {csv_path}')

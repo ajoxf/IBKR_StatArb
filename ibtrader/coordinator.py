@@ -2341,6 +2341,7 @@ class Coordinator:
         backtest.excursions(result['trades'], rows, k, qty)
         answer = {'ok': True, 'pair': pair_key, 'days': days,
                   'width': width, 'levels': levels, 'k': k, 'qty': qty,
+                  'candles': [(float(b), float(c)) for b, c in rows],
                   **result}
         if window is not None:
             answer['window'] = {'from': window[0], 'to': window[1],
