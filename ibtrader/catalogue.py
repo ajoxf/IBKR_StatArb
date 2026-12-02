@@ -25,7 +25,7 @@ number.
 
 #: Product groups, in the order the picker lists them.
 GROUPS = ('Metals', 'Energy', 'Grains', 'Rates', 'Equity indices', 'FX',
-          'Softs')
+          'Softs', 'Livestock')
 
 #: code, ib_symbol, exchange (where to ask IBKR first), name, group,
 #: active months (letters; None = every month), searchable words.
@@ -106,6 +106,26 @@ PRODUCTS = [
     # before ICE's first notice day. Thinly traded - check TT's book.
     ('KT', 'KT', 'NYMEX', 'Coffee (NYMEX, cash-settled)', 'Softs', 'HKNUZ',
      'coffee arabica nymex kt cash'),
+    # --- added later, so listed last (earlier products keep their
+    # places) ------------------------------------------------------------
+    # KC hard red winter wheat: the protein wheat, against Chicago's soft
+    # red winter (ZW). On CBOT; IBKR's symbol is KE.
+    ('KE', 'KE', 'CBOT', 'KC Hard Red Winter Wheat', 'Grains', 'HKNUZ',
+     'wheat hrw kansas kc hard red winter protein'),
+    # Livestock (CME), cents a pound. Feeder cattle and lean hogs are
+    # CASH-SETTLED on CME's indices; live cattle is delivered.
+    ('LE', 'LE', 'CME', 'Live Cattle', 'Livestock', 'GJMQVZ',
+     'live cattle beef'),
+    ('GF', 'GF', 'CME', 'Feeder Cattle (cash-settled)', 'Livestock',
+     'FHJKQUVX', 'feeder cattle beef'),
+    ('HE', 'HE', 'CME', 'Lean Hogs (cash-settled)', 'Livestock',
+     'GJKMNQVZ', 'lean hogs pork pigs'),
+    # Base metals beyond copper: COMEX aluminium, 25 t in $/t, and the
+    # micro copper (2,500 lb - a tenth of HG).
+    ('ALI', 'ALI', 'COMEX', 'Aluminum (COMEX)', 'Metals', None,
+     'aluminum aluminium base metal'),
+    ('MHG', 'MHG', 'COMEX', 'Micro Copper', 'Metals', 'HKNUZ',
+     'copper micro base metal'),
 ]
 
 #: Spreads CME recognises for a margin benefit - a STARTING table. kind:
@@ -129,6 +149,11 @@ SPREADS = [
     # months - Orient's figure goes in as the spread rate.
     {'legs': ('KC', 'KC'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('KT', 'KT'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('KE', 'KE'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('HG', 'HG'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('LE', 'LE'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('GF', 'GF'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('HE', 'HE'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('GC', 'SI'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     # The cracks are quoted in $/bbl: 42 x HO (or RB, $/gal) - CL. The
     # gallon leg is read x 42 so the ladder shows the market's number.
@@ -165,6 +190,16 @@ SPREADS = [
     {'legs': ('KC', 'KT'), 'kind': 'inter', 'basis': 'OUTRIGHT',
      'ratio': (1, 1), 'market_name': 'ICE coffee - NYMEX coffee, c/lb'},
     {'legs': ('ZC', 'ZW'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    # KC minus Chicago wheat, as the market quotes it: c/bu, 1 : 1 (both
+    # 5,000 bu). Buying it buys the KC (protein) wheat.
+    {'legs': ('ZW', 'KE'), 'kind': 'inter', 'basis': 'CREDIT_PCT',
+     'leg_b': 'KE', 'ratio': (1, 1),
+     'market_name': 'KC - Chicago wheat: KE - ZW, c/bu'},
+    {'legs': ('LE', 'HE'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('LE', 'GF'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    # Copper against aluminium: no recognised credit known - both
+    # outrights unless Orient says otherwise.
+    {'legs': ('HG', 'ALI'), 'kind': 'inter', 'basis': 'OUTRIGHT'},
     {'legs': ('ZS', 'ZM'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZS', 'ZL'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ES', 'NQ'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
@@ -178,7 +213,8 @@ MONTH_CODES = 'FGHJKMNQUVXZ'
 #: A MICRO and the full-size contract it is a tenth (or a fifth) of.
 #: Saved as the hedge for its own full-size leg, a pair is mis-sized by
 #: that much - the Pair check says so.
-MICROS = {'MGC': 'GC', 'SIL': 'SI', 'MCL': 'CL', 'MES': 'ES', 'MNQ': 'NQ'}
+MICROS = {'MGC': 'GC', 'SIL': 'SI', 'MCL': 'CL', 'MES': 'ES', 'MNQ': 'NQ',
+          'MHG': 'HG'}
 
 
 def full_size_of(code):

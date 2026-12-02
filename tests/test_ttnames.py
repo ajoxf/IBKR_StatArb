@@ -138,3 +138,34 @@ def test_a_coffee_calendar_fills_from_its_tt_name(client):
     assert body['b']['contract_month'] == front     # front month bought
     assert body['a']['contract_month'] == back
     assert body['b']['code'] == body['a']['code'] == 'KC'
+
+
+@pytest.mark.parametrize('query, code, exchange', [
+    ('kansas', 'KE', 'CBOT'), ('live cattle', 'LE', 'CME'),
+    ('feeder', 'GF', 'CME'), ('hogs', 'HE', 'CME'),
+    ('aluminum', 'ALI', 'COMEX'), ('micro copper', 'MHG', 'COMEX')])
+def test_wheat_livestock_and_base_metals_are_in_the_picker(
+        client, query, code, exchange):
+    found = {p['code']: p for p in client.get(
+        '/api/catalogue?q=' + query).get_json()['products']}
+    assert found[code]['exchange'] == exchange
+    body = client.get('/api/contracts?symbol=' + code).get_json()
+    assert body['ok'] and body['months'], body
+
+
+def test_kc_minus_chicago_wheat_puts_kc_on_the_bought_leg(client):
+    from ibtrader import catalogue
+    row = catalogue.recognised_spread('KE', 'ZW')
+    assert row['leg_b'] == 'KE' and row['ratio'] == (1, 1)
+    month = months_of(client.feed, 'KE')[0]
+    body = client.get('/api/tt_spread?q=KE ' + label(month) + ' - ZW ' +
+                      label(month)).get_json()
+    assert body['ok'], body
+    assert body['b']['code'] == 'KE' and body['a']['code'] == 'ZW'
+
+
+def test_micro_copper_is_known_as_a_tenth_of_hg():
+    from ibtrader import catalogue
+    assert catalogue.full_size_of('MHG') == 'HG'
+    # CONTROL: the full size is its own.
+    assert catalogue.full_size_of('HG') == 'HG'
