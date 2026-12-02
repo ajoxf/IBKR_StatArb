@@ -105,11 +105,21 @@ def held(seconds):
     return f'{h}h {m}m' if h else (f'{m}m {s % 60}s' if m else f'{s}s')
 
 
+#: The zone a trade's times are shown in: None is this PC's own clock
+#: (the desk's reports); the backtest report sets the exchange's (CT),
+#: so its trades are found on a chart at the same time.
+DISPLAY_ZONE = None
+
+
 def clock(at, with_date=True):
     if not at:
         return DASH
-    t = time.localtime(at)
-    return time.strftime('%d %b %H:%M' if with_date else '%H:%M', t)
+    fmt = '%d %b %H:%M' if with_date else '%H:%M'
+    if DISPLAY_ZONE is not None:
+        import datetime
+        return datetime.datetime.fromtimestamp(at, DISPLAY_ZONE).strftime(
+            fmt) + ' CT'
+    return time.strftime(fmt, time.localtime(at))
 
 
 def size(value):
@@ -764,7 +774,7 @@ for the colours.</span></div>
 <main>
 <header class="head">
   <div class="brand">{logo}<div><div class="desk">{_e(desk_name)}</div>
-  <h1>Trading Report</h1><div class="sub">ETH vs BTC spread desk · IBKR</div></div></div>
+  <h1>Trading Report</h1><div class="sub">CME futures spread desk · IBKR prices, trades placed in TT</div></div></div>
   <div class="meta">{meta_html}</div>
 </header>
 {testing}<section class="tiles">{tiles}</section>

@@ -238,6 +238,43 @@ def _reason_kind(reason):
     return re.sub(r'[-+]?\d[\d.,:]*', '#', reason or '?').strip()
 
 
+def excursions(trades, rows, k=None, quantity=1.0):
+    """Each trade's MAE and MFE: the furthest the spread went AGAINST it
+    and FOR it between its entry and its exit, in points and (with `k`)
+    in money - on the candle closes the replay sees, so a move inside a
+    candle is not counted. Adds 'mae_points', 'mfe_points', 'mae',
+    'mfe' and 'duration_sec' to each trade; returns them."""
+    closes = sorted((float(b), float(c)) for b, c in rows or ()
+                    if c is not None)
+    for t in trades:
+        start = t.get('opened_at')
+        end = t.get('closed_at')
+        if start is None or t.get('entry') is None:
+            continue
+        stop = end if end is not None else (closes[-1][0] if closes
+                                            else start)
+        sign = 1.0 if t['side'] == 'BUY' else -1.0
+        path = [(b, sign * (c - t['entry'])) for b, c in closes
+                if start <= b <= stop]
+        if t.get('exit') is not None:
+            path.append((end if end is not None else stop,
+                         sign * (t['exit'] - t['entry'])))
+        if not path:
+            path = [(start, 0.0)]
+        best = max(path, key=lambda p: p[1])
+        worst = min(path, key=lambda p: p[1])
+        t['mfe_points'] = max(0.0, best[1])
+        t['mae_points'] = min(0.0, worst[1])
+        # Minutes from the entry to each extreme, as the desk records them.
+        t['mfe_min'] = round((best[0] - start) / 60.0, 1)
+        t['mae_min'] = round((worst[0] - start) / 60.0, 1)
+        money = None if not k else float(k) * float(quantity or 1.0)
+        t['mfe'] = None if money is None else t['mfe_points'] * money
+        t['mae'] = None if money is None else t['mae_points'] * money
+        t['duration_sec'] = None if end is None else end - start
+    return trades
+
+
 def summarise(trades, rows, tf):
     closed = [t for t in trades if t['pnl'] is not None]
     wins = [t for t in closed if t['pnl'] > 0]

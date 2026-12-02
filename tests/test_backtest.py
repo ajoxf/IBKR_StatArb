@@ -366,3 +366,87 @@ def test_CONTROL_a_bad_window_is_refused_in_words(config, pair, legs, start,
         return
     answer = coordinator.algo_backtest(pair.key, start=start, end=end)
     assert answer['ok'] is False and words in answer['reason']
+
+
+def test_mae_and_mfe_are_the_worst_and_best_along_the_way():
+    """A short at 10.00 that went to 10.30 against it, 9.80 for it, and
+    closed at 9.90: MAE -0.30, MFE +0.20 - in money at k x quantity.
+    The control: a trade that only went its way has MAE 0, not a
+    negative number made up."""
+    rows = [(0, 10.0), (900, 10.30), (1800, 9.80), (2700, 9.90)]
+    trades = [{'side': 'SELL', 'opened_at': 0, 'closed_at': 2700,
+               'entry': 10.0, 'exit': 9.90},
+              {'side': 'BUY', 'opened_at': 1800, 'closed_at': 2700,
+               'entry': 9.80, 'exit': 9.90}]
+    backtest.excursions(trades, rows, k=1000.0, quantity=1.0)
+    short, long_ = trades
+    assert short['mae_points'] == pytest.approx(-0.30)
+    assert short['mfe_points'] == pytest.approx(0.20)
+    assert short['mae'] == pytest.approx(-300.0)
+    assert short['duration_sec'] == 2700
+    assert long_['mae_points'] == 0.0                      # CONTROL
+    assert long_['mfe_points'] == pytest.approx(0.10)
+
+
+def test_a_run_can_add_a_time_stop_without_touching_the_pairs_settings(
+        config, pair, legs):
+    """The report's 5-hour stop: a time stop for THAT run only. A trade
+    still on after N candles is closed by it; the pair's saved settings
+    are unchanged. The control: the same run without it has no time
+    stop exits."""
+    from ibtrader.coordinator import Coordinator
+    from test_algo_desk import Clock
+    give_reverting_history(legs, count=600)
+    pair.algo_params = dict(pair.algo_params or {}, reversion_on=False)
+    coordinator = Coordinator(config, legs, sleep=lambda s: None,
+                              clock=Clock())
+    coordinator.start()
+    coordinator.poll_once()
+    plain = coordinator.algo_backtest(pair.key, days=10, compare=False)
+    stopped = coordinator.algo_backtest(
+        pair.key, days=10, compare=False,
+        overrides={'time_stop_on': True, 'time_stop_candles': 1})
+    assert plain['ok'] and stopped['ok']
+    reasons = {t['reason'] for t in stopped['trades']}
+    assert 'TIME_STOP' in reasons, reasons
+    assert 'TIME_STOP' not in {t['reason'] for t in plain['trades']}
+    assert not (pair.algo_params or {}).get('time_stop_on')
+    assert all('mae_points' in t for t in stopped['trades'])
+
+
+def test_the_backtest_goes_through_the_trader_report_on_the_CT_clock():
+    """The backtest report is the desk's own Trader report over the
+    replayed trades - statistics, journal, worst / best points (MAE /
+    MFE) - with the trades' times on the exchange's clock (CT). The
+    control: the desk's own reports keep this PC's clock."""
+    import importlib.util
+    import os
+    from types import SimpleNamespace
+    from ibtrader import report as trade_report
+    spec = importlib.util.spec_from_file_location(
+        'backtest_report', os.path.join(os.path.dirname(__file__), '..',
+                                        'tools', 'backtest_report.py'))
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    pair = SimpleNamespace(key='A|B', name='HO crack', symbol_a='A',
+                           symbol_b='B')
+    opened = 1795800600.0                     # 27 Nov 2026 11:30 CT
+    answer = {'k': 1000.0, 'qty': 1.0, 'trades': [
+        {'side': 'SELL', 'opened_at': opened, 'closed_at': opened + 3600,
+         'entry': 71.20, 'exit': 70.95, 'entry_z': 2.1,
+         'reason': 'PROFIT_TARGET', 'pnl': 240.0,
+         'mae_points': -0.10, 'mae': -100.0, 'mae_min': 15.0,
+         'mfe_points': 0.30, 'mfe': 300.0, 'mfe_min': 45.0}]}
+    config = SimpleNamespace(get=lambda key, default=None: default)
+    window = {'from': opened - 3600, 'to': opened + 7200,
+              'timeframe_min': 15}
+    try:
+        page = tool.trader_report(config, pair, window, answer, 6000.0,
+                                  'test', capital=100000.0)
+        assert 'BACKTEST' in page and 'TRADE JOURNAL' in page.upper()
+        assert 'WORST AND BEST POINTS' in page.upper()
+        assert '27 Nov 11:30 CT' in page
+        assert '$300.00' in page and '$100.00' in page     # MFE, MAE
+    finally:
+        trade_report.DISPLAY_ZONE = None
+    assert trade_report.clock(opened).endswith('CT') is False   # CONTROL

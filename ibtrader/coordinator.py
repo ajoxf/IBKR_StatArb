@@ -2253,7 +2253,7 @@ class Coordinator:
         return out
 
     def algo_backtest(self, pair_key, days=5, compare=True, start=None,
-                      end=None):
+                      end=None, overrides=None):
         """Replay `days` of MT5's own 15-minute bars through this
         ladder's Algo, with its settings — and, beside it, the same run
         with re-entry and the trend filter off, so what they change is
@@ -2280,7 +2280,10 @@ class Coordinator:
                                                '30 days back - IBKR history '
                                                'is read up to 30 days'}
         days = max(1, min(int(days or 5), 30))
-        params = algo_module.clean_params(pair.algo_params)
+        # `overrides`: settings for THIS run only (a 5-hour time stop, say)
+        # - the pair's saved settings are not touched.
+        params = algo_module.clean_params(
+            dict(pair.algo_params or {}, **(overrides or {})))
         rows, note = self.algos.history(pair, days)
         if window is not None and rows:
             rows = [r for r in rows if r[0] < window[1]]
@@ -2335,8 +2338,10 @@ class Coordinator:
             return dict(run, trades=trades,
                         summary=backtest.summarise(trades, inside, tf))
         result = windowed(result)
+        backtest.excursions(result['trades'], rows, k, qty)
         answer = {'ok': True, 'pair': pair_key, 'days': days,
-                  'width': width, 'levels': levels, **result}
+                  'width': width, 'levels': levels, 'k': k, 'qty': qty,
+                  **result}
         if window is not None:
             answer['window'] = {'from': window[0], 'to': window[1],
                                 'clock': 'exchange (CT)',
