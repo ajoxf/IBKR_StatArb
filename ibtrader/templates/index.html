@@ -375,7 +375,12 @@
             <option value="3">last 3 days</option>
             <option value="5" selected>last 5 days</option>
             <option value="10">last 10 days</option>
+            <option value="window">a window (CT)…</option>
           </select>
+          <span class="aw-bt-window" hidden title="Exchange time (US Central) - the clock a NYMEX chart is on. Trades ENTERED inside the window are counted; the day before it warms the Algo up.">
+            from <input type="datetime-local" class="aw-bt-from">
+            to <input type="datetime-local" class="aw-bt-to"> CT
+          </span>
           <button type="button" class="aw-bt-run" title="Replay the history through this ladder's Algo, with its settings as they are now. Nothing is sent.">Run backtest</button>
         </div>
         <div class="aw-bt-out hint">What these settings would have done — nothing is sent.</div>

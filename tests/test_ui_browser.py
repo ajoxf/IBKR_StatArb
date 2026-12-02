@@ -8260,3 +8260,65 @@ def test_the_positions_tab_says_how_long_each_position_has_been_open(page):
         publisher.publish()
         page.evaluate("""() => { const s = window.MT5Trader.state;
             s.open = []; window.MT5Trader.render(); }""")
+
+
+def test_the_backtest_takes_a_window_in_CT_and_lists_trades_in_CT(page):
+    """'a window (CT)…' shows from / to boxes and sends exactly that
+    window to the engine; the answer is listed on the exchange clock.
+    The control: 'last 5 days' sends days, not a window."""
+    open_ladder(page)
+    try:
+        _ladder_with_algo(page, 'SIGNALS')
+        page.wait_for_selector('.window.algowin', timeout=WAIT)
+        win = page.locator('.window.algowin').first
+        assert not win.locator('.aw-bt-window').is_visible()
+        page.evaluate(SPY_ON_COMMANDS, {
+            'ok': True, 'window': {'from': 1795788000, 'to': 1796162400,
+                                   'clock': 'exchange (CT)',
+                                   'timeframe_min': 15},
+            'summary': {'trades': 1, 'wins': 1, 'losses': 0, 'net': 120.0,
+                        'max_drawdown': 0.0, 'candles': 300,
+                        'from': 1795788000, 'to': 1796162400},
+            'without_protections': {'trades': 2, 'wins': 1, 'losses': 1},
+            'trades': [{'side': 'SELL', 'opened_at': 1795800600,
+                        'closed_at': 1795806000, 'entry': 71.2,
+                        'exit': 70.95, 'entry_z': 2.1,
+                        'reason': 'PROFIT_TARGET', 'pnl': 120.0}],
+            'held': {}, 'caveats': []})
+        win.locator('.aw-bt-days').select_option('window')
+        assert win.locator('.aw-bt-window').is_visible()
+        win.locator('.aw-bt-from').fill('2026-11-27T08:00')
+        win.locator('.aw-bt-to').fill('2026-12-01T16:00')
+        win.locator('.aw-bt-run').click()
+        page.wait_for_function(
+            "() => window.__commands.some(c => c.kind === 'algo_backtest')",
+            timeout=WAIT)
+        sent = page.evaluate(
+            "() => window.__commands.find(c => c.kind === 'algo_backtest')"
+            ".payload")
+        assert sent['start'] == '2026-11-27T08:00'
+        assert sent['end'] == '2026-12-01T16:00' and 'days' not in sent
+        page.wait_for_function(
+            "() => (document.querySelector('.window.algowin .aw-bt-out') ||"
+            " {textContent: ''}).textContent.includes('Window')",
+            timeout=WAIT)
+        out = win.locator('.aw-bt-out').text_content()
+        # 1795800600 = 27 Nov 2026 11:30 CT (17:30 UTC).
+        assert '27 Nov, 11:30 CT' in out, out
+        assert '15-minute candles' in out
+        # CONTROL: back to last 5 days - days, not a window.
+        page.evaluate("() => { window.__commands = []; }")
+        win.locator('.aw-bt-days').select_option('5')
+        assert not win.locator('.aw-bt-window').is_visible()
+        win.locator('.aw-bt-run').click()
+        page.wait_for_function(
+            "() => window.__commands.some(c => c.kind === 'algo_backtest')",
+            timeout=WAIT)
+        sent = page.evaluate(
+            "() => window.__commands.find(c => c.kind === 'algo_backtest')"
+            ".payload")
+        assert sent.get('days') == 5 and 'start' not in sent
+    finally:
+        page.evaluate('() => { window.fetch = window.__realFetch || '
+                      'window.fetch; }')
+        _algo_off(page)

@@ -301,3 +301,68 @@ def test_a_derive_that_finds_nothing_says_what_held_it_back(config, pair,
     assert all(isinstance(count, int) and count > 0
                for count in held.values())
     assert store.signals(pair.key) == []       # the old rows were replaced
+
+
+# -- a window, as on a chart ----------------------------------------------------------
+
+def _ct(epoch):
+    import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.datetime.fromtimestamp(
+        epoch, ZoneInfo('America/Chicago')).strftime('%Y-%m-%dT%H:%M')
+
+
+def test_a_window_in_CT_counts_only_trades_entered_inside_it(config, pair,
+                                                            legs):
+    """The trader's chart covers a stretch of time on the exchange clock.
+    The backtest over that window counts only trades ENTERED inside it -
+    the history before it warms the band and the arming up, as live - and
+    says the window back in CT. The control: the whole history counts
+    every trade."""
+    from ibtrader.coordinator import Coordinator
+    from test_algo_desk import Clock
+    give_reverting_history(legs, count=600)
+    clock = Clock()
+    coordinator = Coordinator(config, legs, sleep=lambda s: None,
+                              clock=clock)
+    coordinator.start()
+    coordinator.poll_once()
+    whole = coordinator.algo_backtest(pair.key, days=10)
+    assert whole['ok'], whole
+    opened = sorted(t['opened_at'] for t in whole['trades'])
+    assert len(opened) >= 3, whole['summary']
+    start = opened[len(opened) // 2] - 1          # from the middle trade on
+    start -= start % 60
+    answer = coordinator.algo_backtest(pair.key, start=_ct(start),
+                                       end=_ct(clock.now + 120))
+    assert answer['ok'], answer
+    inside = [t['opened_at'] for t in answer['trades']]
+    assert inside and all(at >= start for at in inside)
+    assert len(inside) < len(opened)                         # CONTROL
+    assert answer['summary']['trades'] == len(inside)
+    assert answer['window']['clock'] == 'exchange (CT)'
+    assert answer['window']['timeframe_min'] == 15
+
+
+@pytest.mark.parametrize('start, end, words', [
+    ('', None, 'needs a start'),
+    ('yesterday', None, 'not a date and time'),
+    ('2026-12-01T10:00', '2026-12-01T09:00', 'ends before it starts'),
+])
+def test_CONTROL_a_bad_window_is_refused_in_words(config, pair, legs, start,
+                                                  end, words):
+    from ibtrader.coordinator import Coordinator
+    from test_algo_desk import Clock, give_history
+    give_history(legs, count=80)
+    coordinator = Coordinator(config, legs, sleep=lambda s: None,
+                              clock=Clock())
+    coordinator.start()
+    coordinator.poll_once()
+    if not start:
+        # No start: the last-N-days path, not a window - say it directly.
+        from ibtrader.coordinator import backtest_window
+        with pytest.raises(ValueError, match=words):
+            backtest_window(start, end, 1e10)
+        return
+    answer = coordinator.algo_backtest(pair.key, start=start, end=end)
+    assert answer['ok'] is False and words in answer['reason']

@@ -5185,23 +5185,39 @@
       e.stopPropagation();
       settingsFor(key);
     });
+    var btDays = node.querySelector('.aw-bt-days');
+    btDays.addEventListener('change', function () {
+      node.querySelector('.aw-bt-window').hidden = btDays.value !== 'window';
+    });
     node.querySelector('.aw-bt-run').addEventListener('click', function (e) {
       e.preventDefault();
-      runBacktest(node, key,
-                  parseInt(node.querySelector('.aw-bt-days').value, 10) || 5);
+      if (btDays.value === 'window') {
+        var from = node.querySelector('.aw-bt-from').value;
+        var to = node.querySelector('.aw-bt-to').value;
+        if (!from) {
+          var out = node.querySelector('.aw-bt-out');
+          out.className = 'aw-bt-out down';
+          out.textContent = 'give the window a start (CT)';
+          return;
+        }
+        return runBacktest(node, key, null, {start: from, end: to || null});
+      }
+      runBacktest(node, key, parseInt(btDays.value, 10) || 5);
     });
     el('desktop').appendChild(node);
     return node;
   }
 
-  function runBacktest(node, key, days) {
+  function runBacktest(node, key, days, window_) {
     /* Replay MT5's history through this ladder's Algo, on the engine.
      * A few seconds, not a click's fraction of one: it is polled for
      * longer than an order is, and says it is running meanwhile. */
     var out = node.querySelector('.aw-bt-out');
     var button = node.querySelector('.aw-bt-run');
     out.className = 'aw-bt-out hint';
-    out.textContent = 'running on the last ' + days + ' days\u2026';
+    out.textContent = window_
+      ? 'running from ' + window_.start.replace('T', ' ') + ' CT\u2026'
+      : 'running on the last ' + days + ' days\u2026';
     button.disabled = true;
     function done(html, cls) {
       button.disabled = false;
@@ -5211,7 +5227,10 @@
     fetch('/api/command', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({kind: 'algo_backtest',
-                            payload: {pair: key, days: days}})
+                            payload: window_
+                              ? {pair: key, start: window_.start,
+                                 end: window_.end}
+                              : {pair: key, days: days}})
     }).then(function (r) { return r.json(); }).then(function (sent) {
       if (!sent.ok) { return done(escapeHtml(sent.error || 'refused'), 'down'); }
       var tries = 0;
@@ -5245,21 +5264,36 @@
         ' \u00b7 worst run ' + moneyOr(sum.max_drawdown);
     }
     function when(at) {
-      return at ? new Date(at * 1000).toLocaleString([], {
-        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})
+      // EXCHANGE time (CT), the clock a NYMEX chart is on - so a trade
+      // here is found on the chart at the same time.
+      return at ? new Date(at * 1000).toLocaleString('en-GB', {
+        timeZone: 'America/Chicago', month: 'short', day: 'numeric',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}) + ' CT'
         : DASH;
     }
     var held = Object.keys(data.held || {}).map(function (reason) {
       return [reason, data.held[reason]];
     }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 3);
-    var rows = (data.trades || []).slice(-8).reverse().map(function (t) {
-      return '<tr><td>' + when(t.opened_at) + '</td><td>' +
-        sideWords(t.side) + '</td><td>' + signed(t.entry_z) + '</td><td>' +
+    // A window lists every trade in it, oldest first, with its exit
+    // time and prices - to be laid against a chart; the last N days
+    // keep the newest eight.
+    var list = data.window ? (data.trades || []).slice(0, 60)
+      : (data.trades || []).slice(-8).reverse();
+    var rows = list.map(function (t) {
+      return '<tr><td>' + when(t.opened_at) +
+        (data.window ? '<br><small>out ' + when(t.closed_at) + '</small>'
+          : '') + '</td><td>' +
+        sideWords(t.side) + (data.window ? '<br><small>' +
+          fmt(t.entry, 4) + ' \u2192 ' + fmt(t.exit, 4) + '</small>' : '') +
+        '</td><td>' + signed(t.entry_z) + '</td><td>' +
         escapeHtml(algoExitWords(t.reason)) + '</td><td class="' +
         (t.pnl > 0 ? 'up' : (t.pnl < 0 ? 'down' : '')) + '">' +
         moneyOr(t.pnl) + '</td></tr>';
     }).join('');
-    return '<div><b>These settings:</b> ' + line(s) + '</div>' +
+    return (data.window ? '<div><b>Window</b> ' + when(data.window.from) +
+        ' \u2013 ' + when(data.window.to) + ' \u00b7 ' +
+        data.window.timeframe_min + '-minute candles</div>' : '') +
+      '<div><b>These settings:</b> ' + line(s) + '</div>' +
       '<div class="hint">Without re-entry and the trend filter: ' +
       line(plain) + '</div>' +
       (held.length ? '<div class="hint">Held back most by: ' + held.map(

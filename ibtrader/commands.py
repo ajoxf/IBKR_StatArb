@@ -361,7 +361,9 @@ class CommandRunner:
     def _do_algo_backtest(self, payload):
         """Replay history through one ladder's Algo. Sends nothing."""
         return self.coordinator.algo_backtest(payload['pair'],
-                                              payload.get('days', 5))
+                                              payload.get('days', 5),
+                                              start=payload.get('start'),
+                                              end=payload.get('end'))
 
     def _do_chart_history(self, payload):
         """One ladder's spread as 15m, 1h or 4h candles from MT5's bars,

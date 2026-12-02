@@ -122,6 +122,32 @@ def ladder_returns(positions, open_pnl):
     return out
 
 
+
+def backtest_window(start, end, now):
+    """(from, to) epoch seconds for a backtest window given as
+    'YYYY-MM-DDTHH:MM' in EXCHANGE time (US Central), as a chart shows
+    it. A blank end is now."""
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo('America/Chicago')
+
+    def read(text, what):
+        try:
+            moment = _dt.datetime.fromisoformat(str(text).strip())
+        except ValueError:
+            raise ValueError(f'the window {what} {text!r} is not a date and '
+                             f'time (YYYY-MM-DD HH:MM, CT)')
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=zone)
+        return moment.timestamp()
+    if not start:
+        raise ValueError('the window needs a start (CT)')
+    begin = read(start, 'start')
+    finish = read(end, 'end') if end else float(now)
+    if finish <= begin:
+        raise ValueError('the window ends before it starts')
+    return begin, finish
+
 class Coordinator:
     def __init__(self, config, legs, status_path='status.json',
                  clock=time.time, sleep=time.sleep,
@@ -2226,7 +2252,8 @@ class Coordinator:
         out['candles'] = len(answer.get('candles') or ())
         return out
 
-    def algo_backtest(self, pair_key, days=5, compare=True):
+    def algo_backtest(self, pair_key, days=5, compare=True, start=None,
+                      end=None):
         """Replay `days` of MT5's own 15-minute bars through this
         ladder's Algo, with its settings — and, beside it, the same run
         with re-entry and the trend filter off, so what they change is
@@ -2237,9 +2264,26 @@ class Coordinator:
         pair = self.config.pairs.get(pair_key)
         if pair is None:
             return {'ok': False, 'reason': f'no pair {pair_key}'}
+        window = None
+        if start or end:
+            # A WINDOW in exchange time (CT), e.g. the one on a chart.
+            # The history reaches back a day before it, so the Algo's band
+            # and arming are warm when the window opens - as they would
+            # have been live.
+            try:
+                window = backtest_window(start, end, self.clock())
+            except ValueError as e:
+                return {'ok': False, 'reason': str(e)}
+            days = int((self.clock() - window[0]) // 86400) + 2
+            if days > 30:
+                return {'ok': False, 'reason': 'the window starts more than '
+                                               '30 days back - IBKR history '
+                                               'is read up to 30 days'}
         days = max(1, min(int(days or 5), 30))
         params = algo_module.clean_params(pair.algo_params)
         rows, note = self.algos.history(pair, days)
+        if window is not None and rows:
+            rows = [r for r in rows if r[0] < window[1]]
         if not rows:
             return {'ok': False, 'reason': note or 'no history from IBKR'}
         md = self.market.get(pair_key)
@@ -2278,13 +2322,30 @@ class Coordinator:
         offset = self._offset_of(pair.account_a)
         result = backtest.run(rows, params, width, cost_in, levels, offset,
                               cutoff)
+        tf = params['timeframe_min'] * 60.0
+
+        def windowed(run):
+            # Only trades ENTERED inside the window; the candles before it
+            # warmed the Algo up and are not counted.
+            if window is None:
+                return run
+            inside = [r for r in rows if r[0] >= window[0]]
+            trades = [t for t in run['trades']
+                      if window[0] <= (t.get('opened_at') or 0) < window[1]]
+            return dict(run, trades=trades,
+                        summary=backtest.summarise(trades, inside, tf))
+        result = windowed(result)
         answer = {'ok': True, 'pair': pair_key, 'days': days,
                   'width': width, 'levels': levels, **result}
+        if window is not None:
+            answer['window'] = {'from': window[0], 'to': window[1],
+                                'clock': 'exchange (CT)',
+                                'timeframe_min': params['timeframe_min']}
         if compare:
             plain = dict(params, reentry_on=False, trend_on=False)
-            answer['without_protections'] = backtest.run(
+            answer['without_protections'] = windowed(backtest.run(
                 rows, plain, width, cost_in, levels, offset,
-                cutoff)['summary']
+                cutoff))['summary']
         return answer
 
     def stop_taker_points(self, pair, md, position):
