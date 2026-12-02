@@ -8401,6 +8401,106 @@ def test_a_slow_answer_never_stacks_up_polls_CONTROL(page):
     assert seen['calls'] <= 4, seen
 
 
+#: Two ladders on the desk, every row's markup forced to be rewritten,
+#: and a log of the order things happen in: W when a ladder row is
+#: written, R when a ladder's rail is measured (a layout read). `how`
+#: 'render' redraws the desk; 'direct' draws each ladder on its own,
+#: outside a redraw.
+_LAYOUT_ORDER = """(how) => {
+    const T = window.MT5Trader, state = T.state;
+    const key = Object.keys(state.snapshot.pairs)[0];
+    const twin = key + '#twin';
+    state.snapshot.pairs[twin] = Object.assign(
+        {}, state.snapshot.pairs[key], {key: twin, name: 'Twin'});
+    state.open = [T.panelId('ladder', key), T.panelId('ladder', twin)];
+    state.closed = {};
+    T.render();
+    document.querySelectorAll('.ladder .grid tbody tr')
+        .forEach(tr => { tr._cells = null; });
+    const log = [];
+    const html = Object.getOwnPropertyDescriptor(Element.prototype,
+                                                 'innerHTML');
+    const rect = Element.prototype.getBoundingClientRect;
+    Object.defineProperty(Element.prototype, 'innerHTML', {
+        configurable: true, get: html.get,
+        set(v) { if (this.tagName === 'TR' && this.closest('.ladder')) {
+                     log.push('W'); }
+                 html.set.call(this, v); }});
+    Element.prototype.getBoundingClientRect = function () {
+        if (this.closest('.ladder .rail')) { log.push('R'); }
+        return rect.call(this);
+    };
+    try {
+        if (how === 'render') { T.render(); }
+        else { T.renderLadder(key, state.snapshot.pairs[key]);
+               T.renderLadder(twin, state.snapshot.pairs[twin]); }
+    } finally {
+        Object.defineProperty(Element.prototype, 'innerHTML', html);
+        Element.prototype.getBoundingClientRect = rect;
+        delete state.snapshot.pairs[twin];
+        state.open = [T.panelId('ladder', key)];
+        T.render();
+    }
+    return log.join('');
+}"""
+
+
+def test_a_redraw_measures_the_ladders_only_after_writing_all_of_them(page):
+    # A layout read straight after a write makes the browser lay out the
+    # whole desk there and then. Measured after each ladder was written,
+    # that was a full layout per ladder per poll - part of what froze
+    # Chrome on a full desk. Every ladder is written first, then measured.
+    open_ladder(page)
+    log = page.evaluate(_LAYOUT_ORDER, 'render')
+    assert 'W' in log and 'R' in log, log
+    assert log.rindex('W') < log.index('R'), (
+        f'a ladder was measured before the last one was written: {log}')
+
+
+def test_CONTROL_a_ladder_drawn_on_its_own_is_measured_at_once(page):
+    # Outside a redraw (a size typed into one ladder) nothing is held
+    # back: each ladder is measured as soon as it is drawn - which is
+    # also what proves the log above can see the two interleave.
+    open_ladder(page)
+    log = page.evaluate(_LAYOUT_ORDER, 'direct')
+    assert 'W' in log and 'R' in log, log
+    assert log.index('R') < log.rindex('W'), log
+
+
+def test_a_size_that_moves_flashes_without_forcing_a_layout(page):
+    # The flash used to be restarted around `void cell.offsetWidth`: a
+    # forced layout of the whole desk for every size that moved, and
+    # with IBKR's full book that is many per redraw. The cell is new
+    # once its row is rewritten, so the class alone starts it.
+    open_ladder(page)
+    page.wait_for_selector('.ladder .grid tbody td.bid.has-qty',
+                           timeout=WAIT)
+    seen = page.evaluate("""() => {
+        const T = window.MT5Trader, state = T.state;
+        const key = Object.keys(state.snapshot.pairs)[0];
+        const pair = state.snapshot.pairs[key];
+        T.render();                                  // the baseline
+        const touch = pair.rows.find(r => r.is_best_bid);
+        touch.bid_size = (touch.bid_size || 0) + 7;
+        const width = Object.getOwnPropertyDescriptor(
+            HTMLElement.prototype, 'offsetWidth');
+        let reads = 0;
+        Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+            configurable: true,
+            get() { if (this.tagName === 'TD') { reads += 1; }
+                    return width.get.call(this); }});
+        try { T.render(); }
+        finally { Object.defineProperty(HTMLElement.prototype,
+                                        'offsetWidth', width); }
+        const cell = document.querySelector(
+            '.ladder .grid tbody td.bid.has-qty');
+        return {reads: reads, ticked: cell.classList.contains('ticked'),
+                text: cell.textContent};
+    }""")
+    assert seen['ticked'], f'the size moved and did not flash: {seen}'
+    assert seen['reads'] == 0, f'the flash forced a layout: {seen}'
+
+
 def test_a_slow_redraw_makes_the_next_poll_wait_longer(page):
     wait = page.evaluate("""() => [window.MT5Trader.nextWait(10, false),
         window.MT5Trader.nextWait(400, false),

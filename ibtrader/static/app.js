@@ -2783,6 +2783,32 @@
     return total > 0 ? out : [];
   }
 
+  /* A chart box's size, as the browser last laid it out.
+   *
+   * Read from `clientWidth` on every poll, the size forced a layout of
+   * the whole desk once per chart - the chart's read came straight
+   * after the previous window's writes - and that was most of the
+   * layout time left on a desk with charts open. A ResizeObserver is
+   * told the size AFTER the browser's own layout, for free; the box is
+   * measured directly only the first time it is seen. A resize shows
+   * on the next poll, whose stamp then differs and redraws the chart. */
+  var boxSizes = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(function (entries) {
+      entries.forEach(function (entry) {
+        var box = entry.target;
+        box._room = {w: box.clientWidth, h: box.clientHeight};
+      });
+    }) : null;
+
+  function boxSize(box) {
+    if (!boxSizes) { return {w: box.clientWidth, h: box.clientHeight}; }
+    if (!box._room) {
+      box._room = {w: box.clientWidth, h: box.clientHeight};
+      boxSizes.observe(box);
+    }
+    return box._room;
+  }
+
   function svgCandles(box, candles, opts) {
     /* One candlestick plot at the box's own pixel size, so the labels
      * are crisp. Candles sit on the CLOCK: a stretch the broker sent
@@ -2796,8 +2822,9 @@
      * like a band. Returns the SVG and the geometry the hover reads. */
     // The room the box actually has: a window dragged small draws a
     // small chart, rather than a full-size one cropped by its frame.
-    var w = Math.max(box.clientWidth, 120);
-    var h = Math.max(box.clientHeight, 50);
+    var room = boxSize(box);
+    var w = Math.max(room.w, 120);
+    var h = Math.max(room.h, 50);
     // With a price tag, the right margin is the TAG's: it sits beside
     // the newest candle, never on it. The same width on the z and the
     // spread chart, so the two keep the same candle slots.
@@ -3178,9 +3205,9 @@
     var stamp = [tf, view.shown, view.back, hist ? hist.at : '',
                  stale, state.chartHistNote[id] || '',
                  live.at || '',
-                 (live.candles || []).length, zBox.clientWidth,
-                 zBox.clientHeight, sBox.clientWidth,
-                 sBox.clientHeight].join('|');
+                 (live.candles || []).length, boxSize(zBox).w,
+                 boxSize(zBox).h, boxSize(sBox).w,
+                 boxSize(sBox).h].join('|');
     if (node.dataset.drawn === stamp) { return; }
     node.dataset.drawn = stamp;
     var note = node.querySelector('.cw-note');
@@ -4610,7 +4637,7 @@
       (currency ? ' ' + currency : '');
   }
 
-  function fitLadderFloor(node) {
+  function measureLadderFloor(node) {
     /* The ladder's floor, measured on THIS machine.
      *
      * A number typed into the stylesheet is a number measured against
@@ -4620,12 +4647,13 @@
      * what happened, twice.
      *
      * So it is measured: the rail's own children, the chrome above and
-     * below, and nothing else. Written only when it CHANGES, because
-     * this runs on every render.
+     * below, and nothing else. Written (setLadderFloor) only when it
+     * CHANGES, because this runs on every render; measured with every
+     * other ladder's, after all of them are written (flushLayout).
      */
     var rail = node.querySelector('.rail');
     var footer = node.querySelector('.footer');
-    if (!rail || !footer || !rail.children.length) { return; }
+    if (!rail || !footer || !rail.children.length) { return null; }
     // Measured from the first child's top to the last one's bottom, so
     // the gaps AND the margins are in it. Adding up offsetHeight
     // misses margins, and the four pixels that costs is the difference
@@ -4646,6 +4674,10 @@
     var desktop = desktopBox();
     var floor = Math.ceil(need + chrome);
     if (desktop.height) { floor = Math.min(floor, Math.floor(desktop.height)); }
+    return floor;
+  }
+
+  function setLadderFloor(node, floor) {
     if (!floor || node._floor === floor) { return; }
     node._floor = floor;
     node.style.minHeight = floor + 'px';
@@ -4983,7 +5015,7 @@
     renderLegBook(node, row, market);
     // After the books are in: the floor includes them, and they are the
     // part whose height depends on the symbols' names.
-    fitLadderFloor(node);
+    queueLayout(key, node, 'floor', true);
     return node;
   }
 
@@ -6353,8 +6385,11 @@
     // moves every second, and a whole column flashing pale is a column
     // nobody can read (it was: white figures on a pale band).
     if (!cell.classList.contains('has-qty')) { return; }
-    cell.classList.remove('ticked');
-    void cell.offsetWidth;                    // restart the animation
+    // The cell is NEW - commitRows has just written the row's markup -
+    // so adding the class starts the animation by itself. It used to be
+    // removed and re-added around `void cell.offsetWidth`, which forced
+    // a layout of the whole desk for every size that moved: with
+    // IBKR's full book, many times a redraw ("Page Unresponsive").
     cell.classList.add('ticked');
   }
 
@@ -6588,7 +6623,54 @@
     });
     commitRows(body, out);
 
-    if (shouldRecentre(key, node, market)) { centreOnMid(node, key, market); }
+    queueLayout(key, node, 'market', market);
+  }
+
+  /* Two things a ladder does after its redraw READ the layout: its
+   * floor (how tall the rail and books came out) and whether it should
+   * recentre (where its mid row is, how tall the grid is). Asked
+   * straight after that ladder was written, each read forced a layout
+   * of the whole desk - twice per ladder per poll, on top of every
+   * other window. During a redraw the questions wait until every
+   * window has been written and are then asked together, every read
+   * before any write: one layout for all of them. Outside a redraw (a
+   * size typed into one ladder) they are answered at once, as before. */
+  var layoutQueue = {};
+  var layoutBatch = 0;
+
+  function queueLayout(key, node, what, value) {
+    var item = layoutQueue[key];
+    if (!item || item.node !== node) {
+      item = layoutQueue[key] = {node: node};
+    }
+    item[what] = value;
+    if (!layoutBatch) { flushLayout(); }
+  }
+
+  function flushLayout() {
+    var queued = layoutQueue;
+    layoutQueue = {};
+    var keys = Object.keys(queued).filter(function (key) {
+      return queued[key].node.isConnected;
+    });
+    // Every read first ...
+    var floors = {};
+    var due = [];
+    keys.forEach(function (key) {
+      var item = queued[key];
+      if (item.floor) { floors[key] = measureLadderFloor(item.node); }
+      if (item.market && shouldRecentre(key, item.node, item.market)) {
+        due.push(key);
+      }
+    });
+    // ... then the writes. A scroll does not dirty the layout, so the
+    // centring reads stay free; the floors go last.
+    due.forEach(function (key) {
+      centreOnMid(queued[key].node, key, queued[key].market);
+    });
+    keys.forEach(function (key) {
+      if (queued[key].floor) { setLadderFloor(queued[key].node, floors[key]); }
+    });
   }
 
   //: How long the ladder leaves a hand-scrolled window alone before it
@@ -10221,6 +10303,16 @@ function anHeld(seconds) {
   }
 
   function render() {
+    layoutBatch += 1;
+    try {
+      renderDesk();
+    } finally {
+      layoutBatch -= 1;
+      if (!layoutBatch) { flushLayout(); }
+    }
+  }
+
+  function renderDesk() {
     // Not while a window is being dragged. The whole screen is rebuilt
     // three times a second, and doing that under the pointer is what
     // made a window judder and lag behind the cursor. The drag is short
@@ -11005,6 +11097,7 @@ function anHeld(seconds) {
     sizingPane: sizingPane, sizingRow: sizingRow, meanExitWords: meanExitWords, volumeProfile: volumeProfile, addSizeWords: addSizeWords, sizingSheetHtml: sizingSheetHtml,
     showFairWindow: showFairWindow, setAlgo: setAlgo,
     calcPosition: calcPosition,
-    toastOutcome: toastOutcome, nextWait: nextWait, REFRESH_MS: REFRESH_MS
+    toastOutcome: toastOutcome, nextWait: nextWait, REFRESH_MS: REFRESH_MS,
+    renderLadder: renderLadder
   };
 })();
