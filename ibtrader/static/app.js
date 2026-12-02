@@ -880,6 +880,11 @@
     node.classList.add('sized');
     node.style.width = w + 'px';
     node.style.height = h + 'px';
+    // A chart in it draws at its NEW size: measured again, not the size
+    // the ResizeObserver last reported, which arrives only after the
+    // next layout - after Tidy has already redrawn the chart.
+    Array.prototype.forEach.call(node.querySelectorAll('.cw-z, .cw-spread'),
+      function (box) { box._room = null; });
     return {w: w, h: h};
   }
 
@@ -1144,7 +1149,8 @@
   // Ladders full height on the left; the Algo windows beside them with
   // the Trading Monitor under them across the same width; charts, the
   // calculators and any other tool stacked down the right, sharing the
-  // height. Every window gets its place and size in the layout, so the
+  // height - in more than one column when they would be too flat to
+  // read in one (tileRight). Every window gets its place and size in the layout, so the
   // arrangement is saved like one made by hand.
 
   //: The width a ladder and an Algo window are given.
@@ -1170,6 +1176,82 @@
   //: How the right-hand column's height is shared: a chart is two plots
   //: and takes twice a calculator's share.
   var TILE_WEIGHT = {chart: 2, calc: 1, fair: 1, grid: 1.5, settings: 1.5};
+  //: The least height a window on the right is given. A chart window
+  //: spends ~156px on its title, buttons and footer and halves the rest
+  //: between the z and the spread: 420px leaves each plot ~130px. Shared
+  //: out regardless, three charts came out at a third of the screen
+  //: each and eight at an eighth - plots too flat to read. When they do
+  //: not fit down the screen at this height they go into a second
+  //: column beside the first (the desk scrolls sideways to it).
+  var TILE_CHART_MIN_H = 420;
+  //: ...and any other window there (calculator, Algo fair window).
+  var TILE_RIGHT_MIN_H = 160;
+
+  function planRight(nodes, H, gap) {
+    /* How the right-hand windows go into columns, in taskbar order: as
+     * few columns as lets every window have its least height, and the
+     * windows shared evenly between them - so the last column is not
+     * one chart left on its own - unless the even share does not fit,
+     * when each column is filled in turn. */
+    var kinds = nodes.map(function (node) {
+      return panelIdOf(node).split(':')[0];
+    });
+    var least = kinds.map(function (kind) {
+      return kind === 'chart' ? TILE_CHART_MIN_H : TILE_RIGHT_MIN_H;
+    });
+    function fits(from, to) {             // nodes[from..to) in one column
+      var need = (to - from - 1) * gap;
+      for (var i = from; i < to; i++) { need += least[i]; }
+      return to - from === 1 || need <= H;
+    }
+    function filled() {
+      var out = [];
+      for (var from = 0; from < nodes.length;) {
+        var to = from + 1;
+        while (to < nodes.length && fits(from, to + 1)) { to++; }
+        out.push([from, to]);
+        from = to;
+      }
+      return out;
+    }
+    var columns = filled();
+    if (columns.length > 1) {
+      var even = [];
+      var per = Math.ceil(nodes.length / columns.length);
+      for (var start = 0; start < nodes.length; start += per) {
+        even.push([start, Math.min(nodes.length, start + per)]);
+      }
+      if (even.every(function (c) { return fits(c[0], c[1]); })) {
+        columns = even;
+      }
+    }
+    return {nodes: nodes, kinds: kinds, least: least, columns: columns};
+  }
+
+  function tileRight(plan, x, roomW, minW, H, gap, put) {
+    /* The planned columns side by side from `x`, each at least `minW`
+     * wide. In a column every window gets its least height first and
+     * the rest of the height is shared by TILE_WEIGHT - so a chart is
+     * never squeezed below its least by a calculator's share. */
+    var count = plan.columns.length;
+    if (!count) { return; }
+    var colW = Math.max(minW, (roomW - (count - 1) * gap) / count);
+    plan.columns.forEach(function (c, col) {
+      var left = x + col * (colW + gap);
+      var need = (c[1] - c[0] - 1) * gap, weight = 0, i;
+      for (i = c[0]; i < c[1]; i++) {
+        need += plan.least[i];
+        weight += TILE_WEIGHT[plan.kinds[i]] || 1;
+      }
+      var spare = Math.max(0, H - need), top = 0;
+      for (i = c[0]; i < c[1]; i++) {
+        var h = c[1] - c[0] === 1 ? H : plan.least[i] +
+          spare * (TILE_WEIGHT[plan.kinds[i]] || 1) / weight;
+        put(plan.nodes[i], left, top, colW, h);
+        top += h + gap;
+      }
+    });
+  }
 
   function tileWindows() {
     var desktop = el('desktop');
@@ -1221,10 +1303,13 @@
       // Each column and the charts keep a usable width. When they do
       // not all fit, the desk SCROLLS sideways rather than squeezing
       // them: the charts are to the right, a scroll away.
+      var plan2 = planRight(groups.right, H, gap);
       var rightW2 = groups.right.length
         ? Math.max(TILE_CHART_MIN_W, Math.round(W * 0.25)) : 0;
+      var rightAll2 = rightW2 * plan2.columns.length +
+        gap * Math.max(0, plan2.columns.length - 1);
       var colW = Math.max(TILE_COLUMN_MIN_W,
-                          (W - rightW2 - (rightW2 ? gap : 0) -
+                          (W - rightAll2 - (rightW2 ? gap : 0) -
                            (columns.length - 1) * gap) / columns.length);
       var monitorH = groups.monitor.length ? Math.round(H * 0.3) : 0;
       var bottom = H - (monitorH ? monitorH + gap : 0);
@@ -1245,17 +1330,9 @@
         put(node, 0, bottom + gap, columnsW, monitorH);
       });
       if (groups.right.length) {
-        var rx = columnsW + gap, rn = groups.right.length;
-        var rweights = groups.right.map(function (node) {
-          return TILE_WEIGHT[panelIdOf(node).split(':')[0]] || 1;
-        });
-        var rtotal = rweights.reduce(function (a, b) { return a + b; }, 0);
-        var rroom = H - (rn - 1) * gap, rtop = 0;
-        groups.right.forEach(function (node, i) {
-          var h = rroom * rweights[i] / rtotal;
-          put(node, rx, rtop, Math.max(rightW2, W - rx), h);
-          rtop += h + gap;
-        });
+        var rx = columnsW + gap;
+        tileRight(plan2, rx, Math.max(rightAll2, W - rx), rightW2, H, gap,
+                  put);
       }
       return finishTile(placed, desktop);
     }
@@ -1272,7 +1349,9 @@
     var ladderW = TILE_LADDER_W;
     var leftW = groups.ladder.length * (ladderW + gap) +
       (middleW ? middleW + gap : 0);
-    var wantRight = groups.right.length ? TILE_RIGHT_MIN_W : 0;
+    var plan = planRight(groups.right, H, gap);
+    var wantRight = plan.columns.length * TILE_RIGHT_MIN_W +
+      Math.max(0, plan.columns.length - 1) * gap;
     if (leftW + wantRight > W && leftW > 0) {
       var scale = Math.max(TILE_MIN_SCALE, (W - wantRight) / leftW);
       ladderW = Math.floor(ladderW * scale);
@@ -1294,19 +1373,9 @@
       put(node, x, top, middleW, H - top);
     });
     if (middleW) { x += middleW + gap; }
-    var n = groups.right.length;
-    if (n) {
-      var rightW = Math.max(W - x, TILE_RIGHT_MIN_W);
-      var weights = groups.right.map(function (node) {
-        return TILE_WEIGHT[panelIdOf(node).split(':')[0]] || 1;
-      });
-      var total = weights.reduce(function (a, b) { return a + b; }, 0);
-      var room = H - (n - 1) * gap, top = 0;
-      groups.right.forEach(function (node, i) {
-        var h = room * weights[i] / total;
-        put(node, x, top, rightW, h);
-        top += h + gap;
-      });
+    if (groups.right.length) {
+      tileRight(plan, x, Math.max(W - x, wantRight), TILE_RIGHT_MIN_W, H,
+                gap, put);
     }
     return finishTile(placed, desktop);
   }
@@ -11098,6 +11167,7 @@ function anHeld(seconds) {
     showFairWindow: showFairWindow, setAlgo: setAlgo,
     calcPosition: calcPosition,
     toastOutcome: toastOutcome, nextWait: nextWait, REFRESH_MS: REFRESH_MS,
-    renderLadder: renderLadder
+    renderLadder: renderLadder, tileRight: tileRight, planRight: planRight,
+    TILE_CHART_MIN_H: TILE_CHART_MIN_H
   };
 })();

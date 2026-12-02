@@ -7162,6 +7162,71 @@ def test_tidy_tiles_the_desk_edge_to_edge(page):
         tidy(page)
 
 
+#: `tileRight` over windows made for the purpose: `kinds` like
+#: ['chart', 'calc'], on a desk `height` tall, from x=1000 in 900px of
+#: room. Returns each window's place: [kind, left, top, w, h].
+_TILE_RIGHT = """([kinds, height]) => {
+    const placed = [];
+    const nodes = kinds.map((kind, i) => {
+        const node = document.createElement('div');
+        node.className = kind === 'chart' ? 'window chartwin'
+                                          : 'window calcwin';
+        node.dataset.pair = 'P' + i;
+        return node;
+    });
+    const T = window.MT5Trader;
+    T.tileRight(T.planRight(nodes, height, 2), 1000, 900, 480, height, 2,
+        (node, left, top, w, h) => placed.push([
+            node.classList.contains('chartwin') ? 'chart' : 'calc',
+            Math.round(left), Math.round(top), Math.round(w),
+            Math.round(h)]));
+    return placed;
+}"""
+
+
+def test_tidy_never_squeezes_the_charts_flat_it_adds_a_column(page):
+    """Shared down one column, three charts came out a third of the
+    screen each and eight an eighth: plots too flat to read. Each chart
+    keeps its least height, and the ones that do not fit go into a
+    column beside the first, the windows shared evenly between them."""
+    least = page.evaluate('window.MT5Trader.TILE_CHART_MIN_H')
+    assert least >= 400
+    placed = page.evaluate(_TILE_RIGHT, [['chart'] * 5, 1000])
+    assert len(placed) == 5
+    assert all(h >= least for _, _, _, _, h in placed), placed
+    lefts = sorted({left for _, left, _, _, _ in placed})
+    assert len(lefts) == 3, placed                # 2 + 2 + 1
+    # Side by side, never overlapping, each column inside the desk.
+    widths = {left: w for _, left, _, w, _ in placed}
+    for a, b in zip(lefts, lefts[1:]):
+        assert a + widths[a] <= b, placed
+    assert all(top + h <= 1000 + 1 for _, _, top, _, h in placed), placed
+
+
+def test_a_chart_sharing_a_column_keeps_its_least_height(page):
+    # A chart, a calculator and an Algo-sized window on a short desk:
+    # one column still fits, and the chart is never cut below its least
+    # by the others' shares - each gets its least, the rest by weight.
+    least = page.evaluate('window.MT5Trader.TILE_CHART_MIN_H')
+    placed = page.evaluate(_TILE_RIGHT, [['calc', 'chart', 'calc'], 850])
+    assert len({left for _, left, _, _, _ in placed}) == 1, placed
+    chart = [h for kind, _, _, _, h in placed if kind == 'chart'][0]
+    assert chart >= least, placed
+    assert placed[-1][2] + placed[-1][4] <= 850 + 1, placed
+
+
+def test_CONTROL_windows_that_fit_still_share_one_column(page):
+    # What fits easily is laid out as before: one column, the full width,
+    # and the spare height shared by weight - a chart's twice a
+    # calculator's.
+    placed = page.evaluate(_TILE_RIGHT, [['chart', 'calc'], 1000])
+    assert len({left for _, left, _, _, _ in placed}) == 1, placed
+    (_, _, top_c, _, h_chart), (_, _, top_k, _, h_calc) = placed
+    assert top_c == 0 and abs(top_k - (h_chart + 2)) <= 1, placed
+    assert h_chart > h_calc and abs(h_chart + h_calc + 2 - 1000) <= 1
+    assert all(w == 900 for _, _, _, w, _ in placed), placed
+
+
 def test_the_dollar_keypad_sizes_by_total_margin_and_the_buttons_say_it(
         page):
     """The ladder's $ keypad and box are the TOTAL MARGIN of the trade,
