@@ -8322,3 +8322,57 @@ def test_the_backtest_takes_a_window_in_CT_and_lists_trades_in_CT(page):
         page.evaluate('() => { window.fetch = window.__realFetch || '
                       'window.fetch; }')
         _algo_off(page)
+
+
+# -- the screen never floods itself ------------------------------------------
+
+_POLL_SPY = """(delayMs) => new Promise(done => {
+    const real = window.__realFetch || window.fetch;
+    window.__realFetch = real;
+    let inFlight = 0, most = 0, calls = 0;
+    window.fetch = function (url, opts) {
+        if (String(url).indexOf('/api/status') < 0) {
+            return real.apply(this, arguments);
+        }
+        calls += 1; inFlight += 1; most = Math.max(most, inFlight);
+        return new Promise(r => setTimeout(r, delayMs))
+            .then(() => real(url, opts))
+            .finally(() => { inFlight -= 1; });
+    };
+    setTimeout(() => { window.fetch = real;
+                       done({calls: calls, most: most}); }, 3000);
+})"""
+
+
+def test_the_screen_polls_one_at_a_time_and_no_faster_than_its_refresh(page):
+    # The browser froze ("Page Unresponsive") when it asked for the
+    # status every 150 ms whatever happened to the last answer. Now one
+    # poll at a time, and at most one per REFRESH_MS.
+    refresh = page.evaluate('window.MT5Trader.REFRESH_MS')
+    assert refresh >= 300
+    seen = page.evaluate(_POLL_SPY, 0)
+    assert seen['most'] == 1, f'polls overlapped: {seen}'
+    assert seen['calls'] <= 3000 / refresh + 2, seen
+    assert seen['calls'] >= 3, f'the screen stopped polling: {seen}'
+
+
+def test_a_slow_answer_never_stacks_up_polls_CONTROL(page):
+    # Control for the one above: a server taking 800 ms per answer. With
+    # a fixed timer the polls would overlap (most > 1); here the next one
+    # waits for the last, so fewer calls go out, never more than one at
+    # a time.
+    seen = page.evaluate(_POLL_SPY, 800)
+    assert seen['most'] == 1, f'polls overlapped: {seen}'
+    assert seen['calls'] <= 4, seen
+
+
+def test_a_slow_redraw_makes_the_next_poll_wait_longer(page):
+    wait = page.evaluate("""() => [window.MT5Trader.nextWait(10, false),
+        window.MT5Trader.nextWait(400, false),
+        window.MT5Trader.nextWait(5000, false),
+        window.MT5Trader.nextWait(10, true)]""")
+    fast, slow, stuck, hidden = wait
+    assert fast == 300            # the floor
+    assert slow == 1200           # 3 x the time the poll took
+    assert stuck == 3000          # capped: the screen still updates
+    assert hidden == 2000         # a hidden tab only ticks over

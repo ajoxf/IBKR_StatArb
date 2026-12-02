@@ -16,7 +16,17 @@
 (function () {
   'use strict';
 
-  var REFRESH_MS = 150;     // the engine publishes every 0.1 s
+  // The screen asks for the status at most every REFRESH_MS, and never
+  // while the previous answer is still being fetched or drawn. The
+  // engine publishes every 0.1 s for its OWN speed (signals, guards);
+  // the browser redrawing every ladder, Algo window and chart at that
+  // rate is what froze it ("Page Unresponsive") on a full desk. When a
+  // redraw is slow the next poll waits longer (BUSY_FACTOR x the time it
+  // took), and a hidden tab polls only every HIDDEN_MS without drawing.
+  var REFRESH_MS = 300;
+  var BUSY_FACTOR = 3;
+  var MAX_WAIT_MS = 3000;
+  var HIDDEN_MS = 2000;
   var DASH = '—';
 
   var state = {
@@ -10613,9 +10623,47 @@ function anHeld(seconds) {
 
   // -- polling -------------------------------------------------------------
 
+  var pollTimer = null;
+  var pollBusy = false;
+
+  function schedulePoll(ms) {
+    if (pollTimer) { window.clearTimeout(pollTimer); }
+    pollTimer = window.setTimeout(poll, ms);
+  }
+
+  // How long to wait after a poll that took `spent` ms of fetching and
+  // drawing: never less than REFRESH_MS, longer when the redraw is slow,
+  // so the page always has idle time between redraws.
+  function nextWait(spent, hidden) {
+    if (hidden) { return HIDDEN_MS; }
+    return Math.min(MAX_WAIT_MS, Math.max(REFRESH_MS, spent * BUSY_FACTOR));
+  }
+
   function poll() {
-    fetch('/api/status').then(function (r) { return r.json(); })
+    if (pollBusy) { return; }
+    pollBusy = true;
+    var began = performance.now();
+    var hidden = document.hidden;
+    fetch('/api/status', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
       .then(function (snapshot) {
+        applySnapshot(snapshot, hidden);
+      })
+      .catch(function (error) {
+        el('engine-banner').textContent =
+          'the web process is not answering: ' + error.message;
+        el('engine-banner').classList.remove('hidden');
+      })
+      .then(function () {
+        pollBusy = false;
+        var spent = performance.now() - began;
+        state.pollSpentMs = Math.round(spent);
+        schedulePoll(nextWait(spent, document.hidden));
+      });
+  }
+
+  function applySnapshot(snapshot, hidden) {
+    {
         state.snapshot = snapshot;
         // The server is the authority on this. The overlay follows what
         // it says and never decides for itself - a browser that thought
@@ -10674,6 +10722,8 @@ function anHeld(seconds) {
           sound('filled');
         }
         state.positionCount = positions;
+        // A hidden tab draws nothing: the next visible poll draws it all.
+        if (hidden) { return; }
         var published = snapshot.at !== state.lastAt;
         state.lastAt = snapshot.at;
         if (published || state.pending.length) {
@@ -10681,12 +10731,7 @@ function anHeld(seconds) {
         } else {
           renderStatusLine();
         }
-      })
-      .catch(function (error) {
-        el('engine-banner').textContent =
-          'the web process is not answering: ' + error.message;
-        el('engine-banner').classList.remove('hidden');
-      });
+    }
   }
 
   function start() {
@@ -10921,7 +10966,11 @@ function anHeld(seconds) {
       if (e.shiftKey) { tidyWindows(); render(); } else { tileWindows(); }
     });
     poll();
-    window.setInterval(poll, REFRESH_MS);
+    // Coming back to the tab draws at once instead of waiting out the
+    // slow hidden-tab poll.
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) { state.lastAt = null; schedulePoll(0); }
+    });
   }
 
   if (document.readyState === 'loading') {
@@ -10956,6 +11005,6 @@ function anHeld(seconds) {
     sizingPane: sizingPane, sizingRow: sizingRow, meanExitWords: meanExitWords, volumeProfile: volumeProfile, addSizeWords: addSizeWords, sizingSheetHtml: sizingSheetHtml,
     showFairWindow: showFairWindow, setAlgo: setAlgo,
     calcPosition: calcPosition,
-    toastOutcome: toastOutcome
+    toastOutcome: toastOutcome, nextWait: nextWait, REFRESH_MS: REFRESH_MS
   };
 })();
