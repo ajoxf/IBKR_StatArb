@@ -538,6 +538,8 @@
 #picker .picker-month:hover { background: #1d2b3a; }
 #picker .picker-month.liquid td { background: rgba(60, 160, 80, .18); }
 #picker .picker-options, #picker .picker-save-row { margin: 8px 0; }
+#picker .picker-tt { margin: 6px 0 10px; }
+#picker .picker-tt-q { width: 360px; max-width: 60%; }
 #picker .picker-cap { width: 48px; }
 #picker td.warn { color: #e0b040; }
 #finder .picker-box { width: min(1100px, 96vw); max-width: 96vw; max-height: 92vh; overflow: auto; }

@@ -8838,3 +8838,83 @@ def test_a_slow_redraw_makes_the_next_poll_wait_longer(page):
     assert slow == 1200           # 3 x the time the poll took
     assert stuck == 3000          # capped: the screen still updates
     assert hidden == 2000         # a hidden tab only ticks over
+
+
+def test_a_tt_spread_name_fills_both_legs_and_runs_the_check(page):
+    """The trader could not find TT's spreads among IBKR's months: the
+    name as TT shows it ('Feb27 RB-CL Crack') fills both legs - RB bought
+    on B, CL on A - and the check runs, its price to lay beside TT."""
+    import json as _json
+    asked, checked = [], []
+    cl = dict(_picker_months('CL', 304037414)[1], product={'code': 'CL'})
+    rb = dict(_picker_months('RB', 400000000)[1], product={'code': 'RB'})
+
+    def tt(route):
+        asked.append(route.request.url)
+        route.fulfill(status=200, content_type='application/json',
+                      body=_json.dumps({'ok': True, 'kind': 'crack',
+                                        'a': cl, 'b': rb}))
+
+    def contracts(route):
+        symbol = route.request.url.split('symbol=')[-1].split('&')[0]
+        first = 304037414 if symbol == 'CL' else 400000000
+        route.fulfill(status=200, content_type='application/json',
+                      body=_json.dumps({'ok': True, 'product': {},
+                                        'months': _picker_months(symbol,
+                                                                 first)}))
+
+    def check(route):
+        checked.append(_json.loads(route.request.post_data))
+        route.fulfill(status=200, content_type='application/json',
+                      body=_json.dumps({'ok': False, 'error': 'test'}))
+    page.route('**/api/tt_spread*', tt)
+    page.route('**/api/contracts*', contracts)
+    page.route('**/api/pair_check*', check)
+    try:
+        page.evaluate('() => window.NexusPicker.open()')
+        page.fill('#picker .picker-tt-q', 'Feb27 RB-CL Crack | ACC')
+        page.press('#picker .picker-tt-q', 'Enter')
+        page.wait_for_function('() => document.querySelector('
+                               '"#picker .picker-tt-why").textContent'
+                               '.indexOf("bought") >= 0', timeout=WAIT)
+        assert 'Feb27%20RB-CL%20Crack' in asked[0], asked
+        chosen = page.locator('#picker .picker-chosen')
+        assert 'CLG7' in chosen.nth(0).text_content()
+        assert 'RBG7' in chosen.nth(1).text_content()
+        page.wait_for_function('() => document.querySelectorAll('
+                               '"#picker .picker-month.picked").length '
+                               '=== 2', timeout=WAIT)
+        assert checked and checked[0]['a'] == cl['con_id']
+        assert checked[0]['b'] == rb['con_id']
+    finally:
+        page.unroute('**/api/tt_spread*')
+        page.unroute('**/api/contracts*')
+        page.unroute('**/api/pair_check*')
+        page.evaluate('() => window.NexusPicker.close()')
+
+
+def test_a_tt_name_the_desk_cannot_read_is_said_and_picks_nothing(page):
+    import json as _json
+
+    def tt(route):
+        route.fulfill(status=400, content_type='application/json',
+                      body=_json.dumps({'ok': False, 'error':
+                                        "could not read 'crude' as a TT "
+                                        "spread name"}))
+    page.route('**/api/tt_spread*', tt)
+    try:
+        page.evaluate('() => window.NexusPicker.open()')
+        page.evaluate('() => document.querySelectorAll("#picker '
+                      '.picker-chosen").forEach(n => n.dataset.was = '
+                      'n.textContent)')
+        page.fill('#picker .picker-tt-q', 'crude')
+        page.click('#picker .picker-tt-fill')
+        page.wait_for_selector('#picker .picker-tt-why.down', timeout=WAIT)
+        assert 'could not read' in page.text_content(
+            '#picker .picker-tt-why')
+        assert page.evaluate('() => [...document.querySelectorAll("#picker '
+                             '.picker-chosen")].every(n => n.textContent '
+                             '=== n.dataset.was)')
+    finally:
+        page.unroute('**/api/tt_spread*')
+        page.evaluate('() => window.NexusPicker.close()')

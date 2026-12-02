@@ -1476,6 +1476,46 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             row.pop('_vol', None)
         return jsonify({'ok': True, 'product': product, 'months': rows})
 
+    @app.get('/api/tt_spread')
+    def api_tt_spread():
+        """A TT spread's name ('Feb27 RB-CL Crack') -> its two contracts
+        from IBKR, leg B the one bought. Nothing is saved."""
+        from . import catalogue, ttnames
+        read = ttnames.parse(request.args.get('q'))
+        if read.get('error'):
+            return jsonify({'ok': False, 'error': read['error']}), 400
+        leg, error = shared_feed()
+        if leg is None:
+            return jsonify({'ok': False, 'error': error}), 503
+        found = {}
+        for which in ('b', 'a'):             # the bought leg said first
+            want = read[which]
+            product = catalogue.product(want['code'])
+            if product is None:
+                return jsonify({'ok': False, 'error':
+                                f"{want['code']} is not a product the "
+                                f"picker knows - pick that leg by "
+                                f"hand"}), 404
+            rows, why = leg.broker.contract_months(
+                product['ib_symbol'], product['exchange'], None)
+            if why:
+                return jsonify({'ok': False, 'error': why}), 404
+            row = ttnames.pick(rows, want['month'])
+            if row is None:
+                month = want['month']
+                label = (list(ttnames.MONTHS)[int(month[4:]) - 1].title()
+                         + month[2:4])
+                return jsonify({'ok': False, 'error':
+                                f"IBKR lists no {product['code']} "
+                                f"contract for {label}"}), 404
+            row = dict(row)
+            row.pop('_base', None)
+            row.pop('_vol', None)
+            row['product'] = product
+            found[which] = row
+        return jsonify({'ok': True, 'kind': read['kind'], 'a': found['a'],
+                        'b': found['b']})
+
     def _desk_fees():
         raw = cfg.load_raw(config_path)
         settings = dict(cfg.DEFAULT_SETTINGS)

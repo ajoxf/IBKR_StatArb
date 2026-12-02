@@ -63,6 +63,13 @@
       '<div class="modal-box picker-box">' +
       '<h2>New pair <small>picked from IBKR</small>' +
       '<button type="button" class="btn picker-close">&times;</button></h2>' +
+      // TT's own name for the spread fills both legs: the contracts,
+      // which one is bought (leg B) and the month, from IBKR's list.
+      '<div class="picker-tt">From TT <input type="search" ' +
+      'class="picker-tt-q" placeholder="the spread as TT names it: ' +
+      'Feb27 RB-CL Crack · CL Feb27 - BZ Feb27 · CL Feb27-Mar27"> ' +
+      '<button type="button" class="btn picker-tt-fill">Fill both legs' +
+      '</button> <span class="picker-tt-why"></span></div>' +
       '<div class="picker-legs">' +
       ['a', 'b'].map(function (leg) {
         return '<div class="picker-leg" data-leg="' + leg + '">' +
@@ -96,7 +103,49 @@
     box.addEventListener('click', onClick);
     box.addEventListener('input', onInput);
     box.addEventListener('change', onChange);
+    box.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && e.target.closest('.picker-tt-q')) {
+        e.preventDefault();
+        fillFromTT();
+      }
+    });
     return box;
+  }
+
+  function fillFromTT() {
+    var box = node();
+    var text = box.querySelector('.picker-tt-q').value.trim();
+    var why = box.querySelector('.picker-tt-why');
+    if (!text) {
+      why.className = 'picker-tt-why down';
+      why.textContent = 'type the spread as TT names it first';
+      return;
+    }
+    why.className = 'picker-tt-why';
+    why.textContent = 'asking IBKR for both contracts…';
+    getJson('/api/tt_spread?q=' + encodeURIComponent(text))
+      .then(function (body) {
+        if (!body.ok) {
+          why.className = 'picker-tt-why down';
+          why.textContent = body.error || 'no answer';
+          return;
+        }
+        why.className = 'picker-tt-why up';
+        why.textContent = 'B ' + body.b.local_symbol + ' (bought) − A ' +
+          body.a.local_symbol + ' — check the price below against TT';
+        local.legs.a = body.a;
+        local.legs.b = body.b;
+        local.check = null;
+        local.choice = null;
+        renderLegs();
+        ['a', 'b'].forEach(function (leg) {
+          var input = box.querySelector('.picker-leg[data-leg="' + leg +
+                                        '"] .picker-q');
+          input.value = body[leg].product.code;
+          loadMonths(leg, body[leg].product.code);
+        });
+        runCheck();
+      });
   }
 
   function open(prefill) {
@@ -505,6 +554,7 @@
       return;
     }
     if (target.closest('.picker-run')) { return runCheck(); }
+    if (target.closest('.picker-tt-fill')) { return fillFromTT(); }
     if (target.closest('.picker-swap')) {
       var a = local.legs.a;
       local.legs.a = local.legs.b;
