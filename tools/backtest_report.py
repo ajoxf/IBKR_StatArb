@@ -416,6 +416,31 @@ def main():
                                   stats(saved['trades'])):
             print(line)
     print()
+    print('Trades (exchange time, CT):')
+    for row in rows_for(with_stop['trades']):
+        print(f"  #{row['#']} {row['side']:14} in {row['entered (CT)']} "
+              f"at {row['entry']} (z {row['entry z']})  out "
+              f"{row['exited (CT)']} at {row['exit']}  {row['exit reason']}"
+              f"  P&L {row['P&L $']}  MAE {row['MAE $']}  MFE {row['MFE $']}")
+    held = sorted((with_stop.get('held') or {}).items(),
+                  key=lambda kv: -kv[1])
+    if held:
+        print()
+        print('Signals the Algo HELD BACK in the window, and why '
+              '(candles; one signal can be held on several):')
+        for reason, count in held[:12]:
+            print(f'  {count:5}  {reason}')
+    params = algo_module.clean_params(
+        dict(pair.algo_params or {}, **(overrides or {})))
+    print()
+    print('Settings replayed: entry z {entry_z}, back {reentry_back}, band '
+          '{length} x {timeframe_min}m, max entry z {max_entry_z}, edge '
+          '{edge_on}, regime {regime_on}, trend {trend_on}, back to mean '
+          '{reversion_on}, stop on {stop_loss_on} ({stop_mode}), target '
+          '{target_mode}, time stop {time_stop_on} ({time_stop_candles} '
+          'candles)'.format(**params))
+    print(f"Stop / target used: {with_stop.get('levels')}")
+    print()
     print(f'Trader report: {trader_path}')
     print(f'Trade list:    {html_path}')
     print(f'CSV:           {csv_path}')
