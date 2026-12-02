@@ -424,3 +424,63 @@ def test_batch_files_check_out_with_windows_line_endings():
     _, root = _batch_lines()
     with open(os.path.join(root, '.gitattributes'), encoding='utf-8') as f:
         assert '*.bat text eol=crlf' in f.read()
+
+
+# --- Auto restart -------------------------------------------------------
+#
+#     The launcher falling over while the desk is up exits CRASHED, and
+#     START-TRADING.bat starts it again on that code ONLY: a refused
+#     second copy (1) or a Ctrl+C (0) must never loop.
+
+def _run_loop_raising(workdir, monkeypatch, error):
+    calls = []
+
+    def check(path):
+        calls.append(path)
+        raise error
+    monkeypatch.setattr(start, 'check_config', check)
+    monkeypatch.setattr(sys, 'argv', ['start.py', '--no-web',
+                                      '--no-browser'])
+    code = start.main()
+    assert calls, 'the supervising loop never ran'
+    return code
+
+
+def test_a_launcher_that_falls_over_while_running_exits_crashed(
+        workdir, monkeypatch):
+    code = _run_loop_raising(workdir, monkeypatch, RuntimeError('boom'))
+    assert code == start.CRASHED == 75
+
+
+def test_CONTROL_a_ctrl_c_is_a_stop_not_a_crash(workdir, monkeypatch):
+    code = _run_loop_raising(workdir, monkeypatch, KeyboardInterrupt())
+    assert code in (0, None)
+
+
+def test_the_batch_starts_the_desk_again_only_on_crashed():
+    lines, _ = _batch_lines()
+    text = '\n'.join(lines)
+    run = text.index(':run_desk')
+    branch = text.index('if errorlevel 75 if not errorlevel 76', run)
+    assert text.index('start.py --config config.json', run) < branch
+    assert 'goto run_desk' in text[branch:branch + 400]
+    # The safety tests come before the loop: a restart never skips them
+    # on a new build, and never re-runs them on the same one.
+    assert text.index('-m pytest tests -q') < run
+
+
+def test_auto_restart_on_and_off_touch_only_the_users_startup_entry():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    on = open(os.path.join(root, 'AUTO-RESTART-ON.bat'),
+              encoding='utf-8').read()
+    off = open(os.path.join(root, 'AUTO-RESTART-OFF.bat'),
+               encoding='utf-8').read()
+    entry = r'Programs\Startup'
+    assert entry in on and entry in off
+    assert 'START-TRADING.bat' in on      # the same start, tests first
+    assert 'NEXUS IB.cmd' in on and 'NEXUS IB.cmd' in off
+    for text in (on, off):
+        text.encode('ascii')               # plain ASCII, like the launcher
+        lowered = text.lower()
+        for word in ('schtasks', 'reg add', 'runas', 'password'):
+            assert word not in lowered, word

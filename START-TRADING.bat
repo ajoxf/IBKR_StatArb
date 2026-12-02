@@ -177,7 +177,18 @@ echo.
 echo   All checks passed. Starting the engine and opening the ladders.
 echo   Leave this window open - closing it stops trading.
 echo.
+:run_desk
 %PY% start.py --config config.json
+REM  75 is start.py's CRASHED: the launcher fell over while the desk was
+REM  up. Bring it back by itself - the tests have passed already. Any
+REM  other code (a Ctrl+C, a second copy refused) stops here as before.
+if errorlevel 75 if not errorlevel 76 (
+  echo.
+  echo   [!] The desk stopped unexpectedly - starting it again in 15
+  echo       seconds. Close this window to stop it for good.
+  timeout /t 15 /nobreak >nul
+  goto run_desk
+)
 
 echo.
 echo   The engine has stopped. Nothing was ever sent from this desk: your

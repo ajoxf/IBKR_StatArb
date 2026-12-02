@@ -35,6 +35,11 @@ import time
 
 from ibtrader.config import TraderConfig, engine_hold_reasons
 
+#: The exit code for "the launcher fell over while running": the one
+#: code START-TRADING.bat starts the desk again on. Anything else (a
+#: refusal, a Ctrl+C) leaves it stopped.
+CRASHED = 75
+
 #: How long a child gets to finish its own shutdown before it is killed.
 #: Generous on purpose: the coordinator writes the book through first.
 SHUTDOWN_GRACE_SEC = 30.0
@@ -465,6 +470,18 @@ def main():
         engine.stop('the launcher was stopped')
         if web is not None:
             web.stop()
+    except Exception as e:
+        # The launcher itself fell over while the desk was up. Its
+        # children are stopped cleanly (the book is written through),
+        # and CRASHED tells START-TRADING.bat to bring the whole desk
+        # back - a refusal (port in use, exit 1) or a Ctrl+C (0) never
+        # loops.
+        logging.exception('the launcher stopped unexpectedly')
+        print(f'[launcher] stopped unexpectedly: {type(e).__name__}: {e}')
+        engine.stop('the launcher stopped unexpectedly')
+        if web is not None:
+            web.stop()
+        return CRASHED
 
 
 class Engine:
