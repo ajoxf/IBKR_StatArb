@@ -143,6 +143,15 @@ PRODUCTS = [
      'nickel lme london base metal'),
     ('SNLME', 'SNLME', 'LMEOTC', 'LME Tin (IBKR OTC)', 'Metals', None,
      'tin lme london base metal'),
+    # Henry Hub gas, CASH-SETTLED on the NG contract's final settlement
+    # (NG itself is delivered): never a delivery, whatever the date.
+    # HH is the full 10,000 MMBtu, NN a quarter (2,500), MNG a tenth.
+    ('HH', 'HH', 'NYMEX', 'Henry Hub Natural Gas (cash-settled)', 'Energy',
+     None, 'natural gas natgas henry hub cash financial'),
+    ('NN', 'NN', 'NYMEX', 'Henry Hub Natural Gas 2,500 (cash-settled)',
+     'Energy', None, 'natural gas natgas henry hub cash financial'),
+    ('MNG', 'MNG', 'NYMEX', 'Micro Henry Hub Natural Gas (cash-settled)',
+     'Energy', None, 'natural gas natgas henry hub cash micro'),
 ]
 
 #: Spreads CME recognises for a margin benefit - a STARTING table. kind:
@@ -171,6 +180,12 @@ SPREADS = [
     {'legs': ('LE', 'LE'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('GF', 'GF'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('HE', 'HE'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    # The cash-settled gas calendars (the March / April "widowmaker"
+    # among them), and cash against the delivered NG.
+    {'legs': ('HH', 'HH'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('NN', 'NN'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('MNG', 'MNG'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('NG', 'HH'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('GC', 'SI'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     # The cracks are quoted in $/bbl: 42 x HO (or RB, $/gal) - CL. The
     # gallon leg is read x 42 so the ladder shows the market's number.
@@ -240,7 +255,7 @@ MONTH_CODES = 'FGHJKMNQUVXZ'
 #: Saved as the hedge for its own full-size leg, a pair is mis-sized by
 #: that much - the Pair check says so.
 MICROS = {'MGC': 'GC', 'SIL': 'SI', 'MCL': 'CL', 'MES': 'ES', 'MNQ': 'NQ',
-          'MHG': 'HG'}
+          'MHG': 'HG', 'NN': 'HH', 'MNG': 'HH'}
 
 
 def full_size_of(code):

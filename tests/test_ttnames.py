@@ -200,3 +200,33 @@ def test_comex_minus_lme_copper_is_quoted_in_dollars_a_tonne(client):
     assert body['quote_scale']['b'] == 2204.62
     assert body['quote_scale']['a'] == 1.0
     assert body['quote_scale']['unit'] == '$/t'
+
+
+@pytest.mark.parametrize('code', ['HH', 'NN', 'MNG'])
+def test_cash_settled_henry_hub_is_in_the_picker(client, code):
+    found = {p['code']: p for p in client.get(
+        '/api/catalogue?q=henry hub').get_json()['products']}
+    assert found[code]['exchange'] == 'NYMEX'
+    assert 'cash-settled' in found[code]['name']
+    body = client.get('/api/contracts?symbol=' + code).get_json()
+    assert body['ok'] and body['months'], body
+
+
+def test_a_henry_hub_calendar_is_a_recognised_spread(client):
+    from ibtrader import catalogue
+    assert catalogue.recognised_spread('HH', 'HH')['basis'] == 'SPREAD_RATE'
+    front, back = sorted(c['contract_month'] for c in
+                         client.feed.contracts.values()
+                         if c['code'] == 'HH')[:2]
+    body = client.get('/api/tt_spread?q=HH ' + label(front) + '-' +
+                      label(back)).get_json()
+    assert body['ok'], body
+    assert body['b']['contract_month'] == front
+
+
+def test_the_small_henry_hub_contracts_are_sized_against_hh():
+    from ibtrader import catalogue
+    assert catalogue.micro_against_full('NN', 'HH') == ('NN', 'HH')
+    assert catalogue.micro_against_full('HH', 'MNG') == ('MNG', 'HH')
+    # CONTROL: two HH months are not a micro against a full size.
+    assert catalogue.micro_against_full('HH', 'HH') is None
