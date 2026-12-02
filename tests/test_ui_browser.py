@@ -6312,17 +6312,56 @@ def test_sessions_opens_a_timeline_with_the_moment_marked(page):
 # -- the Exchanges page: the IBKR price source ---------------------------------
 
 #: The .env keys the Exchanges page writes. Saving goes through
-#: `os.environ` too, in THIS process, so every test that saves puts them
-#: back (monkeypatch) - another module must not inherit a port.
+#: `os.environ` too, in THIS process - another module must not inherit a
+#: port. `_ib_env_stays_in_its_test` owns them, not monkeypatch: a test
+#: that set a key a second time, after a save had written it, had
+#: monkeypatch put the SAVED value back (IB_PORT=7497 then leaked into
+#: every module that ran later).
 IB_KEYS = ('IB_APP', 'IB_HOST', 'IB_PORT', 'IB_CLIENT_ID', 'IB_PAPER')
 
 
-def _clean_ib_env(monkeypatch, **values):
+def _strip_ib_keys(env_path):
+    """Take the IBKR keys out of a .env, leaving any other line alone."""
+    try:
+        lines = env_path.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return
+    kept = [line for line in lines
+            if line.split('=', 1)[0].strip() not in IB_KEYS]
+    if kept != lines:
+        env_path.write_text('\n'.join(kept) + ('\n' if kept else ''),
+                            encoding='utf-8')
+
+
+@pytest.fixture(autouse=True)
+def _ib_env_stays_in_its_test(request):
+    """Every test leaves IB_* as it found them: `os.environ` back to its
+    values before the test, and the IBKR keys out of the .env beside the
+    module's config, which `Config.from_file` would otherwise load back
+    (override=True) on a later request."""
+    before = {key: os.environ.get(key) for key in IB_KEYS}
+    env_path = None
+    if 'server' in request.fixturenames:
+        env_path = Path(request.getfixturevalue('server')[1]['config']) \
+            .parent / '.env'
+    yield
+    if env_path is not None:
+        _strip_ib_keys(env_path)
+    for key, value in before.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
+
+def _clean_ib_env(**values):
+    """IB_* set to `values`, every other IB key gone - for this test only
+    (`_ib_env_stays_in_its_test` puts them back)."""
     for key in IB_KEYS:
         if key in values:
-            monkeypatch.setenv(key, values[key])
+            os.environ[key] = values[key]
         else:
-            monkeypatch.delenv(key, raising=False)
+            os.environ.pop(key, None)
 
 
 def _env(page):
@@ -6357,12 +6396,11 @@ class _AnsweringIB:
         pass
 
 
-def test_the_price_source_is_IBKR_saved_from_its_row_with_no_key_asked(
-        page, monkeypatch):
+def test_the_price_source_is_IBKR_saved_from_its_row_with_no_key_asked(page):
     """No API key, secret or password exists anywhere on this desk: the
     trader logs into IB Gateway / TWS themselves. The row is the app,
     host, port, client ID and live/paper - and Save writes them to .env."""
-    _clean_ib_env(monkeypatch)
+    _clean_ib_env()
     # A fresh install: no price source saved yet (an earlier test may
     # have left one), so the row to fill in is there.
     with open(page.paths['config'], 'w', encoding='utf-8') as f:
@@ -6432,9 +6470,8 @@ def _ib_account(page, name='IB Check'):
     page.wait_for_selector(f'tr[data-account="{name}"]', timeout=WAIT)
 
 
-def test_the_exchanges_page_carries_test_and_delete_on_an_IBKR_row(
-        page, monkeypatch):
-    _clean_ib_env(monkeypatch)
+def test_the_exchanges_page_carries_test_and_delete_on_an_IBKR_row(page):
+    _clean_ib_env()
     page.click('#open-settings')
     page.wait_for_selector('.window.settings')
     _ib_account(page)
@@ -6451,13 +6488,12 @@ def test_the_exchanges_page_carries_test_and_delete_on_an_IBKR_row(
     page.click('.window.settings .close')
 
 
-def test_a_check_shows_its_answer_as_a_checklist_with_fixes(page,
-                                                             monkeypatch):
+def test_a_check_shows_its_answer_as_a_checklist_with_fixes(page):
     """A checklist that only says FAIL is one that sends the operator
     to a forum: what did not answer, where, and what to do about it -
     and, if the OTHER app answers on its own port, that is SAID, with a
     button to use it. Never switched to by itself."""
-    _clean_ib_env(monkeypatch, IB_APP='GATEWAY', IB_PAPER='true')
+    _clean_ib_env(IB_APP='GATEWAY', IB_PAPER='true')
     page.click('#open-settings')
     page.wait_for_selector('.window.settings')
     _ib_account(page)
@@ -6485,7 +6521,7 @@ def test_a_check_shows_its_answer_as_a_checklist_with_fixes(page,
 
         # THE CONTROL: IB Gateway answering reads as a pass, in IBKR's
         # own terms - which app, its server version, paper or live.
-        _clean_ib_env(monkeypatch, IB_APP='GATEWAY', IB_PAPER='true')
+        _clean_ib_env(IB_APP='GATEWAY', IB_PAPER='true')
         page.paths['feed'] = _AnsweringIB
         page.locator('tr[data-account="IB Check"] .test-account').click()
         page.wait_for_function(
@@ -6504,11 +6540,10 @@ def test_a_check_shows_its_answer_as_a_checklist_with_fixes(page,
         page.click('.window.settings .close')
 
 
-def test_an_error_toast_is_given_a_timer_so_refusals_stop_stacking(
-        page, monkeypatch):
+def test_an_error_toast_is_given_a_timer_so_refusals_stop_stacking(page):
     """An error toast lasts longer than a success one, but it does not
     stay forever: a refusal, read, then gone."""
-    _clean_ib_env(monkeypatch)
+    _clean_ib_env()
     page.click('#open-settings')
     page.wait_for_selector('.window.settings')
     _ib_account(page)
