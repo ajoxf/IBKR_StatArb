@@ -169,3 +169,34 @@ def test_micro_copper_is_known_as_a_tenth_of_hg():
     assert catalogue.full_size_of('MHG') == 'HG'
     # CONTROL: the full size is its own.
     assert catalogue.full_size_of('HG') == 'HG'
+
+
+@pytest.mark.parametrize('code', ['CA', 'AH', 'ZSLME', 'PB', 'NI', 'SNLME'])
+def test_lme_metals_come_from_ibkrs_otc_book(client, code):
+    found = {p['code']: p for p in client.get(
+        '/api/catalogue?q=lme').get_json()['products']}
+    assert found[code]['exchange'] == 'LMEOTC'
+    assert 'IBKR OTC' in found[code]['name']     # never passed off as LME
+    body = client.get('/api/contracts?symbol=' + code).get_json()
+    assert body['ok'] and body['months'], body
+
+
+def test_lme_zinc_is_not_soybeans():
+    from ibtrader import catalogue
+    assert catalogue.product('ZSLME')['exchange'] == 'LMEOTC'
+    # CONTROL: ZS is still CBOT soybeans.
+    assert catalogue.product('ZS')['exchange'] == 'CBOT'
+
+
+def test_comex_minus_lme_copper_is_quoted_in_dollars_a_tonne(client):
+    from ibtrader import catalogue
+    row = catalogue.recognised_spread('HG', 'CA')
+    assert row['leg_b'] == 'HG' and row['basis'] == 'OUTRIGHT'
+    assert row['quote_scale'] == {'HG': 2204.62}
+    hg = [c for c in client.feed.contracts.values() if c['code'] == 'HG'][0]
+    ca = [c for c in client.feed.contracts.values() if c['code'] == 'CA'][0]
+    body = client.post('/api/pair_check', json={
+        'a': ca['con_id'], 'b': hg['con_id']}).get_json()
+    assert body['quote_scale']['b'] == 2204.62
+    assert body['quote_scale']['a'] == 1.0
+    assert body['quote_scale']['unit'] == '$/t'

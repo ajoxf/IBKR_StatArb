@@ -126,6 +126,23 @@ PRODUCTS = [
      'aluminum aluminium base metal'),
     ('MHG', 'MHG', 'COMEX', 'Micro Copper', 'Metals', 'HKNUZ',
      'copper micro base metal'),
+    # LME base metals as IBKR offers them: IBKR's OWN OTC futures on the
+    # LME price (exchange LMEOTC, IB UK the counterparty, not cleared,
+    # never delivered), monthly to the 3rd Wednesday, USD a tonne. Their
+    # bid / ask are IBKR's, NOT the LME book traded in TT - every entry
+    # is checked against TT. Needs IBKR's LME market-data subscription.
+    ('CA', 'CA', 'LMEOTC', 'LME Copper (IBKR OTC)', 'Metals', None,
+     'copper lme london base metal'),
+    ('AH', 'AH', 'LMEOTC', 'LME Aluminium (IBKR OTC)', 'Metals', None,
+     'aluminium aluminum lme london base metal'),
+    ('ZSLME', 'ZSLME', 'LMEOTC', 'LME Zinc (IBKR OTC)', 'Metals', None,
+     'zinc lme london base metal'),
+    ('PB', 'PB', 'LMEOTC', 'LME Lead (IBKR OTC)', 'Metals', None,
+     'lead lme london base metal'),
+    ('NI', 'NI', 'LMEOTC', 'LME Nickel (IBKR OTC)', 'Metals', None,
+     'nickel lme london base metal'),
+    ('SNLME', 'SNLME', 'LMEOTC', 'LME Tin (IBKR OTC)', 'Metals', None,
+     'tin lme london base metal'),
 ]
 
 #: Spreads CME recognises for a margin benefit - a STARTING table. kind:
@@ -200,6 +217,15 @@ SPREADS = [
     # Copper against aluminium: no recognised credit known - both
     # outrights unless Orient says otherwise.
     {'legs': ('HG', 'ALI'), 'kind': 'inter', 'basis': 'OUTRIGHT'},
+    # COMEX - LME copper, as the market quotes it: COMEX's premium in
+    # $/t, so HG ($/lb) is read x 2,204.62 lb a tonne. Two venues (CME
+    # and IBKR's OTC book): no offset - both outrights.
+    {'legs': ('CA', 'HG'), 'kind': 'inter', 'basis': 'OUTRIGHT',
+     'quote_scale': {'HG': 2204.62}, 'quote_unit': '$/t', 'leg_b': 'HG',
+     'market_name': 'COMEX - LME copper: 2,204.62 x HG - CA, $/t'},
+    {'legs': ('CA', 'AH'), 'kind': 'inter', 'basis': 'OUTRIGHT'},
+    {'legs': ('CA', 'CA'), 'kind': 'calendar', 'basis': 'OUTRIGHT'},
+    {'legs': ('AH', 'AH'), 'kind': 'calendar', 'basis': 'OUTRIGHT'},
     {'legs': ('ZS', 'ZM'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZS', 'ZL'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ES', 'NQ'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
