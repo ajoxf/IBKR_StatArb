@@ -75,7 +75,7 @@ def _edge_at(z, stats, filters, p):
                             p['edge_multiple'])
 
 def run(rows, params, width, cost_in, levels, offset_sec=None,
-        cutoff=(16, 55)):
+        cutoff=(16, 55), ticks=None):
     """Replay `rows` [(bucket, mid close), ...] through the Algo.
 
     - `params`: the ladder's Algo settings (cleaned here).
@@ -89,11 +89,18 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
     - `offset_sec`: the broker's clock offset, for the session cutoff
       and the broker's day.
 
+    - `ticks`: [(minute start, mid close), ...] - 1-MINUTE closes. With
+      them the replay runs as the live Algo does: the band (mean, sigma)
+      from the CLOSED candles of `rows` only, and every minute's close a
+      price update it judges - arming, the entry coming back, the
+      confirm ticks, and every exit. Without them, one look per candle.
+
     Returns {'trades': [...], 'held': {reason: count}, 'summary': {...},
     'caveats': [...]}.
     """
     p = algo_module.clean_params(params)
-    p['confirm_ticks'] = 1                 # one candle is one look
+    if not ticks:
+        p['confirm_ticks'] = 1             # one candle is one look
     # The calm filter reads the LEGS' prices, and a replay of spread
     # candles has none: it is replayed off, and said so.
     calm_skipped = p['calm_on']
@@ -114,14 +121,32 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
     day = {'date': None, 'trades': 0, 'losses_row': 0}
     last_held = None
     counter = 0
-    for i in range(len(rows)):
-        bucket, close = rows[i]
-        now = bucket + tf
-        candles = bands.SpreadCandles(tf, p['length'])
-        candles.seed(rows[:i + 1])
-        # The candles the live Algo would hold — trimmed the same way.
-        closes = candles.closes()
-        stats = candles.stats()
+    # The steps the Algo looks at: each candle's close - or, with 1-minute
+    # ticks, each minute's close, judged against the candles closed by
+    # then (the band does not move inside a candle, as live).
+    if ticks:
+        ticks = sorted((float(b), float(c)) for b, c in ticks
+                       if c is not None)
+        steps, j = [], 0
+        for minute, price in ticks:
+            at = minute + 60.0
+            while j < len(rows) and rows[j][0] + tf <= at:
+                j += 1
+            if j:
+                steps.append((at, price, j, 60.0))
+    else:
+        steps = [(rows[i][0] + tf, rows[i][1], i + 1, tf)
+                 for i in range(len(rows))]
+    seeded, candles, closes, stats = None, None, None, None
+    for i, (now, close, closed_n, step) in enumerate(steps):
+        bucket = now - step
+        if closed_n != seeded:
+            candles = bands.SpreadCandles(tf, p['length'])
+            candles.seed(rows[:closed_n])
+            # The candles the live Algo would hold — trimmed the same way.
+            closes = candles.closes()
+            stats = candles.stats()
+            seeded = closed_n
         md = {'short_spread': close - half, 'long_spread': close + half,
               'mid_spread': close, 'quote_id': i}
         broker_day = _broker_day(bucket, offset_sec)
@@ -214,14 +239,25 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
                        'entry_z': pos['entry_z'], 'edge': pos.get('edge'),
                        'closed_at': None,
                        'exit': None, 'reason': 'still open', 'pnl': None})
+    caveats = (TICK_CAVEATS if ticks else CAVEATS) + \
+        ([CALM_CAVEAT] if calm_skipped else [])
     return {'trades': trades, 'held': held,
             'summary': summarise(trades, rows, tf),
-            'caveats': CAVEATS + ([CALM_CAVEAT] if calm_skipped else [])}
+            'resolution': '1-minute' if ticks else 'candle',
+            'caveats': caveats}
 
 
 CALM_CAVEAT = ('the calm filter is not replayed: it reads the two legs\' '
                'prices, and the replay has only the spread - entries it '
                'would have held back are taken here')
+
+
+TICK_CAVEATS = [
+    'one look per MINUTE, at its close: the band from the closed candles, '
+    'the price every minute - a move inside a minute is not seen',
+    'the bid-ask is today\'s width, held constant',
+    'no warm-up and no live-feed checks — those are about the live tape',
+]
 
 
 CAVEATS = [

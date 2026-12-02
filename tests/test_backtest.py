@@ -450,3 +450,38 @@ def test_the_backtest_goes_through_the_trader_report_on_the_CT_clock():
     finally:
         trade_report.DISPLAY_ZONE = None
     assert trade_report.clock(opened).endswith('CT') is False   # CONTROL
+
+
+def test_on_1_minute_ticks_a_stop_is_caught_inside_the_candle():
+    """With 1-minute closes the Algo is judged every minute: a stop
+    crossed at the 3rd minute of a candle comes off THERE, not at the
+    candle's close. The band still moves only on closed candles. The
+    control: the same history one look per candle exits at the close,
+    further away."""
+    rows = ranging()
+    params = dict(PROTECTED, reentry_on=False, trend_on=False,
+                  confirm_ticks=1)
+    candle = backtest.run(rows, params, 0.01, COST, LEVELS)
+    assert candle['trades'], candle['summary']
+    first = candle['trades'][0]
+    # Minutes inside each candle: flat at the candle's open level, then
+    # at its close for the last minute - and, inside the candle after the
+    # first entry, a spike past the stop at minute 3.
+    ticks = []
+    for i, (bucket, close) in enumerate(rows):
+        prev = rows[i - 1][1] if i else close
+        for m in range(15):
+            price = close if m == 14 else prev
+            ticks.append((bucket + m * 60.0, price))
+    entered = first['opened_at']
+    sign = -1.0 if first['side'] == 'SELL' else 1.0
+    spike = first['entry'] - sign * (LEVELS['stop_points'] + 0.05)
+    ticks = [(t, spike) if entered + 120 <= t < entered + 180 else (t, c)
+             for t, c in ticks]
+    minute = backtest.run(rows, params, 0.01, COST, LEVELS, ticks=ticks)
+    assert minute['resolution'] == '1-minute'
+    stopped = [t for t in minute['trades'] if t['reason'] == 'STOP_LOSS']
+    assert stopped, [t['reason'] for t in minute['trades']]
+    assert any(entered < t['closed_at'] <= entered + 900
+               and (t['closed_at'] - entered) % 900 != 0 for t in stopped)
+    assert candle['resolution'] == 'candle'                  # CONTROL

@@ -702,6 +702,17 @@ class AlgoDesk:
         return self._history(pair, run, self.clock(),
                              count=int(days * per_day) + params['length'] * 2)
 
+    def minute_history(self, pair, days):
+        """`days` of 1-MINUTE spread closes from IBKR, built as the
+        candles are (both legs, the same anchor) - the price updates a
+        backtest replays the Algo on. (rows, why not)."""
+        params = dict(algo_module.clean_params(
+            getattr(pair, 'algo_params', None)), timeframe_min=1)
+        anchor = bands.round_offset(self.offset_for(pair.account_a)) or 0.0
+        run = _Run(self._signature(pair), params, anchor, self.clock())
+        return self._history(pair, run, self.clock(),
+                             count=int(days * 1440) + 10)
+
     def _history(self, pair, run, now, count=None):
         """Closed spread candles from both legs' MT5 bars, and why not."""
         params = run.params

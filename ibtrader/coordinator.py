@@ -2253,7 +2253,7 @@ class Coordinator:
         return out
 
     def algo_backtest(self, pair_key, days=5, compare=True, start=None,
-                      end=None, overrides=None):
+                      end=None, overrides=None, minutes=False):
         """Replay `days` of MT5's own 15-minute bars through this
         ladder's Algo, with its settings — and, beside it, the same run
         with re-entry and the trend filter off, so what they change is
@@ -2289,6 +2289,15 @@ class Coordinator:
             rows = [r for r in rows if r[0] < window[1]]
         if not rows:
             return {'ok': False, 'reason': note or 'no history from IBKR'}
+        ticks = None
+        if minutes:
+            # 1-MINUTE closes: the Algo judged every minute, as live.
+            ticks, why = self.algos.minute_history(pair, days)
+            if not ticks:
+                return {'ok': False, 'reason': why or 'no 1-minute history '
+                                                      'from IBKR'}
+            if window is not None:
+                ticks = [t for t in ticks if t[0] + 60.0 <= window[1]]
         md = self.market.get(pair_key)
         if not md or md.get('long_spread') is None \
                 or md.get('short_spread') is None:
@@ -2324,7 +2333,7 @@ class Coordinator:
         cutoff = PairSession(pair, self.config).cutoff
         offset = self._offset_of(pair.account_a)
         result = backtest.run(rows, params, width, cost_in, levels, offset,
-                              cutoff)
+                              cutoff, ticks=ticks)
         tf = params['timeframe_min'] * 60.0
 
         def windowed(run):
@@ -2338,10 +2347,12 @@ class Coordinator:
             return dict(run, trades=trades,
                         summary=backtest.summarise(trades, inside, tf))
         result = windowed(result)
-        backtest.excursions(result['trades'], rows, k, qty)
+        # MAE / MFE on the finest prices the replay had.
+        backtest.excursions(result['trades'], ticks or rows, k, qty)
         answer = {'ok': True, 'pair': pair_key, 'days': days,
                   'width': width, 'levels': levels, 'k': k, 'qty': qty,
                   'candles': [(float(b), float(c)) for b, c in rows],
+                  'minutes': None if not ticks else len(ticks),
                   **result}
         if window is not None:
             answer['window'] = {'from': window[0], 'to': window[1],
@@ -2351,7 +2362,7 @@ class Coordinator:
             plain = dict(params, reentry_on=False, trend_on=False)
             answer['without_protections'] = windowed(backtest.run(
                 rows, plain, width, cost_in, levels, offset,
-                cutoff))['summary']
+                cutoff, ticks=ticks))['summary']
         return answer
 
     def stop_taker_points(self, pair, md, position):

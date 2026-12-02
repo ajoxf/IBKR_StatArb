@@ -125,9 +125,9 @@ def wait_for_prices(coordinator, pair, seconds=20.0):
     return False
 
 
-def run(coordinator, pair, start, end, overrides=None):
+def run(coordinator, pair, start, end, overrides=None, minutes=True):
     answer = coordinator.algo_backtest(pair.key, start=start, end=end,
-                                       overrides=overrides)
+                                       overrides=overrides, minutes=minutes)
     if not answer.get('ok'):
         sys.exit(f'the backtest could not run: {answer.get("reason")}')
     return answer
@@ -379,6 +379,9 @@ def main():
     parser.add_argument('--time-stop-hours', type=float, default=5.0,
                         help='close a trade still on after this many hours '
                              '(default 5; 0 = the pair\'s own setting)')
+    parser.add_argument('--candles', action='store_true',
+                        help='one look per candle at its close, instead of '
+                             'every 1-minute close (the default)')
     parser.add_argument('--capital', type=float, default=None,
                         help='the capital to measure returns, Sharpe and '
                              'drawdown % on (default: CAPITAL_MANAGED on '
@@ -412,8 +415,13 @@ def main():
             overrides = {'time_stop_on': True,
                          'time_stop_candles': candles}
         print(f'Replaying "{pair.name}" {start} -> {end or "now"} CT...')
-        with_stop = run(coordinator, pair, start, end, overrides)
-        saved = run(coordinator, pair, start, end) if overrides else None
+        minutes = not args.candles
+        print('  on IBKR 1-minute closes (the band from 15-minute candles, '
+              'the Algo judged every minute, as live)...' if minutes else
+              '  one look per candle, at its close...')
+        with_stop = run(coordinator, pair, start, end, overrides, minutes)
+        saved = run(coordinator, pair, start, end, None, minutes) \
+            if overrides else None
         legs_bars = leg_bars(coordinator, pair, with_stop['window']['from']
                              - 86400, saved_params['timeframe_min'])
     finally:
@@ -438,6 +446,8 @@ def main():
     bits = (f"{pair.name or pair.key} - window {ct(window['from'])} to "
             f"{ct(window['to'])}, {window['timeframe_min']}-minute IBKR "
             f"candles, the pair's Algo as saved"
+            + (', judged on every 1-minute close' if minutes
+               else ', one look per candle')
             + (f", with a {args.time_stop_hours:g}-hour time stop"
                if overrides else '') +
             ('' if margin else ' - margin not entered, so returns on '
@@ -469,7 +479,7 @@ def main():
     if held:
         print()
         print('Signals the Algo HELD BACK in the window, and why '
-              '(candles; one signal can be held on several):')
+              '(times held; one signal can be held on several):')
         for reason, count in held[:12]:
             print(f'  {count:5}  {reason}')
     params = algo_module.clean_params(
