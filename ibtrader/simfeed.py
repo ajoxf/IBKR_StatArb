@@ -22,6 +22,9 @@ from . import catalogue, contracts
 #: code -> (multiplier, price magnifier, min tick, starting price, daily
 #: volatility as a fraction). Real contract specs; made-up prices.
 SPECS = {
+    # Coffee, cents a pound: 37,500 lb, 0.05c = $18.75.
+    'KC': (37500, 100, 0.05, 263.45, 0.020),
+    'KT': (37500, 100, 0.05, 263.45, 0.020),
     'GC': (100, 1, 0.10, 2650.0, 0.010), 'MGC': (10, 1, 0.10, 2650.0, 0.010),
     'SI': (5000, 1, 0.005, 31.20, 0.018), 'SIL': (1000, 1, 0.005, 31.20,
                                                    0.018),

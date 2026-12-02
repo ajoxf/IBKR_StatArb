@@ -24,7 +24,8 @@ number.
 """
 
 #: Product groups, in the order the picker lists them.
-GROUPS = ('Metals', 'Energy', 'Grains', 'Rates', 'Equity indices', 'FX')
+GROUPS = ('Metals', 'Energy', 'Grains', 'Rates', 'Equity indices', 'FX',
+          'Softs')
 
 #: code, ib_symbol, exchange (where to ask IBKR first), name, group,
 #: active months (letters; None = every month), searchable words.
@@ -94,6 +95,17 @@ PRODUCTS = [
      'pound sterling gbp 6b'),
     ('6A', 'AUD', 'CME', 'Australian Dollar', 'FX', 'HMUZ',
      'aussie aud 6a'),
+    # --- softs: coffee (listed last, so earlier products keep their
+    # places) ------------------------------------------------------------
+    # ICE Futures US arabica, the real coffee market: physically
+    # delivered, quoted in cents a pound. IBKR's exchange for ICE US is
+    # NYBOT, and it needs IBKR's ICE Futures US market-data subscription.
+    ('KC', 'KC', 'NYBOT', 'Coffee "C" arabica (ICE US)', 'Softs', 'HKNUZ',
+     'coffee arabica ice nybot kc'),
+    # NYMEX's cash-settled copy: settles on ICE's price, ends the day
+    # before ICE's first notice day. Thinly traded - check TT's book.
+    ('KT', 'KT', 'NYMEX', 'Coffee (NYMEX, cash-settled)', 'Softs', 'HKNUZ',
+     'coffee arabica nymex kt cash'),
 ]
 
 #: Spreads CME recognises for a margin benefit - a STARTING table. kind:
@@ -113,6 +125,10 @@ SPREADS = [
     {'legs': ('ZW', 'ZW'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('ZS', 'ZS'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('ES', 'ES'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    # ICE charges coffee calendars an inter-month margin per pair of
+    # months - Orient's figure goes in as the spread rate.
+    {'legs': ('KC', 'KC'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('KT', 'KT'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
     {'legs': ('GC', 'SI'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     # The cracks are quoted in $/bbl: 42 x HO (or RB, $/gal) - CL. The
     # gallon leg is read x 42 so the ladder shows the market's number.
@@ -144,6 +160,10 @@ SPREADS = [
      'ratio': (1, 1),
      'market_name': 'RBOB - Brent crack: 42 x RB - ICE Brent'},
     {'legs': ('HO', 'RB'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    # The same coffee on two exchanges (ICE and NYMEX): no credit across
+    # them - both outrights unless Orient says otherwise.
+    {'legs': ('KC', 'KT'), 'kind': 'inter', 'basis': 'OUTRIGHT',
+     'ratio': (1, 1), 'market_name': 'ICE coffee - NYMEX coffee, c/lb'},
     {'legs': ('ZC', 'ZW'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZS', 'ZM'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZS', 'ZL'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},

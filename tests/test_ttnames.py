@@ -116,3 +116,25 @@ def test_an_unreadable_name_is_refused_before_ibkr_is_asked(client):
     body = client.get('/api/tt_spread?q=crude please')
     assert body.status_code == 400
     assert 'could not read' in body.get_json()['error']
+
+
+def test_coffee_is_in_the_picker_from_ice_and_nymex(client):
+    from ibtrader import catalogue
+    found = {p['code']: p for p in client.get(
+        '/api/catalogue?q=coffee').get_json()['products']}
+    assert found['KC']['exchange'] == 'NYBOT'      # ICE Futures US
+    assert found['KT']['exchange'] == 'NYMEX'
+    # A coffee calendar is a recognised spread, margined on Orient's
+    # spread rate; ICE against NYMEX has no credit across exchanges.
+    assert catalogue.recognised_spread('KC', 'KC')['basis'] == 'SPREAD_RATE'
+    assert catalogue.recognised_spread('KT', 'KC')['basis'] == 'OUTRIGHT'
+
+
+def test_a_coffee_calendar_fills_from_its_tt_name(client):
+    front, back = months_of(client.feed, 'KC')[:2]
+    body = client.get('/api/tt_spread?q=KC ' + label(front) + '-' +
+                      label(back)).get_json()
+    assert body['ok'], body
+    assert body['b']['contract_month'] == front     # front month bought
+    assert body['a']['contract_month'] == back
+    assert body['b']['code'] == body['a']['code'] == 'KC'
