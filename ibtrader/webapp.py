@@ -1781,6 +1781,13 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         payload = request.get_json(silent=True) or {}
         raw = cfg.load_raw(config_path)
         raw.setdefault('pairs', {})
+        if key not in raw['pairs'] and not (payload.get('leg_a')
+                                            and payload.get('leg_b')):
+            # A setting for a pair that is not there - a window of a
+            # pair deleted while it was open, saving as it closes - must
+            # not bring the pair back as an empty one with no legs.
+            return jsonify({'ok': False, 'error': f'no pair {key} - it '
+                                                  f'was deleted'}), 404
         pair = raw['pairs'].setdefault(key, {})
         open_position = _open_position(status(), key)
         renaming = payload.get('name') and payload['name'] != pair.get('name')

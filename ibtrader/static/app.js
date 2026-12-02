@@ -1582,6 +1582,9 @@
      */
     var id = panelId('fair', key);
     if (on) { openPanel(id); } else { closePanel(id); }
+    // A deleted pair's window: closed, and nothing saved for a pair
+    // that is gone.
+    if (!(state.snapshot.pairs || {})[key]) { return; }
     setPair(key, {algo_window: !!on});
     var row = (state.snapshot.pairs || {})[key];
     if (row) { row.algo_window = !!on; }           // before the next poll
@@ -5288,7 +5291,14 @@
       // it — a signal nobody can see is a signal nobody watches. LIVE
       // holding a position asks first what to do with it, and the
       // window stays until the engine says the Algo is off.
-      var row = (state.snapshot.pairs || {})[key] || {};
+      var row = (state.snapshot.pairs || {})[key];
+      if (!row) {
+        // The pair has been deleted: there is no Algo left to switch off
+        // (the engine refuses, "no pair ..."), and the window must still
+        // close.
+        closePanel(panelId('algo', key));
+        return;
+      }
       setAlgo(key, row.algo_window ? 'FAIR_SPREAD' : 'NONE');
     });
     node.querySelector('.aw-cog').addEventListener('click', function (e) {
@@ -5476,12 +5486,50 @@
       }
       return '<div class="aw-leg" title="Leg ' + letter + ': bid / ask ' +
         'from IBKR, in TT\u2019s own price"><b>' + letter + '</b> ' +
-        escapeHtml(symbol || '?') + where + ' \u00b7 ' + quote + '</div>';
+        escapeHtml(symbol || '?') + where + ' \u00b7 ' + quote + '</div>' +
+        legExpiryHtml(letter, (row.expiry || {})[letter.toLowerCase()],
+                      (row.expiry || {}).warn_days);
     }
     return leg('A', row.symbol_a, market.leg_a_bid, market.leg_a_ask,
                row.quote_scale_a, row.meta_a, row.feed_a) +
       leg('B', row.symbol_b, market.leg_b_bid, market.leg_b_ask,
           row.quote_scale_b, row.meta_b, row.feed_b);
+  }
+
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug',
+                'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function legExpiryHtml(letter, leg, warnDays) {
+    /* A leg's expiry, under its price: IBKR's last trade date for the
+     * contract and the days left to it - red from the roll warning on.
+     * A date IBKR did not give is said, never made up. */
+    leg = leg || {};
+    var raw = String(leg.last_trade_date || '');
+    var ymd = raw.match(/^(\d{4})(\d{2})(\d{2})/);
+    var text, cls = '';
+    if (!ymd) {
+      text = 'expiry ' + DASH + ' (IBKR gave no last trade date)';
+    } else {
+      var date = Number(ymd[3]) + ' ' + MONTHS[Number(ymd[2]) - 1] + ' ' +
+        ymd[1];
+      var left = leg.days_left;
+      if (left === null || left === undefined) {
+        text = 'expires ' + date;
+      } else if (left < 0) {
+        text = 'EXPIRED ' + date;
+        cls = ' down';
+      } else {
+        text = 'expires ' + date + ' \u00b7 ' + (left === 0 ? 'today'
+          : left + ' day' + (left === 1 ? '' : 's') + ' left');
+        if (warnDays !== null && warnDays !== undefined &&
+            left <= Number(warnDays)) {
+          cls = ' down';
+        }
+      }
+    }
+    return '<div class="aw-leg-exp' + cls + '" title="Leg ' + letter +
+      ': IBKR\u2019s last trade date for ' + escapeHtml(leg.local_symbol ||
+      'this contract') + '">' + escapeHtml(text) + '</div>';
   }
 
   function marginShare(position) {

@@ -405,6 +405,22 @@ def test_the_algo_switch_is_never_written_to_the_config(web):
     assert saved['algo_window'] is True
 
 
+def test_a_setting_for_a_deleted_pair_does_not_bring_it_back(web):
+    """A deleted pair's window, still open, saves its setting as it
+    closes: that must not recreate the pair as an empty one, no legs."""
+    client, paths = web
+    answer = client.post('/api/pairs/GONE|X', json={'algo_window': False})
+    assert answer.status_code == 404
+    assert 'no pair GONE|X' in answer.get_json()['error']
+    with open(paths['config.json'], encoding='utf-8') as f:
+        assert 'GONE|X' not in json.load(f)['pairs']
+    # CONTROL: the same setting for a pair that IS there is saved.
+    assert client.post('/api/pairs/A|B', json={
+        'algo_window': False}).status_code == 200
+    with open(paths['config.json'], encoding='utf-8') as f:
+        assert json.load(f)['pairs']['A|B']['algo_window'] is False
+
+
 def test_the_signals_export_as_csv_with_blanks_not_zeros(web):
     client, paths = web
     store = Store(paths['trader.db'])

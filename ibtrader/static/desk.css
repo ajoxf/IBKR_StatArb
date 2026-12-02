@@ -544,3 +544,8 @@
 #finder .chip { display: inline-block; padding: 1px 6px; margin: 2px; border: 1px solid #444; border-radius: 3px; }
 #finder tr.greyed td { color: #777; }
 #alerts .exit-alert.entry-alert { background: #14301c; border-color: #2f8a45; color: #dcffe4; }
+/* Each leg's expiry, under its price in the Algo window. */
+.window.algowin .aw-legs .aw-leg-exp { font-size: 10px; color: #6c757d;
+  padding-left: 12px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.window.algowin .aw-legs .aw-leg-exp.down { color: #c62828; font-weight: 600; }

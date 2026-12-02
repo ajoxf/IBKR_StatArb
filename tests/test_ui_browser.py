@@ -7227,6 +7227,110 @@ def test_CONTROL_windows_that_fit_still_share_one_column(page):
     assert all(w == 900 for _, _, _, w, _ in placed), placed
 
 
+def _close_algo_window(page, deleted):
+    """Click the Algo window's close; `deleted` takes the pair out of the
+    snapshot first, as a pair deleted while its window was open is.
+    Returns (window still listed as open, commands sent)."""
+    open_ladder(page)
+    publisher = page.paths['publisher']
+    publisher.algo = 'ALGO'
+    publisher.algo_block = _algo_block()
+    try:
+        publisher.publish()
+        page.wait_for_selector('.window.algowin', timeout=WAIT)
+        before = command_count(page)
+        still_open = page.evaluate("""(deleted) => {
+            const T = window.MT5Trader, state = T.state;
+            const key = Object.keys(state.snapshot.pairs)[0];
+            if (deleted) { delete state.snapshot.pairs[key]; T.render(); }
+            document.querySelector('.window.algowin .close').click();
+            return state.open.indexOf(T.panelId('algo', key)) >= 0;
+        }""", deleted)
+        page.wait_for_timeout(400)
+        return still_open, command_count(page) - before
+    finally:
+        publisher.algo = 'NONE'
+        publisher.algo_block = None
+        publisher.publish()
+        page.wait_for_function(
+            "() => !document.querySelector('.window.algowin')", timeout=WAIT)
+
+
+def test_a_deleted_pairs_algo_window_closes_and_asks_the_engine_nothing(page):
+    # The engine refused "no pair ..." to switching a deleted pair's Algo
+    # off, and the window - which waits for the engine to say the Algo
+    # is off - could never be closed.
+    still_open, sent = _close_algo_window(page, deleted=True)
+    assert not still_open
+    assert sent == 0
+
+
+def test_CONTROL_a_live_pairs_algo_window_switches_the_algo_off(page):
+    still_open, sent = _close_algo_window(page, deleted=False)
+    assert sent == 1
+    sent = last_command(page)
+    # Off, or back to the fair window where the pair has it on.
+    assert sent['kind'] == 'set_algo', sent
+    assert sent['payload']['pair'] == 'XAUUSD_|GC1226', sent
+    assert sent['payload']['algo'] in ('NONE', 'FAIR_SPREAD'), sent
+
+
+def _algo_leg_expiries(page, expiry):
+    """The Algo window's two expiry lines for a published `expiry`, as
+    [(text, red)]."""
+    open_ladder(page)
+    publisher = page.paths['publisher']
+    was = dict(publisher.pair_extra)
+    publisher.algo = 'ALGO'
+    publisher.algo_block = _algo_block()
+    publisher.pair_extra['expiry'] = expiry
+    try:
+        publisher.publish()
+        page.wait_for_selector('.window.algowin .aw-leg-exp', timeout=WAIT)
+        page.wait_for_function(
+            "() => document.querySelectorAll('.window.algowin .aw-leg-exp')"
+            ".length === 2", timeout=WAIT)
+        page.evaluate('() => window.MT5Trader.render()')
+        return page.evaluate("""() => Array.from(document.querySelectorAll(
+            '.window.algowin .aw-leg-exp')).map(n => [n.textContent,
+            n.classList.contains('down')])""")
+    finally:
+        publisher.pair_extra.clear()
+        publisher.pair_extra.update(was)
+        publisher.algo = 'NONE'
+        publisher.algo_block = None
+        publisher.publish()
+        page.wait_for_function(
+            "() => !document.querySelector('.window.algowin')", timeout=WAIT)
+
+
+def test_the_algo_window_shows_each_legs_expiry_red_near_the_roll(page):
+    lines = _algo_leg_expiries(page, {
+        'warn_days': 5,
+        'a': {'last_trade_date': '20261221', 'days_left': 19,
+              'local_symbol': 'CLF7'},
+        'b': {'last_trade_date': '20261205', 'days_left': 3,
+              'local_symbol': 'BZG7'}})
+    assert len(lines) == 2, lines
+    (a, a_red), (b, b_red) = lines
+    assert a == 'expires 21 Dec 2026 \u00b7 19 days left', a
+    assert b == 'expires 5 Dec 2026 \u00b7 3 days left', b
+    assert b_red                              # inside the roll warning
+    # CONTROL: outside the warning it is plain.
+    assert not a_red
+
+
+def test_a_leg_with_no_expiry_from_IBKR_says_so(page):
+    lines = _algo_leg_expiries(page, {
+        'warn_days': 5,
+        'a': {'last_trade_date': None, 'days_left': None},
+        'b': {'last_trade_date': '20270120', 'days_left': None,
+              'local_symbol': 'CLG7'}})
+    assert lines[0][0].startswith('expiry \u2014'), lines
+    assert 'IBKR gave no last trade date' in lines[0][0]
+    assert lines[1][0] == 'expires 20 Jan 2027', lines
+
+
 def test_the_dollar_keypad_sizes_by_total_margin_and_the_buttons_say_it(
         page):
     """The ladder's $ keypad and box are the TOTAL MARGIN of the trade,
