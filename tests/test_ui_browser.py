@@ -8972,3 +8972,22 @@ def test_the_algo_title_badge_follows_the_soonest_leg(page):
     hidden, _, _ = badge({'warn_days': 10, 'a': {'days_left': 18},
                           'b': {'days_left': 48}})
     assert hidden
+
+
+def test_tt_compare_shows_tts_price_and_whether_it_agrees_with_ibkr(page):
+    def line(tt, bid, ask, scale=1):
+        return page.evaluate("""([tt, bid, ask, scale]) =>
+            window.MT5Trader.ttLegHtml('A', tt, bid, ask, scale)""",
+                             [tt, bid, ask, scale])
+    live = {'state': 'LIVE', 'alias': 'CL Feb27', 'name': 'CL Feb27',
+            'bid': 85.76, 'ask': 85.79}
+    same = line(live, 85.76, 85.79)
+    assert 'same as IBKR' in same and 'differs' not in same, same
+    assert 'CL Feb27' in same and '85.76 / 85.79' in same
+    off = line(live, 85.75, 85.79)
+    assert 'differs' in off and 'bid +0.01' in off, off
+    down = line({'state': 'NO_SUCH_CONTRACT', 'alias': 'CL Dec39',
+                 'text': 'TT: NotFound CL Dec39'}, 85.76, 85.79)
+    assert 'down' in down and 'NotFound CL Dec39' in down, down
+    # CONTROL: TT prices off - nothing is drawn.
+    assert line(None, 85.76, 85.79) == ''

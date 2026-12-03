@@ -184,6 +184,17 @@ class Coordinator:
                     env=self._calendar_env, clock=clock)
             except Exception as e:                # the desk runs without it
                 logging.warning('economic calendar off: %s', e)
+        #: TT's prices beside IBKR's (TT_PRICES = COMPARE), read through
+        #: the TT bridge on this PC. A reading only: nothing decides on
+        #: it yet, and it has no order path.
+        self.tt = None
+        if str(self.config.get('TT_PRICES', 'OFF')).upper() == 'COMPARE':
+            try:
+                from .ttprices import TTPrices
+                self.tt = TTPrices(port=int(self.config.get(
+                    'TT_BRIDGE_PORT', 8020)), clock=clock)
+            except Exception as e:                # the desk runs without it
+                logging.warning('TT prices off: %s', e)
         self.chart_path = chart_path(status_path)
         self.clock = clock
         self.sleep = sleep
@@ -3634,6 +3645,10 @@ class Coordinator:
                 'symbol_b': (pair.meta_b or {}).get('local_symbol')
                 or pair.symbol_b,
                 'con_a': pair.symbol_a, 'con_b': pair.symbol_b,
+                # TT's bid / ask for the same contract (TT_PRICES =
+                # COMPARE), with the match and its state; None when off.
+                'tt_a': self._tt_leg(pair.symbol_a, pair.meta_a),
+                'tt_b': self._tt_leg(pair.symbol_b, pair.meta_b),
                 # A leg read x k (the crack's HO: $/gal x 42 = $/bbl):
                 # the screen shows TT's own price as price / k.
                 'quote_scale_a': quote_scale(pair.symbol_a),
@@ -3845,13 +3860,22 @@ class Coordinator:
             'calendar': self._economic_calendar(pairs),
         }
 
+    def _tt_leg(self, symbol, meta):
+        """One leg's TT twin and its price, or None with TT off."""
+        if self.tt is None:
+            return None
+        from .contracts import split_symbol
+        con_id = split_symbol(symbol)[0]
+        self.tt.want(con_id, meta)
+        return self.tt.quote(con_id)
+
     def expiry_warning(self, pair):
         """Both legs' days to their last trade date (IBKR's), and a
         warning ROLL_WARN_DAYS (or the pair's own) before the first."""
         from . import contracts as contract_math
         warn_days = pair.roll_warn_days
         if warn_days is None:
-            warn_days = self.config.get('ROLL_WARN_DAYS', 5)
+            warn_days = self.config.get('ROLL_WARN_DAYS', 10)
         out = {'warn_days': warn_days, 'warning': None}
         soonest = None
         for leg, meta in (('a', pair.meta_a), ('b', pair.meta_b)):
@@ -4233,6 +4257,8 @@ class Coordinator:
         down nobody is watching the spread. Recorded positions stay in
         the database and are recovered at the next start."""
         self._stop.set()
+        if self.tt is not None:
+            self.tt.stop()
         self.book.cancel_where(reason='the system stopped — working levels '
                                       'do not survive a restart')
         return {'when': 'shutdown', 'cancelled': [], 'failed': [],

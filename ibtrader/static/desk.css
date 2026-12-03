@@ -558,3 +558,9 @@
   font-weight: 700; font-size: 11px; padding: 0 6px; border-radius: 3px;
   margin-right: 6px; }
 .window.algowin .aw-expiry[hidden] { display: none; }
+/* TT's price for the same contract (TT_PRICES = COMPARE). */
+.window.algowin .aw-legs .aw-leg-tt { font-size: 10px; color: #2e7d32;
+  padding-left: 12px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.window.algowin .aw-legs .aw-leg-tt.differs { color: #b26a00; }
+.window.algowin .aw-legs .aw-leg-tt.down { color: #c62828; }

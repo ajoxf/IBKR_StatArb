@@ -5487,6 +5487,8 @@
       return '<div class="aw-leg" title="Leg ' + letter + ': bid / ask ' +
         'from IBKR, in TT\u2019s own price"><b>' + letter + '</b> ' +
         escapeHtml(symbol || '?') + where + ' \u00b7 ' + quote + '</div>' +
+        ttLegHtml(letter, row['tt_' + letter.toLowerCase()], bid, ask,
+                  scale) +
         legExpiryHtml(letter, (row.expiry || {})[letter.toLowerCase()],
                       (row.expiry || {}).warn_days,
                       (row.positions || []).length);
@@ -5538,6 +5540,50 @@
     return '<div class="aw-leg-exp' + cls + '" title="Leg ' + letter +
       ': IBKR\u2019s last trade date for ' + escapeHtml(leg.local_symbol ||
       'this contract') + '">' + escapeHtml(text) + '</div>';
+  }
+
+  function ttLegHtml(letter, tt, bid, ask, scale) {
+    /* TT_PRICES = COMPARE: TT's bid / ask for the same contract, under
+     * IBKR's, and whether they agree - Stage 1's check that the match is
+     * right before TT's prices are trusted for anything. Nothing when
+     * TT prices are off. */
+    if (!tt) { return ''; }
+    function p(x) {
+      return x === null || x === undefined ? DASH
+        : String(Number(Number(x).toPrecision(7)));
+    }
+    var name = escapeHtml(tt.name || tt.alias || '?');
+    var text, cls = 'aw-leg-tt';
+    if (tt.state === 'LIVE') {
+      scale = Number(scale) || 1;
+      var same = bid !== null && bid !== undefined && ask !== null &&
+        ask !== undefined &&
+        Math.abs(tt.bid - bid / scale) < 1e-9 &&
+        Math.abs(tt.ask - ask / scale) < 1e-9;
+      var off = [];
+      if (!same && bid !== null && bid !== undefined) {
+        off.push('bid ' + signedDiff(tt.bid - bid / scale));
+      }
+      if (!same && ask !== null && ask !== undefined) {
+        off.push('ask ' + signedDiff(tt.ask - ask / scale));
+      }
+      text = 'TT ' + name + ' \u00b7 ' + p(tt.bid) + ' / ' + p(tt.ask) +
+        ' \u00b7 ' + (same ? 'same as IBKR' : 'TT vs IBKR: ' +
+          (off.join(', ') || 'IBKR has no price'));
+      if (!same) { cls += ' differs'; }
+    } else {
+      text = 'TT ' + name + ' \u00b7 ' + escapeHtml(tt.state || '?') +
+        ' \u2014 ' + escapeHtml(tt.text || '');
+      cls += ' down';
+    }
+    return '<div class="' + cls + '" title="Leg ' + letter + ': TT\u2019s ' +
+      'own bid / ask for the same contract, through the TT bridge. ' +
+      'Shown to compare - signals still read IBKR.">' + text + '</div>';
+  }
+
+  function signedDiff(x) {
+    var v = Number(Number(x).toPrecision(6));
+    return (v > 0 ? '+' : '') + v;
   }
 
   function expiringSoon(left, warnDays) {
@@ -11277,6 +11323,7 @@ function anHeld(seconds) {
     toastOutcome: toastOutcome, nextWait: nextWait, REFRESH_MS: REFRESH_MS,
     POLL_STALL_MS: POLL_STALL_MS,
     legExpiryHtml: legExpiryHtml,
+    ttLegHtml: ttLegHtml,
     expiryBadge: expiryBadge,
     renderLadder: renderLadder, tileRight: tileRight, planRight: planRight,
     TILE_CHART_MIN_H: TILE_CHART_MIN_H

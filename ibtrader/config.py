@@ -377,6 +377,14 @@ DEFAULT_SETTINGS = {
     # data is chosen. On, it reads ForexFactory and the US agencies and
     # shows high-impact releases on the desk and in Telegram.
     'CALENDAR_ON': False,
+    #: TT's own prices through the Nexus TT bridge (`ttbridge/`, the
+    #: trader's TT .NET SDK app key): OFF, or COMPARE - TT's bid / ask
+    #: beside IBKR's on each leg in the Algo window. Signals and
+    #: recordings still read IBKR. Read only: the bridge has no order
+    #: path. Takes effect when the engine restarts.
+    'TT_PRICES': 'OFF',
+    #: Where the bridge listens, on this PC only.
+    'TT_BRIDGE_PORT': 8020,
     'CALENDAR_ALERT_MIN': 15.0,
     # Whose high-impact events ForexFactory adds: the G10 currencies.
     'CALENDAR_CURRENCIES': 'USD,EUR,JPY,GBP,CHF,CAD,AUD,NZD,SEK,NOK',

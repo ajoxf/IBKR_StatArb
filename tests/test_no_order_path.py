@@ -161,3 +161,69 @@ def test_CONTROL_an_innocent_module_passes(tmp_path):
     root = _plant(tmp_path, 'innocent.py',
                   'def record(x):\n    return {"ok": True, "x": x}\n')
     assert order_paths(root) == []
+
+
+# -- The TT bridge (C#, ttbridge/) ----------------------------------------
+#
+# The TT .NET SDK CAN place orders. The bridge must use its PRICE side
+# only, so any order, trade or fill class of the SDK - or a call that
+# sends one - fails the build, read off the source with comments and
+# strings removed (a comment SAYING "no OrderProfile" is fine).
+
+import re
+
+TT_FORBIDDEN = re.compile(
+    r'\b(Order\w*|\w*Order|TradeSubscription|InstrumentTradeSubscription'
+    r'|AlgoTradeSubscription|\w*TradeSubscription\w*|SendOrder|BuySell'
+    r'|OrderProfile|OrderAdded|OrderFilled|Fill\w*Event\w*|Fill)\b')
+
+
+def _strip_csharp(source):
+    """The C# with // and /* */ comments and string literals blanked."""
+    source = re.sub(r'/\*.*?\*/', ' ', source, flags=re.S)
+    source = re.sub(r'@?\$?"(?:\\.|[^"\\])*"', '""', source)
+    source = re.sub(r"'(?:\\.|[^'\\])'", "''", source)
+    return re.sub(r'//[^\n]*', '', source)
+
+
+def tt_order_paths(root=ROOT):
+    found = []
+    for path in sorted((root / 'ttbridge').rglob('*.cs')):
+        rel = path.relative_to(root).as_posix()
+        code = _strip_csharp(path.read_text(encoding='utf-8'))
+        for number, line in enumerate(code.splitlines(), 1):
+            for match in TT_FORBIDDEN.finditer(line):
+                found.append((rel, number, match.group(0)))
+    return found
+
+
+def test_the_tt_bridge_has_no_order_path():
+    assert (ROOT / 'ttbridge' / 'Program.cs').exists()
+    found = tt_order_paths()
+    assert found == [], (
+        'the TT bridge touches an order class - it reads prices only:\n'
+        + '\n'.join(f'  {f}:{line}  {what}' for f, line, what in found))
+
+
+@pytest.mark.parametrize('source', [
+    'var profile = new OrderProfile(account, instrument);\n',
+    'var ts = new InstrumentTradeSubscription(d, instrument);\n',
+    'ts.SendOrder(profile);\n',
+    'profile.BuySell = BuySell.Buy;\n',
+    'var t = new TradeSubscription(d);\n',
+    'ts.OrderFilled += OnFill;\n',
+])
+def test_CONTROL_a_planted_tt_order_call_fails_the_check(tmp_path, source):
+    (tmp_path / 'ttbridge').mkdir()
+    (tmp_path / 'ttbridge' / 'Planted.cs').write_text(source)
+    assert tt_order_paths(tmp_path), f'not caught: {source!r}'
+
+
+def test_CONTROL_comments_and_strings_naming_orders_pass(tmp_path):
+    (tmp_path / 'ttbridge').mkdir()
+    (tmp_path / 'ttbridge' / 'Ok.cs').write_text(
+        '// no OrderProfile, no SendOrder here\n'
+        '/* TradeSubscription is never used */\n'
+        'Console.WriteLine("no OrderProfile");\n'
+        'var p = new PriceSubscription(i, d);\n')
+    assert tt_order_paths(tmp_path) == []
