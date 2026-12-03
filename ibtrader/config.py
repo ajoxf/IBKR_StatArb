@@ -146,9 +146,11 @@ DEFAULT_SETTINGS = {
     #: is not answering. A terminal started late joins by itself.
     'LEG_RETRY_SEC': 5.0,
     # --- futures (NEXUS IB) ---------------------------------------------
-    #: Warn this many days before a leg's last trade date. A roll is
-    #: never silent: it is a new pair, or an explicit Roll.
-    'ROLL_WARN_DAYS': 5,
+    #: Warn this many days before a leg's last trade date - the Algo
+    #: window's expiry turns red and its title says EXPIRES, so open
+    #: positions are managed in time. A roll is never silent: it is a new
+    #: pair, or an explicit Roll.
+    'ROLL_WARN_DAYS': 10,
     # Every enabled pair's Algo starts in SIGNALS, so the Algo window
     # and chart calculate from the first poll (records nothing itself).
     'ALGO_ON_AT_START': True,

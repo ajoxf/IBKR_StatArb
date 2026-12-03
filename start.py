@@ -47,6 +47,36 @@ BACKOFF_START_SEC = 1.0
 BACKOFF_MAX_SEC = 30.0
 
 
+#: Settings an older config.example.json pinned, that the desk has
+#: since changed on the trader's request: (name, pinned value, new value,
+#: why). Moved ONCE, at start, and said on the console - a value the
+#: example pinned is not one the trader chose. Anything else is kept.
+SETTING_MOVES = [
+    ('ROLL_WARN_DAYS', 5, 10,
+     'contracts within 10 days of expiry are highlighted (asked for '
+     '3 Dec 2026)'),
+]
+
+
+def move_pinned_settings(config_path):
+    """Apply SETTING_MOVES to config.json; returns what was moved."""
+    from ibtrader import config as cfg
+    try:
+        raw = cfg.load_raw(config_path)
+    except Exception:
+        return []
+    settings = raw.get('settings') or {}
+    moved = []
+    for name, pinned, new, why in SETTING_MOVES:
+        if name in settings and settings[name] == pinned:
+            settings[name] = new
+            moved.append(f'{name} {pinned} -> {new}: {why}')
+    if moved:
+        raw['settings'] = settings
+        cfg.save_raw(config_path, raw)
+    return moved
+
+
 def first_run(config_path):
     """Make the files a first run needs, and say what happened.
 
@@ -359,6 +389,8 @@ def main():
         pass                       # never stop a start over a log file
 
     made = first_run(args.config)
+    for line in move_pinned_settings(args.config):
+        print(f'[launcher] setting changed: {line}')
     for path in made:
         print(f'[launcher] created {path}')
 

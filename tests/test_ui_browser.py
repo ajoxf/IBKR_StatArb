@@ -7329,7 +7329,7 @@ def test_the_algo_window_shows_each_legs_expiry_red_near_the_roll(page):
     assert len(lines) == 2, lines
     (a, a_red), (b, b_red) = lines
     assert a == 'expires 21 Dec 2026 \u00b7 19 days left', a
-    assert b == 'expires 5 Dec 2026 \u00b7 3 days left', b
+    assert b.startswith('expires 5 Dec 2026 \u00b7 3 days left'), b
     assert b_red                              # inside the roll warning
     # CONTROL: outside the warning it is plain.
     assert not a_red
@@ -8918,3 +8918,57 @@ def test_a_tt_name_the_desk_cannot_read_is_said_and_picks_nothing(page):
     finally:
         page.unroute('**/api/tt_spread*')
         page.evaluate('() => window.NexusPicker.close()')
+
+
+
+def test_a_leg_inside_ten_days_says_so_in_the_algo_title_and_line(page):
+    """The trader asked for every contract within 10 days of expiry to
+    stand out so its positions are managed: the leg's line says what to
+    do, and the Algo window's title says EXPIRES."""
+    lines = _algo_leg_expiries(page, {
+        'warn_days': 10,
+        'a': {'last_trade_date': '20261221', 'days_left': 18,
+              'local_symbol': 'CLF7'},
+        'b': {'last_trade_date': '20261210', 'days_left': 7,
+              'local_symbol': 'BZF7'}})
+    (a, a_red), (b, b_red) = lines
+    assert b_red and 'roll before entering' in b, b
+    # CONTROL: 18 days out is outside the warning, plain.
+    assert not a_red and 'roll' not in a, a
+
+
+def test_the_expiry_line_counts_the_open_positions_to_manage(page):
+    html = page.evaluate("""() => window.MT5Trader.legExpiryHtml('B',
+        {last_trade_date: '20261210', days_left: 7, local_symbol: 'BZF7'},
+        10, 2)""")
+    assert 'expiring' in html
+    assert '2 positions open: close or roll in TT' in html
+    # CONTROL: outside the warning, the open positions are not mentioned.
+    calm = page.evaluate("""() => window.MT5Trader.legExpiryHtml('B',
+        {last_trade_date: '20270120', days_left: 48, local_symbol: 'BZG7'},
+        10, 2)""")
+    assert 'expiring' not in calm and 'position' not in calm
+
+
+def test_the_algo_title_badge_follows_the_soonest_leg(page):
+    def badge(expiry, positions=0):
+        return page.evaluate("""([expiry, n]) => {
+            const node = document.createElement('section');
+            node.innerHTML = '<span class="aw-mode"></span>';
+            window.MT5Trader.expiryBadge(node, {expiry: expiry,
+                positions: new Array(n).fill({})});
+            const b = node.querySelector('.aw-expiry');
+            return [b.hidden, b.textContent, b.title];
+        }""", [expiry, positions])
+    hidden, text, title = badge({
+        'warn_days': 10, 'warning': 'leg B BZF7 has its last trade in 7 days',
+        'a': {'days_left': 9}, 'b': {'days_left': 7}}, 1)
+    assert not hidden and text == 'EXPIRES 7d', text
+    assert '1 position open' in title, title
+    hidden, text, _ = badge({'warn_days': 10, 'a': {'days_left': -1},
+                             'b': {'days_left': 30}})
+    assert not hidden and text == 'EXPIRED'
+    # CONTROL: both legs outside the warning - no badge.
+    hidden, _, _ = badge({'warn_days': 10, 'a': {'days_left': 18},
+                          'b': {'days_left': 48}})
+    assert hidden

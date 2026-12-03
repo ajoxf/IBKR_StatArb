@@ -5488,7 +5488,8 @@
         'from IBKR, in TT\u2019s own price"><b>' + letter + '</b> ' +
         escapeHtml(symbol || '?') + where + ' \u00b7 ' + quote + '</div>' +
         legExpiryHtml(letter, (row.expiry || {})[letter.toLowerCase()],
-                      (row.expiry || {}).warn_days);
+                      (row.expiry || {}).warn_days,
+                      (row.positions || []).length);
     }
     return leg('A', row.symbol_a, market.leg_a_bid, market.leg_a_ask,
                row.quote_scale_a, row.meta_a, row.feed_a) +
@@ -5499,10 +5500,12 @@
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug',
                 'Sep', 'Oct', 'Nov', 'Dec'];
 
-  function legExpiryHtml(letter, leg, warnDays) {
+  function legExpiryHtml(letter, leg, warnDays, openCount) {
     /* A leg's expiry, under its price: IBKR's last trade date for the
-     * contract and the days left to it - red from the roll warning on.
-     * A date IBKR did not give is said, never made up. */
+     * contract and the days left to it - red from the roll warning on
+     * (ROLL_WARN_DAYS, 10 by default), with what to do about it: the
+     * open positions to close or roll in TT. A date IBKR did not give
+     * is said, never made up. */
     leg = leg || {};
     var raw = String(leg.last_trade_date || '');
     var ymd = raw.match(/^(\d{4})(\d{2})(\d{2})/);
@@ -5517,19 +5520,60 @@
         text = 'expires ' + date;
       } else if (left < 0) {
         text = 'EXPIRED ' + date;
-        cls = ' down';
+        cls = ' down expiring';
       } else {
         text = 'expires ' + date + ' \u00b7 ' + (left === 0 ? 'today'
           : left + ' day' + (left === 1 ? '' : 's') + ' left');
-        if (warnDays !== null && warnDays !== undefined &&
-            left <= Number(warnDays)) {
-          cls = ' down';
+        if (expiringSoon(left, warnDays)) {
+          cls = ' down expiring';
         }
+      }
+      if (cls) {
+        text += openCount
+          ? ' \u2014 ' + openCount + ' position' + (openCount === 1 ? ''
+            : 's') + ' open: close or roll in TT'
+          : ' \u2014 roll before entering';
       }
     }
     return '<div class="aw-leg-exp' + cls + '" title="Leg ' + letter +
       ': IBKR\u2019s last trade date for ' + escapeHtml(leg.local_symbol ||
       'this contract') + '">' + escapeHtml(text) + '</div>';
+  }
+
+  function expiringSoon(left, warnDays) {
+    return left !== null && left !== undefined && (left < 0 ||
+      (warnDays !== null && warnDays !== undefined &&
+       left <= Number(warnDays)));
+  }
+
+  function expiryBadge(node, row) {
+    /* The Algo window's title says EXPIRES Nd (or EXPIRED) while either
+     * leg is inside the roll warning - seen with the window scrolled,
+     * or narrowed to its title. */
+    var expiry = row.expiry || {};
+    var soonest = null;
+    ['a', 'b'].forEach(function (leg) {
+      var left = (expiry[leg] || {}).days_left;
+      if (expiringSoon(left, expiry.warn_days) &&
+          (soonest === null || left < soonest)) {
+        soonest = left;
+      }
+    });
+    var badge = node.querySelector('.aw-expiry');
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'aw-expiry';
+      var mode = node.querySelector('.aw-mode');
+      mode.parentNode.insertBefore(badge, mode);
+    }
+    badge.hidden = soonest === null;
+    if (soonest === null) { return; }
+    var open = (row.positions || []).length;
+    badge.textContent = soonest < 0 ? 'EXPIRED'
+      : 'EXPIRES ' + (soonest === 0 ? 'TODAY' : soonest + 'd');
+    badge.title = (expiry.warning || 'a leg expires soon') +
+      (open ? ' \u2014 ' + open + ' position' + (open === 1 ? '' : 's') +
+        ' open on this pair: close or roll them in TT' : '');
   }
 
   function marginShare(position) {
@@ -5678,6 +5722,7 @@
 
     // Each leg's account number and broker, small, across the top.
     node.querySelector('.aw-legs').innerHTML = algoLegsHtml(row);
+    expiryBadge(node, row);
 
     // -- SIGNAL & POSITION ------------------------------------------------
     var direction = params.direction || 'BOTH';
@@ -11231,6 +11276,8 @@ function anHeld(seconds) {
     calcPosition: calcPosition,
     toastOutcome: toastOutcome, nextWait: nextWait, REFRESH_MS: REFRESH_MS,
     POLL_STALL_MS: POLL_STALL_MS,
+    legExpiryHtml: legExpiryHtml,
+    expiryBadge: expiryBadge,
     renderLadder: renderLadder, tileRight: tileRight, planRight: planRight,
     TILE_CHART_MIN_H: TILE_CHART_MIN_H
   };

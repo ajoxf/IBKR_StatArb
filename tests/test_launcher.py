@@ -484,3 +484,27 @@ def test_auto_restart_on_and_off_touch_only_the_users_startup_entry():
         lowered = text.lower()
         for word in ('schtasks', 'reg add', 'runas', 'password'):
             assert word not in lowered, word
+
+
+# --- Settings an old example pinned --------------------------------------
+
+def test_the_old_examples_roll_warning_moves_to_ten_days(workdir):
+    path = workdir / 'config.json'
+    path.write_text(json.dumps({'accounts': {}, 'pairs': {}, 'settings': {
+        'ROLL_WARN_DAYS': 5, 'MAX_QUOTE_AGE_SEC': 15}}), encoding='utf-8')
+    moved = start.move_pinned_settings(str(path))
+    assert moved and 'ROLL_WARN_DAYS 5 -> 10' in moved[0]
+    saved = json.loads(path.read_text(encoding='utf-8'))['settings']
+    assert saved['ROLL_WARN_DAYS'] == 10
+    assert saved['MAX_QUOTE_AGE_SEC'] == 15          # untouched
+    # Once only: the next start finds nothing to move.
+    assert start.move_pinned_settings(str(path)) == []
+
+
+def test_CONTROL_a_roll_warning_the_trader_chose_is_kept(workdir):
+    path = workdir / 'config.json'
+    path.write_text(json.dumps({'accounts': {}, 'pairs': {}, 'settings': {
+        'ROLL_WARN_DAYS': 7}}), encoding='utf-8')
+    assert start.move_pinned_settings(str(path)) == []
+    saved = json.loads(path.read_text(encoding='utf-8'))['settings']
+    assert saved['ROLL_WARN_DAYS'] == 7
