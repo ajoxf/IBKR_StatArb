@@ -131,8 +131,8 @@
         `<td class="n">${money(p.money)}</td><td class="n">${pct(p.pct)}</td>` +
         `<td>${state(p.state)}</td>` +
         `<td class="n">${vol ? (vol.qty === null ? DASH : esc(vol.qty)) : ''}</td>` +
-        `<td class="note">${esc((vol && vol.note) || p.note || '')}` +
-        `${p.days ? ' ' + esc(p.days) + ' days' : ''}</td></tr>`;
+        `<td class="note">${esc((vol && vol.note) || p.note ||
+          (p.days ? p.days + ' days of daily closes' : ''))}</td></tr>`;
     });
     $('rk-pairs').innerHTML = html;
   }
