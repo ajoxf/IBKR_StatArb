@@ -102,6 +102,18 @@ as ONE instrument are not offered until verified: run
 `py -3.11 tools\bag_check.py CL NYMEX` against your IB Gateway and
 compare its combo quote with TT Pro's quote for the same listed spread.
 
+## Is there an edge? (EDGE-REPORT.bat)
+
+Double-click `EDGE-REPORT.bat` (or `py -3.11 tools\edge_report.py
+--pair "HO CL"`) with IB Gateway logged in. For every enabled pair it
+replays the saved Algo over the last 30 days of IBKR candles and asks,
+in this order: enough trades (20)? profitable after the bid-ask and
+commission? better than the same trades entered at RANDOM candles?
+profitable in both halves of the window? It also says how fast the
+spread reverts against the band's memory, and whether beta and the
+pair's tie hold on a year of daily bars. The verdict is the first test
+a pair fails. Every pass is in sample - evidence, not proof.
+
 ## Recorded trades, margin and costs
 
 - A click or "Record it" records both legs **at the touch** in whole
