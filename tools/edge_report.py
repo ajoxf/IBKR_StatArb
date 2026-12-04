@@ -158,6 +158,13 @@ def _detail(name, result):
                      pct(long.get('beta_drift'))))
         rows.append(('Daily bars', f'{long["days"]}, {day(long["from"])} to '
                                    f'{day(long["to"])}'))
+    if result.get('capital'):
+        cap = edge.capital_log(result.get('trades') or (),
+                               result['capital'], CT)['summary']
+        rows.append((f'On ${result["capital"]:,.0f}: return / max '
+                     f'drawdown', f'{pct(cap["return_pct"], 2)} / '
+                     f'{money(cap["max_drawdown"])} '
+                     f'({pct(cap["max_drawdown_pct"], 2)})'))
     if rev.get('segments'):
         rows.append(('Months that revert (5%)',
                      f'{rev["segments_reverting"]} of {rev["segments"]} '
@@ -192,7 +199,77 @@ def _detail(name, result):
             + '</section>')
 
 
-def render_html(results, generated_at, months=None):
+def book_trades(results):
+    """Every pair's trades in one list, each with its pair's name."""
+    out = []
+    for name, result in results:
+        for t in result.get('trades') or ():
+            out.append(dict(t, pair=name))
+    return out
+
+
+def _book(results, capital):
+    """The whole book on `capital`: summary, month by month, and every
+    trade with the equity and drawdown after it."""
+    e = html.escape
+    log = edge.capital_log(book_trades(results), capital, CT)
+    s = log['summary']
+    sizes = ', '.join(f'{name} {r.get("qty"):g}' for name, r in results
+                      if r.get('qty') is not None)
+    facts = [
+        ('Capital', f'${capital:,.0f}'),
+        ('Trades booked', s['trades']),
+        ('From / to', f'{day(s["from"])} to {day(s["to"])}'),
+        ('Net P&L after costs', money(s['net'])),
+        ('Return on capital', pct(s['return_pct'], 2)),
+        ('Annualised', pct(s['annualised_pct'], 2)),
+        ('Ending equity', DASH if s['end_equity'] is None
+         else f'${s["end_equity"]:,.2f}'),
+        ('Maximum drawdown', f'{money(s["max_drawdown"])} '
+                             f'({pct(s["max_drawdown_pct"], 2)}), '
+                             f'{day(s["max_drawdown_from"])} to '
+                             f'{day(s["max_drawdown_at"])}'
+         if s['max_drawdown'] else money(s['max_drawdown'])),
+        ('Longest time below a high', num(s['longest_drawdown_days'],
+                                          '{:.0f} days')),
+        ('Months up / months traded', f'{s["months_up"]} / {s["months"]}'),
+        ('Best / worst month', f'{money(s["best_month"])} / '
+                               f'{money(s["worst_month"])}'),
+        ('Size traded (spreads per signal)', sizes or DASH),
+    ]
+    table = ''.join(f'<tr><th>{e(str(a))}</th><td>{e(str(b))}</td></tr>'
+                    for a, b in facts)
+    month_rows = ''.join(
+        f'<tr><td>{e(m)}</td><td>{money(v)}</td>'
+        f'<td>{pct(v / capital, 2)}</td></tr>' for m, v in log['months'])
+    trade_rows = ''.join(
+        f'<tr><td>{r["n"]}</td><td>{e(r["pair"])}</td>'
+        f'<td>{e(str(r.get("segment") or ""))}</td>'
+        f'<td>{"sell" if r["side"] == "SELL" else "buy"}</td>'
+        f'<td>{e(_ct(r.get("opened_at")))}</td>'
+        f'<td>{e(_ct(r.get("closed_at")))}</td>'
+        f'<td>{num(r.get("entry_z"))}</td>'
+        f'<td>{e(str(r.get("reason") or ""))}</td>'
+        f'<td>{money(r["pnl"])}</td><td>{pct(r["return_pct"], 3)}</td>'
+        f'<td>${r["equity"]:,.2f}</td><td>{money(r["drawdown"])}</td>'
+        f'<td>{pct(r["drawdown_pct"], 2)}</td></tr>' for r in log['rows'])
+    return f'''<h2>The book on ${capital:,.0f}</h2>
+<p>Every pair's trades together, booked when they CLOSED (closed-trade
+equity: a position still open is not marked in it). Each trade at the
+size its pair's Algo is set to - returns on ${capital:,.0f} at that size,
+not scaled up.</p>
+<table class="detail">{table}</table>
+<h3>Month by month</h3>
+<table><tr><th>month</th><th>P&amp;L</th><th>on capital</th></tr>
+{month_rows}</table>
+<h3>Every trade</h3>
+<table><tr><th>#</th><th>pair</th><th>months held</th><th>side</th>
+<th>entered (CT)</th><th>exited (CT)</th><th>entry z</th><th>exit</th>
+<th>P&amp;L</th><th>on capital</th><th>equity</th><th>drawdown</th>
+<th>dd %</th></tr>{trade_rows}</table>'''
+
+
+def render_html(results, generated_at, months=None, capital=None):
     """The whole report: [(pair name, edge.report(...) or {'error'})]."""
     e = html.escape
     head = list(summary_row('', {'error': 'header'}).keys())
@@ -209,6 +286,8 @@ def render_html(results, generated_at, months=None):
         body.append(f'<tr>{cells}</tr>')
     when = datetime.datetime.fromtimestamp(generated_at, CT).strftime(
         '%a %d %b %Y %H:%M CT')
+    sample = ('' if months else ' - and a month is a short sample for a '
+              'spread whose cycle is weeks')
     span = (f', over up to {months} months of chained contract months - '
             f'each leg kept its place in its chain and rolled before its '
             f'last trade' if months else ', over the last 30 days')
@@ -234,10 +313,10 @@ commission{e(span)}. Nothing was sent.</p>
 test a pair fails, in this order: enough trades ({edge.MIN_TRADES}),
 profitable after costs, better than random entries (at
 {edge.P_LIMIT:.0%}), profitable in both halves of the window. Every pass
-is IN SAMPLE - the settings were chosen on history like this - and a
-month is a short sample for a spread whose cycle is weeks. A pass is
-evidence, not proof. A fail is a reason to stop trading the pair on
+is IN SAMPLE - the settings were chosen on history like this{e(sample)}.
+A pass is evidence, not proof. A fail is a reason to stop trading the pair on
 these settings.</div>
+{_book(results, capital) if capital else ''}
 <h2>Verdicts</h2>
 <table><tr>{''.join(f"<th>{e(h)}</th>" for h in head)}</tr>
 {''.join(body)}</table>
@@ -267,21 +346,28 @@ def write_csv(path, results):
         writer.writerows(rows)
 
 
-def write_trades(path, results):
-    """Every trade of the long backtest, with the months it was on."""
+def write_trades(path, results, capital=1_000_000):
+    """Every trade, in the order it closed, with the equity and the
+    drawdown after it on `capital`."""
+    log = edge.capital_log(book_trades(results), capital, CT)
     with open(path, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
-        writer.writerow(['pair', 'months held', 'side', 'entered (CT)',
+        writer.writerow(['#', 'pair', 'months held', 'side', 'entered (CT)',
                          'exited (CT)', 'entry', 'exit', 'entry z',
-                         'exit reason', 'P&L', 'MAE', 'MFE'])
-        for name, result in results:
-            for t in result.get('trades') or ():
-                writer.writerow([
-                    name, t.get('segment'), t.get('side'),
-                    _ct(t.get('opened_at')), _ct(t.get('closed_at')),
-                    t.get('entry'), t.get('exit'), t.get('entry_z'),
-                    t.get('reason'), t.get('pnl'), t.get('mae'),
-                    t.get('mfe')])
+                         'exit reason', 'P&L', 'return on capital %',
+                         'equity', 'drawdown', 'drawdown %', 'MAE', 'MFE'])
+        for r in log['rows']:
+            writer.writerow([
+                r['n'], r['pair'], r.get('segment') or '', r.get('side'),
+                _ct(r.get('opened_at')), _ct(r.get('closed_at')),
+                r.get('entry'), r.get('exit'), r.get('entry_z'),
+                r.get('reason'), round(r['pnl'], 2),
+                round(r['return_pct'] * 100, 4), round(r['equity'], 2),
+                round(r['drawdown'], 2),
+                '' if r['drawdown_pct'] is None
+                else round(r['drawdown_pct'] * 100, 4),
+                r.get('mae'), r.get('mfe')])
+    return log
 
 
 def _ct(epoch):
@@ -323,13 +409,14 @@ def measure(coordinator, pair, days, sims, months=None, store=None,
     result = edge.report(answer, params['timeframe_min'], params['length'],
                          commission, daily.get('a'), daily.get('b'),
                          sims=sims)
+    result['trades'] = answer.get('trades') or []
+    result['qty'] = answer.get('qty')
     if months:
         result['segments'] = [
             {k: v for k, v in seg.items() if k != 'closes'}
             for seg in answer['segments']]
         result['note'] = answer.get('note')
         result['caveats'] = answer.get('caveats')
-        result['trades'] = answer['trades']
     return result
 
 
@@ -348,6 +435,9 @@ def main():
                         help='the LONG backtest: chain the contract months '
                              'the pair would have held over this many '
                              'months (IBKR keeps about 24)')
+    parser.add_argument('--capital', type=float, default=1_000_000.0,
+                        help='the capital returns and drawdowns are '
+                             'measured on (default 1,000,000)')
     parser.add_argument('--sims', type=int, default=edge.SIMS,
                         help=f'random runs per pair (default {edge.SIMS})')
     parser.add_argument('--config', default=os.path.join(ROOT,
@@ -394,6 +484,8 @@ def main():
                 result = measure(coordinator, pair, args.days, args.sims,
                                  months=args.months, store=store,
                                  progress=print)
+                if 'error' not in result:
+                    result['capital'] = args.capital
             except Exception as e:                    # one pair, not all
                 result = {'error': f'{type(e).__name__}: {e}'}
             results.append((name, result))
@@ -411,12 +503,17 @@ def main():
     html_path = os.path.join(args.out, f'{kind}_{stamp}.html')
     csv_path = os.path.join(args.out, f'{kind}_{stamp}.csv')
     with open(html_path, 'w', encoding='utf-8') as f:
-        f.write(render_html(results, time.time(), args.months))
+        f.write(render_html(results, time.time(), args.months,
+                            args.capital))
     write_csv(csv_path, results)
-    if args.months:
-        trades_path = os.path.join(args.out, f'{kind}_{stamp}_trades.csv')
-        write_trades(trades_path, results)
-        print(f'Trades: {trades_path}')
+    trades_path = os.path.join(args.out, f'{kind}_{stamp}_trades.csv')
+    log = write_trades(trades_path, results, args.capital)
+    s = log['summary']
+    print()
+    print(f'The book on ${args.capital:,.0f}: {s["trades"]} trades, net '
+          f'{money(s["net"])} ({pct(s["return_pct"], 2)}), max drawdown '
+          f'{money(s["max_drawdown"])} ({pct(s["max_drawdown_pct"], 2)})')
+    print(f'Trades: {trades_path}')
     print()
     print(f'Report: {html_path}')
     print(f'CSV:    {csv_path}')

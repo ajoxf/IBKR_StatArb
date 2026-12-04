@@ -220,7 +220,7 @@ def test_the_edge_module_reaches_no_broker():
                 else n.names[0].name
                 for n in ast.walk(ast.parse(source))
                 if isinstance(n, (ast.Import, ast.ImportFrom))}
-    assert imported <= {'math', 'random', None}  # and `from . import pairstats`
+    assert imported <= {'datetime', 'math', 'random', None}  # and `from . import pairstats`
     assert 'pairstats' in source
 
 
@@ -309,3 +309,36 @@ def test_the_double_click_runs_the_edge_report_and_sends_nothing():
     text = raw.decode('ascii')
     assert 'tools\\edge_report.py' in text
     assert 'Nothing is ever sent' in text
+
+
+def test_the_capital_log_books_equity_and_the_drawdown_from_its_peak():
+    day = 86400.0
+    pnl = [10000.0, -4000.0, -6000.0, 8000.0, 5000.0]
+    trades = [{'side': 'BUY', 'opened_at': i * day, 'closed_at': i * day
+               + 3600, 'pnl': p} for i, p in enumerate(pnl)]
+    trades.append({'side': 'BUY', 'opened_at': 9 * day, 'closed_at': None,
+                   'pnl': None})                  # open: not booked
+    log = edge.capital_log(trades, 1_000_000)
+    rows, s = log['rows'], log['summary']
+    assert [r['equity'] for r in rows] == [1_010_000, 1_006_000, 1_000_000,
+                                           1_008_000, 1_013_000]
+    # The worst fall is from the 1,010,000 peak to 1,000,000.
+    assert s['max_drawdown'] == -10_000
+    assert s['max_drawdown_pct'] == pytest.approx(-10_000 / 1_010_000)
+    assert rows[2]['drawdown'] == -10_000 and rows[4]['drawdown'] == 0
+    assert s['net'] == 13_000 and s['return_pct'] == pytest.approx(0.013)
+    assert rows[0]['return_pct'] == pytest.approx(0.01)
+    assert s['trades'] == 5
+    # Under water from the peak (day 0) until the new high (day 4).
+    assert s['longest_drawdown_days'] == pytest.approx(4.0)
+    # CONTROL: only winners - no drawdown at all.
+    calm = edge.capital_log([dict(t, pnl=abs(t['pnl'])) for t in trades
+                             if t['pnl'] is not None], 1_000_000)
+    assert calm['summary']['max_drawdown'] == 0
+    assert calm['summary']['longest_drawdown_days'] == 0
+
+
+def test_an_empty_log_is_unmeasured_not_zero():
+    s = edge.capital_log([], 1_000_000)['summary']
+    assert s['net'] is None and s['max_drawdown'] is None
+    assert s['return_pct'] is None

@@ -38,6 +38,7 @@ NOTHING HERE CAN REACH AN ORDER: numbers in, numbers out, standard
 library and `pairstats` only.
 """
 
+import datetime
 import math
 import random
 
@@ -400,3 +401,66 @@ def report(answer, tf_min, band_length, commission, daily_a=None,
             'warnings': warnings(stats, rev, long),
             'window': {'from': start, 'to': end, 'candles': count,
                        'timeframe_min': tf_min}}
+
+
+def capital_log(trades, capital, zone=None):
+    """The trades as an account of `capital` would have booked them, in
+    the order they CLOSED: each trade's P&L, its return on the capital,
+    the equity after it, and the drawdown from the highest equity before
+    it. Equity is CLOSED-TRADE equity - an open trade's mark is not in it
+    (said in the report). Unpriced trades are left out, never 0.
+
+    Returns {'rows', 'summary', 'months'}."""
+    capital = float(capital)
+    done = sorted((t for t in trades or () if t.get('pnl') is not None
+                   and t.get('closed_at') is not None),
+                  key=lambda t: t['closed_at'])
+    equity, peak, peak_at = capital, capital, None
+    worst, worst_pct, worst_at, worst_from = 0.0, 0.0, None, None
+    longest, under_since = 0.0, None
+    rows, months = [], {}
+    for n, t in enumerate(done, 1):
+        equity += float(t['pnl'])
+        if equity >= peak:
+            if under_since is not None:
+                longest = max(longest, t['closed_at'] - under_since)
+            peak, peak_at, under_since = equity, t['closed_at'], None
+        elif under_since is None:
+            under_since = peak_at if peak_at is not None else \
+                t.get('opened_at')
+        dd = equity - peak
+        dd_pct = dd / peak if peak else None
+        if dd < worst:
+            worst, worst_pct, worst_at, worst_from = dd, dd_pct, \
+                t['closed_at'], peak_at
+        when = datetime.datetime.fromtimestamp(t['closed_at'], zone)
+        key = when.strftime('%Y-%m')
+        months[key] = months.get(key, 0.0) + float(t['pnl'])
+        rows.append(dict(t, n=n, return_pct=float(t['pnl']) / capital,
+                         equity=equity, drawdown=dd, drawdown_pct=dd_pct))
+    if under_since is not None and done:
+        longest = max(longest, done[-1]['closed_at'] - under_since)
+    net = equity - capital
+    opens = [t['opened_at'] for t in done if t.get('opened_at') is not None]
+    first = min(opens) if opens else None
+    last = done[-1]['closed_at'] if done else None
+    years = (last - first) / (365.25 * 86400.0) if done and first else None
+    month_values = list(months.values())
+    summary = {
+        'capital': capital, 'trades': len(done),
+        'net': net if done else None,
+        'return_pct': net / capital if done else None,
+        'annualised_pct': ((equity / capital) ** (1.0 / years) - 1.0)
+        if years and years > 0.25 and equity > 0 else None,
+        'max_drawdown': worst if done else None,
+        'max_drawdown_pct': worst_pct if done else None,
+        'max_drawdown_from': worst_from, 'max_drawdown_at': worst_at,
+        'longest_drawdown_days': longest / 86400.0 if done else None,
+        'end_equity': equity if done else None,
+        'months': len(months),
+        'months_up': sum(1 for v in month_values if v > 0),
+        'best_month': max(month_values) if month_values else None,
+        'worst_month': min(month_values) if month_values else None,
+        'from': first, 'to': last}
+    return {'rows': rows, 'summary': summary,
+            'months': sorted(months.items())}

@@ -157,3 +157,29 @@ def test_the_long_backtest_double_click_asks_for_24_months():
         raw = f.read()
     assert b'\r\n' in raw and all(b < 128 for b in raw)
     assert b'EDGE-REPORT.bat" --months 24' in raw
+
+
+def test_the_report_books_every_pair_on_the_capital(desk):
+    coordinator, pair, _sim, tmp = desk
+    tools = os.path.join(os.path.dirname(__file__), '..', 'tools')
+    sys.path.insert(0, tools)
+    spec = importlib.util.spec_from_file_location(
+        'edge_report', os.path.join(tools, 'edge_report.py'))
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    result = tool.measure(coordinator, pair, 30, 50, months=6)
+    result['capital'] = 1_000_000
+    results = [('HO CL', result)]
+    page = tool.render_html(results, time.time(), months=6,
+                            capital=1_000_000)
+    assert 'The book on $1,000,000' in page and 'Every trade' in page
+    assert 'Maximum drawdown' in page and 'Month by month' in page
+    log = tool.write_trades(str(tmp / 't.csv'), results, 1_000_000)
+    lines = (tmp / 't.csv').read_text(encoding='utf-8').splitlines()
+    assert lines[0].startswith('#,pair,months held')
+    assert len(lines) == log['summary']['trades'] + 1
+    last = lines[-1].split(',')
+    assert float(last[12]) == pytest.approx(log['summary']['end_equity'],
+                                            abs=0.01)
+    # CONTROL: without a capital the report has no book section.
+    assert 'The book on' not in tool.render_html(results, time.time(), 6)
