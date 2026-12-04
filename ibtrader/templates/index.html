@@ -33,6 +33,9 @@
        New York's settlement. Filled by sessions.js; display only. -->
   <span id="mkt-strip"></span>
   <!-- IBKR: CONNECTED / DISCONNECTED, and the streaming lines used. -->
+  <!-- The book's risk: its own page, so it can sit on a second screen. -->
+  <a id="risk-link" href="/risk" target="_blank" rel="noopener"
+     title="The book's risk: volatility sizing, pair / sector / book / margin limits, drawdown, VaR">Risk</a>
   <span id="ib-badge" class="ib-badge off" title="Interactive Brokers (IB Gateway / TWS): prices only">IBKR —</span>
   <!-- The padlock, in the one place that is always on screen. TT puts
        it in the corner of the workspace for the same reason: a lock
@@ -798,6 +801,7 @@
               <option value="SAME">Same as trade</option>
               <option value="QTY">Qty</option>
               <option value="MARGIN">Total margin $</option>
+              <option value="VOL">VOL (risk % of capital)</option>
             </select></label>
           <label class="lsf" title="With Add size by = Qty: one add, in spreads.">
             <span>Add qty</span>
@@ -808,11 +812,12 @@
           <label class="lsf" title="One Algo trade, in spreads: 1 = this ladder&#8217;s Leg A lots / Leg B lots. Its own number — the keypad does not change it.">
             <span>Algo qty</span>
             <input class="ls-az-qty" type="number" min="0.01" step="0.01"></label>
-          <label class="lsf" title="How one Algo trade is sized. Qty: the Algo qty above. Total margin: the margin one trade may tie up at IBKR, BOTH legs together - the desk splits it between the legs by beta and works out the Qty from live prices and IBKR&#8217;s leverage, rounded down so it never ties up more.">
+          <label class="lsf" title="How one Algo trade is sized. Qty: the Algo qty above. Total margin: the margin one trade may tie up at IBKR, BOTH legs together - the desk splits it between the legs by beta and works out the Qty from live prices and IBKR&#8217;s leverage, rounded down so it never ties up more. VOL: the Qty that risks the Risk page&#8217;s share of the capital on one day&#8217;s move of the spread - smaller when it is wild, halved in a drawdown.">
             <span>Size Algo by</span>
             <select class="ls-az-size-by">
               <option value="QTY">Qty</option>
               <option value="MARGIN">Total margin $</option>
+              <option value="VOL">VOL (risk % of capital)</option>
             </select></label>
           <label class="lsf" title="With Size Algo by = Total margin: the margin ONE Algo trade may tie up at IBKR, both legs together, in the account&#8217;s money. Example: 180 at 20x is about 3,600 of position.">
             <span>Total margin $</span>

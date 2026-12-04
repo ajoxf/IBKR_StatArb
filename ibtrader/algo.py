@@ -347,8 +347,10 @@ LEVEL_MODES = ('MARGIN', 'ATR')
 CALM_DAYS_MAX = 30.0
 
 
-#: How one Algo trade is sized.
-SIZE_BY = ('QTY', 'MARGIN')
+#: How one Algo trade is sized: a typed Qty, a total margin, or VOL -
+#: a share of the capital risked on one day's move of the spread
+#: (`risk.vol_qty`, the Risk page).
+SIZE_BY = ('QTY', 'MARGIN', 'VOL')
 
 
 def qty_for_margin(total_margin, margin_per_qty, step=0.01):
@@ -472,7 +474,8 @@ def check_params(raw):
             continue
         if key == 'algo_size_by':
             if str(value).strip().upper() not in SIZE_BY:
-                problems.append(f'size by {value!r} — choose QTY or MARGIN')
+                problems.append(f'size by {value!r} — choose QTY, MARGIN or '
+                                f'VOL')
             continue
         if key == 'add_size_by':
             if str(value).strip().upper() not in ADD_SIZE_BY:
@@ -917,6 +920,15 @@ class AlgoSignal:
                        levels.get('BUY') else None))
         if levels:
             return levels
+        book_risk = gates.get('risk')
+        if isinstance(book_risk, dict):
+            # The book's limits, per side: a side that REDUCES the risk
+            # is never withheld by them, so the two answers can differ.
+            book_risk = (book_risk.get(side) if side is not None else
+                         (book_risk.get('SELL') if book_risk.get('SELL')
+                          and book_risk.get('BUY') else None))
+        if book_risk:
+            return 'book risk: ' + book_risk
         buffer_min = p['cutoff_buffer_min']
         cutoff = gates.get('cutoff_min')
         if buffer_min and cutoff is not None and cutoff <= buffer_min:

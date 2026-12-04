@@ -385,7 +385,8 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         for name in ('static/app.js', 'static/settings.js',
                      'static/managed.js',
                      'static/ladder.css', 'static/desk.css',
-                     'templates/index.html'):
+                     'templates/index.html', 'static/risk.js',
+                     'static/risk.css', 'templates/risk.html'):
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 name)
             try:
@@ -400,6 +401,14 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             render_template('index.html', asset_version=asset_version()))
         # The PAGE itself is never cached: it carries the stamp that
         # tells the browser whether its cached CSS and JS are current.
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+
+    @app.get('/risk')
+    def risk_page():
+        """The book's risk: its own page, read from the same status."""
+        response = app.make_response(
+            render_template('risk.html', asset_version=asset_version()))
         response.headers['Cache-Control'] = 'no-store'
         return response
 

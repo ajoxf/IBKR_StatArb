@@ -2766,7 +2766,18 @@
          (m.note || '') + (m.age_days === null || m.age_days === undefined
            ? '' : ' · last checked ' + m.age_days + ' days ago') +
          ' - the TP and SL are a % of this, entered from Orient', true) +
-      (sizing ? kv('Sized by', 'Total margin ' + money(sizing.margin),
+      (sizing && sizing.by === 'VOL' ? kv('Sized by',
+         'VOL ' + fmt(sizing.risk_pct, 2) + '% of ' + money(sizing.capital),
+         sizing.note ? 'down' : '',
+         sizing.note ? sizing.note : 'one day’s move of the spread ' +
+           '(sigma ' + fmt(sizing.sigma, 4) + ' x k ' + fmt(sizing.k, 2) +
+           ') on this share of the capital: ' + fmt(sizing.qty, 0) +
+           ' Qty now, whole spreads, rounded down' +
+           (sizing.multiplier !== null && sizing.multiplier !== undefined &&
+            sizing.multiplier < 1 ? ' (drawdown: ' +
+             fmt(sizing.multiplier * 100, 0) + '% size)' : '') +
+           ' - see the Risk page', true) :
+       sizing ? kv('Sized by', 'Total margin ' + money(sizing.margin),
          sizing.note ? 'down' : '',
          sizing.note ? sizing.note : 'the Algo’s Qty is worked out ' +
            'from this total on every poll: ' + fmt(sizing.qty, 2) +

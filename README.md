@@ -125,6 +125,37 @@ first run reads every month from IBKR at its pace (about an hour a
 pair); expired months are kept in `reports\history_cache` after that.
 Today's bid-ask is used for every month.
 
+## Book risk (the Risk page)
+
+Click **Risk** in the title bar (or open `http://127.0.0.1:8010/risk`). Set
+the **capital managed** there first: until it is set, no limit applies and
+VOL sizing is off. Every limit is a % of that capital, and 0 turns one off.
+
+- **Volatility sizing.** In the Algo window, *Size Algo by* -> **VOL**. The
+  Algo then trades the number of whole spreads that risks *Risk per trade %*
+  of the capital on one day's move of the spread: 1 sigma of its daily
+  change x k, where sigma is the larger of the recent EWMA (0.94) and the
+  60-day figure. A wilder spread trades smaller.
+- **Limits.** The 1-day risk of each pair, each sector and the whole book
+  is checked against its own limit. Sector and book risk take the
+  correlations between spreads into account, and a correlation with too
+  few common days is taken as 1. The margin tied up (Orient's figures) has
+  a limit too.
+- **What a limit stops.** A limit withholds Algo **entries** only, and
+  says why on the panel and on the Risk page. It never stops an exit, and
+  never stops an entry that *reduces* the risk it limits.
+- **Unmeasured stops entries.** A pair with a position but no measured
+  daily move, or a margin that is not entered, withholds entries rather
+  than counting as zero.
+- **Drawdown.** Equity is the realized P&L since the track record's start
+  plus open P&L. Measured from its peak, new entries go on at half size at
+  *DD half %* and stop at *DD stop %*. Exits carry on.
+- **Also shown:** VaR 95/99 (normal), and today's positions run through
+  the last 60 real days (historical VaR and the worst day).
+
+Nothing here sends an order. Like everything else, it has only run against
+the simulator and `tests/fake_ib.py` so far.
+
 ## Recorded trades, margin and costs
 
 - A click or "Record it" records both legs **at the touch** in whole

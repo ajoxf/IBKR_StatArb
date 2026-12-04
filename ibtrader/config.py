@@ -362,8 +362,36 @@ DEFAULT_SETTINGS = {
     #: The CAPITAL the trader manages on this desk, in the account's
     #: money. Set on the Analysis tab. Each trade's return and the
     #: capital it used are read against it there; 0 = not set, and
-    #: those columns are a dash. Nothing is sized or sent from it.
+    #: those columns are a dash. The Risk page reads every limit below
+    #: against it, and an Algo sized by VOL spends a share of it; nothing
+    #: is ever SENT from it.
     'CAPITAL_MANAGED': 0.0,
+    #: THE BOOK'S RISK (the Risk page, `risk.py`). Every figure is a
+    #: percentage of CAPITAL_MANAGED and every limit acts only while it
+    #: is set; 0 turns one limit off. A limit withholds ENTRIES only -
+    #: never an exit, and never an entry that REDUCES the risk it limits.
+    #: An Algo sized by VOL risks this share of capital on one trade's
+    #: one-day move (1 sigma of the spread's daily change).
+    'RISK_PER_TRADE_PCT': 0.20,
+    #: One pair's 1-day move (1 sigma, money) may be at most this.
+    'PAIR_RISK_LIMIT_PCT': 0.50,
+    #: One sector's (Energy, Grains...), with the correlations between
+    #: its pairs - two spreads that move together count together.
+    'SECTOR_RISK_LIMIT_PCT': 0.75,
+    #: The whole book's, with every correlation.
+    'BOOK_RISK_LIMIT_PCT': 1.00,
+    #: The margin all open positions tie up (Orient's figures, as
+    #: entered per pair; one not entered withholds - never read as zero).
+    'MARGIN_LIMIT_PCT': 30.0,
+    #: The fall from the equity peak (realized since TRACK_RECORD_FROM
+    #: plus open P&L) at which new entries go on at HALF size, and at
+    #: which they stop. Exits always carry on.
+    'DD_HALF_PCT': 5.0,
+    'DD_STOP_PCT': 10.0,
+    #: Daily closes each pair's volatility and correlations are read
+    #: over, and how often they are read again (seconds).
+    'RISK_DAYS': 60,
+    'RISK_REFRESH_SEC': 3600.0,
     #: THE TRACK RECORD'S START, a UTC date 'YYYY-MM-DD': trades opened
     #: before it were the testing period - the reports and the Analysis
     #: tab say what it was in one line and leave it out of every

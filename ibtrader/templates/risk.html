@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NEXUS IB · Book risk</title>
+<!-- Self-hosted, like the desk: nothing here waits on a CDN. -->
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='risk.css') }}?v={{ asset_version }}">
+</head>
+<body>
+<header id="rk-head">
+  <span class="rk-name">NEXUS IB</span>
+  <span class="rk-title">Book risk</span>
+  <span id="rk-clock" class="rk-muted"></span>
+  <span class="rk-muted rk-rule">Reads only. A limit withholds Algo
+    ENTRIES - never an exit, never an entry that reduces the risk it
+    limits.</span>
+  <a href="/" class="rk-back">Desk</a>
+</header>
+
+<div id="rk-banner" class="rk-banner" hidden role="status"></div>
+
+<main id="rk-main">
+  <section class="rk-tiles" id="rk-tiles" aria-label="Capital and drawdown"></section>
+
+  <section class="rk-card">
+    <h2>Limits <span class="rk-muted">1-day risk at one sigma, with the
+      correlations between spreads; margin as entered from Orient</span></h2>
+    <table id="rk-limits" class="rk-table"></table>
+  </section>
+
+  <section class="rk-card rk-two">
+    <div>
+      <h2>Value at risk <span class="rk-muted">one day, today's positions</span></h2>
+      <table id="rk-var" class="rk-table"></table>
+    </div>
+    <div>
+      <h2>Withheld now</h2>
+      <ul id="rk-blocks" class="rk-list"></ul>
+    </div>
+  </section>
+
+  <section class="rk-card">
+    <h2>Pairs <span class="rk-muted">sigma = the spread's daily move
+      (larger of the recent EWMA and the window); k = money per 1.00 of
+      spread for one spread</span></h2>
+    <table id="rk-pairs" class="rk-table"></table>
+  </section>
+
+  <section class="rk-card">
+    <h2>Correlation of daily spread moves <span class="rk-muted">a pair
+      with too few common days is taken as 1 (no diversification
+      assumed)</span></h2>
+    <div id="rk-corr"></div>
+  </section>
+
+  <section class="rk-card">
+    <h2>Limits and sizing <span class="rk-muted">% of the capital
+      managed; 0 turns a limit off</span></h2>
+    <form id="rk-form" autocomplete="off">
+      <div class="rk-grid" id="rk-fields"></div>
+      <button type="submit" id="rk-save">Save</button>
+      <span id="rk-saved" class="rk-muted" role="status"></span>
+    </form>
+  </section>
+</main>
+<script src="{{ url_for('static', filename='risk.js') }}?v={{ asset_version }}"></script>
+</body>
+</html>

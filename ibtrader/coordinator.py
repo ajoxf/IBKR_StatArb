@@ -13,6 +13,7 @@ interval is published so "is the engine or the browser slow?" is
 answerable rather than guessed at.
 """
 
+import calendar
 import json
 import logging
 import os
@@ -27,6 +28,8 @@ from . import algo as algo_module, algofilters, analysis, atomicfile, \
     depth as depth_book, fairvalue, hedgeratio, signals, sizing, \
     takeprofit
 from . import book as book_module
+from . import catalogue
+from . import risk as risk_module
 from .contracts import quote_scale
 from . import algodesk
 from .algodesk import AlgoDesk
@@ -306,6 +309,12 @@ class Coordinator:
         self._session_cache = {}
         self._spread_day = {}
         self._spread_day_busy = set()
+        #: pair key -> {'at', 'beta', 'vol'}: the spread's daily
+        #: volatility and moves (`risk.pair_vol`), read off the loop.
+        self._risk_vol = {}
+        self._risk_vol_busy = set()
+        #: The book's risk, held between passes: (signature, state).
+        self._risk_book = None
         #: (account, symbol) -> (at, that leg's DOM)
         self._depth_cache = {}
         #: pair key -> (at, margin for ONE spread across both accounts)
@@ -798,6 +807,9 @@ class Coordinator:
             if pair.algo_params is None:
                 pair.algo_params = {}
             pair.algo_params['add_qty'] = add or 0.0
+        if params['algo_size_by'] == 'VOL':
+            self._algo_size_by_vol(pair, params, sizing)
+            return
         if params['algo_size_by'] != 'MARGIN':
             sizing.pop(pair.key, None)
             return
@@ -2436,10 +2448,16 @@ class Coordinator:
         if md is not None:
             qty = algo_module.clean_params(pair.algo_params)['algo_qty']
             size = (self.executor.size(pair, md, qty) or {}).get('reason')
+        sized = (getattr(self, '_algo_sizing', None) or {}).get(pair.key)
+        if sized and sized.get('by') == 'VOL' and sized.get('qty') is None:
+            # Sized by VOL and it cannot be: no entry at a Qty nobody
+            # chose - the reason is on the panel all the time.
+            size = 'sized by VOL - ' + (sized.get('note') or 'not sized')
         return {'health': health, 'cutoff_min': cutoff_min, 'day': day,
                 'cost': self._algo_cost(pair), 'size': size,
                 'session': session, 'levels': self._levels_gate(pair, md),
-                'calm': self._calm_gate(pair)}
+                'calm': self._calm_gate(pair),
+                'risk': self._risk_gate(pair)}
 
     #: How often the calm filter reads the legs' history again, and how
     #: soon after a failed read it tries again.
@@ -2675,6 +2693,243 @@ class Coordinator:
             return None
         return {'open': series[0], 'high': max(series),
                 'low': min(series), 'bars': len(series)}
+
+    # ------------------------------------------------------------------
+    # THE BOOK'S RISK (risk.py): each spread's daily move, the book's
+    # 1-day risk with correlations, the limits, the drawdown. Reads
+    # only; it withholds Algo ENTRIES, never an exit.
+    # ------------------------------------------------------------------
+
+    #: A failed or short read is tried again after this many seconds.
+    RISK_RETRY_SEC = 120.0
+
+    def _risk_number(self, name, default=0.0):
+        try:
+            value = self.config.get(name, default)
+            return float(default if value in (None, '') else value)
+        except (TypeError, ValueError):
+            return float(default)
+
+    def risk_limits(self):
+        return {'pair_pct': self._risk_number('PAIR_RISK_LIMIT_PCT'),
+                'sector_pct': self._risk_number('SECTOR_RISK_LIMIT_PCT'),
+                'book_pct': self._risk_number('BOOK_RISK_LIMIT_PCT'),
+                'margin_pct': self._risk_number('MARGIN_LIMIT_PCT')}
+
+    def risk_vol(self, pair):
+        """This spread's daily volatility (`risk.pair_vol`), read from
+        both legs' daily bars OFF the trading loop and kept for
+        RISK_REFRESH_SEC; a changed beta reads again at once. None until
+        the first read is in."""
+        beta = float(pair.hedge_ratio or 1.0)
+        key = pair.key
+        now = self.clock()
+        cached = self._risk_vol.get(key)
+        ok = cached is not None and \
+            (cached['vol'] or {}).get('sigma') is not None
+        ttl = (self._risk_number('RISK_REFRESH_SEC', 3600.0) if ok
+               else self.RISK_RETRY_SEC)
+        fresh = (cached is not None and cached['beta'] == beta
+                 and now - cached['at'] < ttl)
+        if not fresh and key not in self._risk_vol_busy:
+            self._risk_vol_busy.add(key)
+
+            def read():
+                try:
+                    vol = self._read_risk_vol(pair, beta)
+                except Exception as exc:          # never kill the loop
+                    vol = {'sigma': None, 'note': f'daily bars unread: {exc}'}
+                finally:
+                    self._risk_vol_busy.discard(key)
+                self._risk_vol[key] = {'at': self.clock(), 'beta': beta,
+                                       'vol': vol}
+
+            if self.config.get('SPREAD_DAY_SYNC'):
+                read()
+            else:
+                threading.Thread(target=read, daemon=True,
+                                 name='risk-vol').start()
+            cached = self._risk_vol.get(key)
+        if cached is None or cached['beta'] != beta:
+            return None
+        return cached['vol']
+
+    def _read_risk_vol(self, pair, beta):
+        leg_a = self.legs.get(pair.account_a)
+        leg_b = self.legs.get(pair.account_b)
+        if leg_a is None or leg_b is None:
+            return {'sigma': None, 'note': 'a leg is not connected'}
+        days = int(self._risk_number('RISK_DAYS', 60)) + 5
+        bars_a = leg_a.rates(pair.symbol_a, 1440, days) or []
+        bars_b = leg_b.rates(pair.symbol_b, 1440, days) or []
+        if not bars_a or not bars_b:
+            which = 'A' if not bars_a else 'B'
+            return {'sigma': None,
+                    'note': f'IBKR returned no daily bars for leg {which}'}
+        return risk_module.pair_vol(bars_a, bars_b, beta)
+
+    @staticmethod
+    def risk_sector(pair):
+        """The pair's sector, from the catalogue's product groups: one
+        name when both legs share it, 'A / B' when they do not."""
+        groups = []
+        for meta in (pair.meta_b, pair.meta_a):
+            meta = meta or {}
+            row = (catalogue.product(meta.get('trading_class') or '')
+                   or catalogue.product(meta.get('symbol') or ''))
+            group = (row or {}).get('group')
+            if group and group not in groups:
+                groups.append(group)
+        return ' / '.join(groups) if groups else 'Other'
+
+    def _risk_pairs(self):
+        """{key: the figures `risk.book` reads} for every enabled pair."""
+        out = {}
+        # Nothing is fetched for limits nobody set: with no capital no
+        # limit applies and no daily bars are read.
+        reading = bool(self._risk_number('CAPITAL_MANAGED'))
+        for key, pair in self.config.pairs.items():
+            if not getattr(pair, 'enabled', True):
+                continue
+            net = 0.0
+            for position in self.book.positions(key):
+                q = float(position.quantity or 0.0)
+                net += q if position.side == SpreadSide.BUY else -q
+            vol = (self.risk_vol(pair) if reading else {
+                'sigma': None, 'note': 'not read - no capital managed set'}) \
+                or {'sigma': None, 'note': 'daily bars not read yet'}
+            k = sizing.spread_units(pair.clip_lots_b,
+                                    (pair.meta_b or {}).get('contract_size'))
+            out[key] = {
+                'name': pair.name, 'sector': self.risk_sector(pair),
+                'sigma': vol.get('sigma'), 'sigma_ewma': vol.get('sigma_ewma'),
+                'sigma_window': vol.get('sigma_window'),
+                'days': vol.get('days'), 'note': vol.get('note'),
+                'changes': vol.get('changes') or {}, 'k': k or None,
+                'net_qty': sizing.tidy(net),
+                'margin_per_qty': (self.margin_detail(pair) or {}).get('money')}
+        return out
+
+    def _risk_drawdown(self, capital):
+        """The equity curve's fall from its peak: realized closes since
+        the track record's start, plus the open P&L now."""
+        since = None
+        text = str(self.config.get('TRACK_RECORD_FROM') or '').strip()
+        if text:
+            try:
+                since = float(calendar.timegm(time.strptime(text,
+                                                            '%Y-%m-%d')))
+            except ValueError:
+                since = None
+        closes, open_pnl = [], 0.0
+        for position in self.book.positions(open_only=False):
+            if position.closed_at is not None:
+                if since is None or (position.opened_at or 0) >= since:
+                    closes.append((position.closed_at, position.realized_pnl))
+                continue
+            pair = self.config.pairs.get(position.pair_key)
+            md = self.market.get(position.pair_key)
+            if pair is None or md is None or open_pnl is None:
+                open_pnl = None
+                continue
+            _g, net, _c = mark_position(
+                position, md, pair.exit_settings(self.config.settings))
+            open_pnl = None if net is None else open_pnl + net
+        return risk_module.drawdown(capital, closes, open_pnl,
+                                    self._risk_number('DD_HALF_PCT'),
+                                    self._risk_number('DD_STOP_PCT'))
+
+    def risk_state(self):
+        """The book's risk now - the snapshot's 'risk' and every Algo's
+        risk gate read this one. The covariance part is recomputed only
+        when a position, a reading or a setting changes, and the whole
+        reading is reused for the rest of one quarter-second pass while
+        the book holds the same positions - every pair's gate reads it."""
+        everything = self.book.positions(open_only=False)
+        memo_key = (int(self.clock() * 4), len(everything),
+                    sum(1 for p in everything if p.is_open),
+                    tuple(sorted((n, str(v)) for n, v in
+                                 self.config.settings.items()
+                                 if n in self.RISK_SETTINGS)))
+        memo = getattr(self, '_risk_memo', None)
+        if memo is not None and memo[0] == memo_key:
+            return memo[1]
+        out = self._risk_state()
+        self._risk_memo = (memo_key, out)
+        return out
+
+    #: The settings a cached risk reading depends on.
+    RISK_SETTINGS = ('CAPITAL_MANAGED', 'RISK_PER_TRADE_PCT',
+                     'PAIR_RISK_LIMIT_PCT', 'SECTOR_RISK_LIMIT_PCT',
+                     'BOOK_RISK_LIMIT_PCT', 'MARGIN_LIMIT_PCT',
+                     'DD_HALF_PCT', 'DD_STOP_PCT', 'TRACK_RECORD_FROM')
+
+    def _risk_state(self):
+        capital = self._risk_number('CAPITAL_MANAGED')
+        limits = self.risk_limits()
+        pairs = self._risk_pairs()
+        margin_used = 0.0
+        for p in pairs.values():
+            if p['net_qty']:
+                if p['margin_per_qty'] is None or margin_used is None:
+                    margin_used = None
+                else:
+                    margin_used += abs(p['net_qty']) * p['margin_per_qty']
+        dd = self._risk_drawdown(capital)
+        signature = (capital, tuple(sorted(limits.items())), margin_used,
+                     tuple((k, p['net_qty'], p['sigma'], p['k'], p['sector'],
+                            p['days']) for k, p in sorted(pairs.items())))
+        held = self._risk_book
+        if held is None or held[0] != signature:
+            state = risk_module.book(pairs, capital, limits, dd, margin_used)
+            self._risk_book = held = (signature, state, pairs)
+        state = dict(held[1], drawdown=dd)
+        state['capital'] = capital or None
+        state['per_trade_pct'] = self._risk_number('RISK_PER_TRADE_PCT')
+        state['limits'] = limits
+        return state, held[2]
+
+    def _risk_gate(self, pair):
+        """Per side, why the book's limits withhold this pair's next
+        Algo entry - or None. Nothing at all while no capital is set."""
+        capital = self._risk_number('CAPITAL_MANAGED')
+        if not capital:
+            return None
+        state, pairs = self.risk_state()
+        qty = algo_module.clean_params(pair.algo_params)['algo_qty']
+        per = (pairs.get(pair.key) or {}).get('margin_per_qty')
+        return {side: risk_module.entry_check(
+                    state, pairs, pair.key, side, qty, per, capital,
+                    state['limits'])
+                for side in ('SELL', 'BUY')}
+
+    def _algo_size_by_vol(self, pair, params, sizing_out):
+        """SIZE BY VOL: the Algo's Qty spends RISK_PER_TRADE_PCT of the
+        capital on one day's move of the spread (1 sigma x k), halved in
+        a drawdown, whole spreads, rounded down."""
+        capital = self._risk_number('CAPITAL_MANAGED')
+        pct = self._risk_number('RISK_PER_TRADE_PCT')
+        vol = (self.risk_vol(pair) if capital else None) or {
+            'sigma': None, 'note': 'daily bars not read yet'}
+        k = sizing.spread_units(pair.clip_lots_b,
+                                (pair.meta_b or {}).get('contract_size'))
+        dd = self._risk_drawdown(capital) if capital else {'multiplier': 1.0}
+        mult = dd.get('multiplier')
+        qty, note = risk_module.vol_qty(
+            capital, pct, vol.get('sigma'), k,
+            1.0 if mult is None else mult)
+        if not capital:
+            note = 'set the capital managed (Risk page) to size by VOL'
+        elif vol.get('sigma') is None and vol.get('note'):
+            note = 'the spread\'s daily move is not measured: ' + vol['note']
+        if qty is not None:
+            if pair.algo_params is None:
+                pair.algo_params = {}
+            pair.algo_params['algo_qty'] = qty
+        sizing_out[pair.key] = {
+            'by': 'VOL', 'capital': capital or None, 'risk_pct': pct,
+            'sigma': vol.get('sigma'), 'k': k or None,
+            'multiplier': mult, 'qty': qty, 'note': note}
 
     #: Re-derive the dollar-sized lots when they move this much (0.1%):
     #: not every tick, but never far from the money asked for.
@@ -3873,7 +4128,43 @@ class Coordinator:
             'alerts': [dict(a) for a in self.alerts if not a.get('acked')],
             'pairs': pairs,
             'calendar': self._economic_calendar(pairs),
+            # The book's risk: the Risk page, and what every Algo's
+            # risk gate is reading.
+            'risk': self.risk_public(),
         }
+
+    def risk_public(self):
+        """The book's risk for the screen (`risk.public`), or the reason
+        it could not be worked out - never a crashed snapshot."""
+        try:
+            state, _pairs = self.risk_state()
+        except Exception as exc:                 # never kill the loop
+            logging.warning('book risk not worked out: %s', exc)
+            return {'error': f'the book\'s risk could not be worked out: '
+                             f'{exc}'}
+        out = risk_module.public(state)
+        out['settings'] = {
+            name: self.config.get(name)
+            for name in ('CAPITAL_MANAGED', 'RISK_PER_TRADE_PCT',
+                         'PAIR_RISK_LIMIT_PCT', 'SECTOR_RISK_LIMIT_PCT',
+                         'BOOK_RISK_LIMIT_PCT', 'MARGIN_LIMIT_PCT',
+                         'DD_HALF_PCT', 'DD_STOP_PCT', 'RISK_DAYS',
+                         'TRACK_RECORD_FROM')}
+        blocks = []
+        for key, pair in self.config.pairs.items():
+            params = algo_module.clean_params(pair.algo_params)
+            gate = self._risk_gate(pair) or {}
+            for side in ('SELL', 'BUY'):
+                if gate.get(side):
+                    blocks.append({'pair': pair.name, 'side': side,
+                                   'qty': params['algo_qty'],
+                                   'reason': gate[side]})
+        out['blocks'] = blocks
+        out['sizing'] = {
+            pair.name: v for key, pair in self.config.pairs.items()
+            for v in [(getattr(self, '_algo_sizing', None) or {}).get(key)]
+            if v and v.get('by') == 'VOL'}
+        return out
 
     def _tt_leg(self, symbol, meta):
         """One leg's TT twin and its price, or None with TT off."""
