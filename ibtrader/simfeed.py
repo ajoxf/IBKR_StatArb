@@ -15,6 +15,7 @@ import datetime
 import math
 import random
 import time
+import zlib
 from types import SimpleNamespace
 
 from . import catalogue, contracts
@@ -72,6 +73,8 @@ SPECS = {
 GLOBEX_HOURS = '1700-1600 CT, Sunday to Friday, daily break 16:00-17:00 CT'
 
 CON_ID_BASE = 900000
+#: Expired simulated months: conIds no live one has.
+EXPIRED_BASE = 50_000_000
 
 
 def globex_hours(today, open_='1700', close='1600', days=10):
@@ -135,6 +138,9 @@ class SimFeed:
         self._idio = {}
         self._basis = {}
         self._last = None
+        #: Expired months, made on demand by `all_months`.
+        self._expired = {}
+        self.today = today
         con_id = CON_ID_BASE
         for row in catalogue.products():
             spec = SPECS.get(row['code'])
@@ -233,9 +239,10 @@ class SimFeed:
 
     def _contract(self, symbol):
         try:
-            return self.contracts.get(int(str(symbol)))
+            key = int(str(symbol))
         except ValueError:
             return None
+        return self.contracts.get(key) or self._expired.get(key)
 
     def symbol_tick(self, symbol):
         contract = self._contract(symbol)
@@ -344,6 +351,94 @@ class SimFeed:
         if not found:
             return [], f'no simulated contract for {ib_symbol} on {exchange}'
         return found, None
+
+    def all_months(self, ib_symbol, exchange=None, trading_class=None,
+                   back_months=30):
+        """The listed months AND the expired ones of the last
+        `back_months`, as IBKR answers with includeExpired."""
+        live = [c for c in self.contracts.values()
+                if c['symbol'] == str(ib_symbol).upper()
+                and (exchange is None or c['exchange'] == exchange)
+                and (trading_class is None
+                     or c['trading_class'] == trading_class)]
+        if not live:
+            return [], f'no simulated contract for {ib_symbol} on {exchange}'
+        template = live[0]
+        row = catalogue.product(template['code']) or {}
+        letters = row.get('active_months') or catalogue.MONTH_CODES
+        year, month = self.today.year, self.today.month + 1
+        for _ in range(back_months):
+            month -= 1
+            if month < 1:
+                month, year = 12, year - 1
+            letter = catalogue.MONTH_CODES[month - 1]
+            if letter not in letters:
+                continue
+            last_day = datetime.date(year, month, 26)
+            if last_day >= self.today:
+                continue
+            con_id = (EXPIRED_BASE + live[0]['con_id'] % 10000 * 10000
+                      + (year % 100) * 12 + month)
+            if con_id not in self._expired:
+                self._expired[con_id] = dict(
+                    template, con_id=con_id,
+                    local_symbol=f'{template["code"]}{letter}{str(year)[-1]}',
+                    contract_month=f'{year}{month:02d}',
+                    last_trade_date=last_day.strftime('%Y%m%d'),
+                    volume=0, open_interest=0, expired=True)
+        found = [dict(c) for c in live] + [
+            dict(c) for c in self._expired.values()
+            if c['symbol'] == template['symbol']
+            and c['trading_class'] == template['trading_class']]
+        for contract in found:
+            contract.pop('_base', None)
+            contract.pop('_vol', None)
+        found.sort(key=lambda c: c['last_trade_date'])
+        return found, None
+
+    def history_between(self, symbol, timeframe_min, start, end):
+        """Bars of any month, live or expired, between two times: the
+        product group's slow driver, the product's own wander and a
+        quicker mean-reverting part per contract - so related products
+        and calendar months make spreads that revert, as the live
+        simulation's do. Deterministic: the same bars every time."""
+        contract = self._contract(symbol)
+        if contract is None:
+            return None, f'no simulated contract {symbol}'
+        step = int(timeframe_min) * 60
+        group = contract.get('group') or 'x'
+        product = contract.get('code') or 'x'
+        con_id = contract['con_id']
+        rng = random.Random(zlib.crc32(f'{group}/g'.encode()))
+        waves = [(rng.uniform(0.02, 0.10), 2 * math.pi /
+                  rng.uniform(5, 120) / 86400.0, rng.uniform(0, 6.3))
+                 for _ in range(6)]
+        own = random.Random(zlib.crc32(f'{product}/p'.encode()))
+        drift = [(own.uniform(0.005, 0.02), 2 * math.pi /
+                  own.uniform(10, 200) / 86400.0, own.uniform(0, 6.3))
+                 for _ in range(3)]
+        quick = random.Random(con_id)
+        fast = [(quick.uniform(0.002, 0.006), 2 * math.pi /
+                 quick.uniform(0.3, 4.0) / 86400.0, quick.uniform(0, 6.3))
+                for _ in range(4)]
+        vol = contract['_vol'] / 0.012
+        basis = 0.0001 * (int(contract.get('contract_month') or 0) % 100)
+        bars = []
+        at = int(start) // step * step
+        while at < end:
+            if at >= start and ((at // 86400) + 3) % 7 < 5:   # Mon-Fri
+                level = sum(a * math.sin(w * at + p) for a, w, p in waves)
+                level = level * vol + sum(a * math.sin(w * at + p)
+                                          for a, w, p in drift)
+                level += sum(a * math.sin(w * at + p) for a, w, p in fast)
+                noise = random.Random(con_id * 1000003 + at).gauss(0, 0.0008)
+                price = contract['_base'] * math.exp(level + basis + noise)
+                tick = contract['min_tick']
+                price = round(round(price / tick) * tick, 9)
+                bars.append({'time': at, 'open': price, 'high': price,
+                             'low': price, 'close': price, 'volume': 0})
+            at += step
+        return (bars or None), ('MIDPOINT' if bars else 'no bars')
 
     def contract(self, con_id):
         found = self._contract(con_id)

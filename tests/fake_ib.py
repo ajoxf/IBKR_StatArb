@@ -71,6 +71,8 @@ class FakeGateway:
         self.delayed_ids = set()
         self.bars = {}
         self.no_midpoint = set()
+        #: Contracts IBKR keeps only TRADES history for.
+        self.trades_only = set()
         self.pacing_next = 0
         #: Answer a history request with only its duration's bars (off:
         #: every bar, as the older tests expect).
@@ -86,8 +88,9 @@ class FakeGateway:
                    multiplier, min_tick, last_trade_date, trading_class=None,
                    currency='USD', price_magnifier=1, contract_month=None,
                    hours='20261130:1700-20261201:1600',
-                   liquid_hours='20261201:0830-20261201:1330'):
-        self.contracts[int(con_id)] = dict(
+                   liquid_hours='20261201:0830-20261201:1330',
+                   expired=False):
+        self.contracts[int(con_id)] = dict(expired=expired,
             con_id=int(con_id), symbol=symbol, local_symbol=local_symbol,
             exchange=exchange, multiplier=str(multiplier),
             min_tick=min_tick, last_trade_date=last_trade_date,
@@ -212,6 +215,10 @@ class FakeIB:
         self.gateway.calls.append(('reqContractDetails', contract.conId,
                                    contract.symbol, contract.exchange))
         rows = self.gateway.contracts.values()
+        # As IBKR: an expired contract is answered only when asked for
+        # with includeExpired.
+        if not getattr(contract, 'includeExpired', False):
+            rows = [r for r in rows if not r.get('expired')]
         if contract.conId:
             rows = [r for r in rows if r['con_id'] == contract.conId]
         else:
@@ -274,6 +281,12 @@ class FakeIB:
                 'Historical data request pacing violation', contract)
             return []
         if whatToShow == 'MIDPOINT' and con_id in self.gateway.no_midpoint:
+            return []
+        if whatToShow != 'TRADES' and con_id in self.gateway.trades_only:
+            return []
+        row = self.gateway.contracts.get(con_id) or {}
+        if row.get('expired') and not getattr(contract, 'includeExpired',
+                                              False):
             return []
         rows = self.gateway.bars.get(con_id) or []
         if endDateTime:

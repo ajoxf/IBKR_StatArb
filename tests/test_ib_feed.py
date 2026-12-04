@@ -568,3 +568,60 @@ def test_history_is_not_held_by_the_small_bar_ten_minute_rule(gateway,
     for _ in range(feed.pacer.burst):
         feed.pacer.mark()
     assert feed.pacer.wait() > 0                            # CONTROL
+
+
+# -- expired months, for the long backtest ----------------------------------
+
+def test_all_months_lists_expired_contracts_and_a_control_does_not(gateway,
+                                                                   feed):
+    gateway.add_future(3001, 'CL', 'CLF5', 'NYMEX', 1000, 0.01, '20241219',
+                       expired=True)
+    rows, why = feed.all_months('CL', 'NYMEX')
+    assert why is None
+    assert [r['local_symbol'] for r in rows] == ['CLF5', 'CLF7']
+    # CONTROL: the picker's own list never offers an expired month.
+    live, _ = feed.contract_months('CL', 'NYMEX')
+    assert [r['local_symbol'] for r in live] == ['CLF7']
+
+
+def test_an_expired_months_history_is_read_between_two_dates(gateway, feed):
+    gateway.add_future(3001, 'CL', 'CLF5', 'NYMEX', 1000, 0.01, '20241219',
+                       expired=True)
+    start = 1_730_000_000
+    gateway.bars[3001] = _bars(2000, start=start)       # ~21 days of 15m
+    feed.all_months('CL', 'NYMEX')
+    bars, source = feed.history_between('3001', 15, start + 900 * 100,
+                                        start + 900 * 1500)
+    assert source == 'MIDPOINT'
+    assert bars[0]['time'] == start + 900 * 100
+    assert bars[-1]['time'] == start + 900 * 1499
+    assert len(bars) == 1400                            # none twice
+    # Read backwards in the week pieces IBKR answers, each with an end.
+    assert all(c[1] == '7 D' for c in gateway.history_calls)
+
+
+def test_CONTROL_an_expired_month_not_listed_first_has_no_history(gateway,
+                                                                  feed):
+    gateway.add_future(3001, 'CL', 'CLF5', 'NYMEX', 1000, 0.01, '20241219',
+                       expired=True)
+    gateway.bars[3001] = _bars(50, start=1_730_000_000)
+    bars, why = feed.history_between('3001', 15, 1_730_000_000,
+                                     1_730_000_000 + 900 * 50)
+    assert bars is None and 'no history' in why
+
+
+def test_a_month_ibkr_keeps_only_trades_for_is_read_from_them_and_said(
+        gateway, feed):
+    gateway.add_future(3001, 'CL', 'CLF5', 'NYMEX', 1000, 0.01, '20241219',
+                       expired=True)
+    gateway.trades_only.add(3001)
+    gateway.bars[3001] = _bars(20, start=1_730_000_000)
+    feed.all_months('CL', 'NYMEX')
+    bars, source = feed.history_between('3001', 15, 1_730_000_000,
+                                        1_730_000_000 + 900 * 20)
+    assert source == 'TRADES' and len(bars) == 20
+    # CONTROL: with quotes kept, the mid is read.
+    gateway.trades_only.clear()
+    _, source = feed.history_between('3001', 15, 1_730_000_000,
+                                     1_730_000_000 + 900 * 20)
+    assert source == 'MIDPOINT'

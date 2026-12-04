@@ -117,24 +117,39 @@ def random_entries(closes, trades, tf_sec, width, k, qty, commission,
         return {'why': 'no closed trades to compare'}
     if not k:
         return {'why': 'the spread\'s money multiplier k is not known'}
-    if not tf_sec or len(closes) < 3:
+    # One series, or one per contract-month segment: a random hold never
+    # spans a roll, as the Algo's trades never do.
+    series = [list(s) for s in closes] if closes and isinstance(
+        closes[0], (list, tuple)) else [list(closes or ())]
+    series = [s for s in series if len(s) >= 3]
+    if not tf_sec or not series:
         return {'why': 'too few candles'}
+    longest = max(len(s) for s in series)
     holds = []
     for t in closed:
         h = int(round((t['closed_at'] - t['opened_at']) / float(tf_sec)))
         holds.append((1.0 if t['side'] == 'BUY' else -1.0,
-                      max(1, min(h, len(closes) - 1))))
+                      max(1, min(h, longest - 1))))
     money = float(k) * float(qty or 1.0)
     cost = float(width or 0.0) * money + float(commission or 0.0)
     real = sum(float(t['pnl']) for t in closed)
     rng = random.Random(seed)
+    starts = {}
+    for _sign, h in holds:
+        if h not in starts:
+            room = [(s, len(s) - h) for s in series if len(s) > h]
+            starts[h] = (room, sum(n for _s, n in room))
     nets = []
-    n = len(closes)
     for _ in range(int(sims)):
         net = 0.0
         for sign, h in holds:
-            i = rng.randrange(0, n - h)
-            net += sign * (closes[i + h] - closes[i]) * money - cost
+            room, total = starts[h]
+            pick = rng.randrange(0, total)
+            for s, n in room:
+                if pick < n:
+                    break
+                pick -= n
+            net += sign * (s[pick + h] - s[pick]) * money - cost
         nets.append(net)
     nets.sort()
     beaten = sum(1 for x in nets if x >= real)
@@ -215,16 +230,37 @@ def cointegration_t(a, b):
 
 def reversion(closes, tf_min, band_length, trades=None):
     """How the spread the Algo traded behaves: {'half_life_hours',
-    'band_memory_hours', 'avg_hold_hours', 'df_t'}."""
-    hl = pairstats.half_life(list(closes))
+    'band_memory_hours', 'avg_hold_hours', 'df_t', 'segments',
+    'segments_reverting'}. With one series per contract-month segment,
+    the half-life and the Dickey-Fuller t are the MEDIANS of the
+    segments', and `segments_reverting` counts those shown at 5%."""
+    many = bool(closes) and isinstance(closes[0], (list, tuple))
+    series = [list(s) for s in closes] if many else [list(closes or ())]
+    lives = [pairstats.half_life(s) for s in series]
+    lives = [x for x in lives if x is not None]
+    tees = [df_t(s) for s in series]
+    tees = [x for x in tees if x is not None]
     held = [(t['closed_at'] - t['opened_at']) / 3600.0
             for t in trades or () if t.get('closed_at') is not None
             and t.get('opened_at') is not None]
+    hl = _median(lives) if many else (lives[0] if lives else None)
     return {'half_life_hours': None if hl is None
             else hl * float(tf_min) / 60.0,
             'band_memory_hours': float(band_length) * float(tf_min) / 60.0,
             'avg_hold_hours': _mean(held),
-            'df_t': df_t(list(closes))}
+            'df_t': _median(tees) if tees else None,
+            'segments': len(series) if many else None,
+            'segments_reverting': sum(
+                1 for x in tees if (level(x, DF_CRITICAL) or 1) <= 0.05)
+            if many else None}
+
+
+def _median(xs):
+    xs = sorted(xs)
+    if not xs:
+        return None
+    mid = len(xs) // 2
+    return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2.0
 
 
 def long_view(bars_a, bars_b):
@@ -342,7 +378,15 @@ def report(answer, tf_min, band_length, commission, daily_a=None,
     window = answer.get('window') or {}
     start = window.get('from') or (candles[0][0] if candles else 0.0)
     end = window.get('to') or (candles[-1][0] + tf_sec if candles else 0.0)
-    inside = [c for b, c in candles if b >= start]
+    if answer.get('segments') is not None:
+        # The long backtest: one series per pair of contract months.
+        inside = [s['closes'] for s in answer['segments'] if s['closes']]
+        count = sum(len(s) for s in inside)
+    else:
+        inside = [c for b, c in candles if b >= start]
+        count = len(inside)
+    if commission is None:
+        commission = answer.get('commission')
     stats = trade_stats(trades)
     null = random_entries(inside, trades, tf_sec, answer.get('width'),
                           answer.get('k'), answer.get('qty'), commission,
@@ -354,5 +398,5 @@ def report(answer, tf_min, band_length, commission, daily_a=None,
     return {'verdict': label, 'why': why, 'stats': stats, 'random': null,
             'halves': [first, second], 'reversion': rev, 'long': long,
             'warnings': warnings(stats, rev, long),
-            'window': {'from': start, 'to': end, 'candles': len(inside),
+            'window': {'from': start, 'to': end, 'candles': count,
                        'timeframe_min': tf_min}}

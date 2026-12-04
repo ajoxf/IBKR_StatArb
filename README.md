@@ -114,6 +114,17 @@ spread reverts against the band's memory, and whether beta and the
 pair's tie hold on a year of daily bars. The verdict is the first test
 a pair fails. Every pass is in sample - evidence, not proof.
 
+**Over two years: `LONG-BACKTEST.bat`** (or `tools\edge_report.py
+--months 24`). The same tests on the contract months each pair would
+have held: each leg keeps its place in its chain (front, 2nd...) and
+rolls `ROLL_WARN_DAYS` before its last trade; each pair of months is
+replayed on its own, its band warmed on its own bars; a trade still on
+at a roll is closed there (ROLL) and charged. IBKR keeps expired futures
+for about two years, and the report says where its list starts. The
+first run reads every month from IBKR at its pace (about an hour a
+pair); expired months are kept in `reports\history_cache` after that.
+Today's bid-ask is used for every month.
+
 ## Recorded trades, margin and costs
 
 - A click or "Record it" records both legs **at the touch** in whole

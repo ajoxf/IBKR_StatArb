@@ -503,6 +503,106 @@ class IBFeed:
             return [], f'IBKR lists no future {ib_symbol}{where}'
         return rows, None
 
+    def all_months(self, ib_symbol, exchange=None, trading_class=None):
+        """Every month of a product IBKR still knows, EXPIRED ones
+        included (IBKR keeps expired futures for about two years), for a
+        long backtest: (contracts sorted by last trade date, None) or
+        ([], why). The contracts are kept with `includeExpired`, so their
+        history can be asked for. Nothing here is subscribed."""
+        if not self.is_alive():
+            return [], 'IBKR is not connected'
+
+        async def ask():
+            query = ib_async.Future(symbol=str(ib_symbol).upper(),
+                                    exchange=exchange or '')
+            query.includeExpired = True
+            if trading_class:
+                query.tradingClass = trading_class
+            return await self.ib.reqContractDetailsAsync(query)
+        try:
+            found = self._run(ask(), timeout=60.0)
+        except Exception as e:
+            return [], f'IBKR did not answer: {e}'
+        rows = []
+        for details in found or ():
+            row = self._detail_dict(details)
+            contract = details.contract
+            try:
+                contract.includeExpired = True
+            except Exception:
+                pass
+            self._details.setdefault(row['con_id'], row)
+            self._contracts.setdefault(row['con_id'], contract)
+            rows.append(row)
+        rows.sort(key=lambda r: str(r.get('last_trade_date') or ''))
+        if not rows:
+            where = f' on {exchange}' if exchange else ''
+            return [], f'IBKR lists no future {ib_symbol}{where}'
+        return rows, None
+
+    def history_between(self, symbol, timeframe_min, start, end):
+        """Bars of one contract between `start` and `end` (UTC epoch
+        seconds), oldest first, read backwards from `end` in the pieces
+        IBKR answers - for an expired contract too, once `all_months`
+        has listed it. The MID where IBKR has it (MIDPOINT, then
+        BID_ASK); an expired month IBKR keeps only TRADES for is read
+        from them and SAID: (bars, source) or (None, why)."""
+        con_id = self._con_id(symbol)
+        if con_id is None:
+            return None, f'not a contract id: {symbol}'
+        if not self.is_alive():
+            return None, 'IBKR is not connected'
+        size = BAR_SIZES.get(int(timeframe_min))
+        if size is None:
+            return None, f'IBKR has no {timeframe_min}-minute bars'
+        step = None
+        for largest, chunk in HISTORY_CHUNKS:
+            if int(timeframe_min) <= largest:
+                step = chunk
+                break
+        step = step or 365
+        tried = []
+        for what in ('MIDPOINT', 'BID_ASK', 'TRADES'):
+            seen = {}
+            stop = float(end)
+            while stop > float(start):
+                at = datetime.datetime.fromtimestamp(stop,
+                                                     datetime.timezone.utc)
+                piece = self._history(con_id, f'{step} D', size, what,
+                                      end=at)
+                if not piece:
+                    break
+                for bar in piece:
+                    seen.setdefault(_bar_epoch(bar), bar)
+                first = min(_bar_epoch(bar) for bar in piece)
+                if first >= stop:
+                    break
+                stop = first
+            if not seen:
+                tried.append(what)
+                continue
+            out = []
+            for at in sorted(seen):
+                if not float(start) <= at < float(end):
+                    continue
+                bar = seen[at]
+                if what == 'BID_ASK':
+                    mid = (float(bar.open) + float(bar.close)) / 2.0
+                    row = {'open': mid, 'high': float(bar.high),
+                           'low': float(bar.low), 'close': mid}
+                else:
+                    row = {'open': float(bar.open), 'high': float(bar.high),
+                           'low': float(bar.low), 'close': float(bar.close)}
+                row.update(time=at, volume=getattr(bar, 'volume', 0) or 0)
+                out.append(row)
+            if out:
+                return out, what
+            tried.append(what)
+        detail = self._errors.get(con_id) or {}
+        why = detail.get('text') or self.last_error or 'no bars'
+        return None, (f'IBKR returned no history ({", ".join(tried)}) for '
+                      f'contract {con_id}: {why}')
+
     # -- prices ------------------------------------------------------------------
 
     async def _subscribe(self, con_id, again=False):

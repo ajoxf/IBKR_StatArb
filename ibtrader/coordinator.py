@@ -2309,40 +2309,13 @@ class Coordinator:
                                                       'from IBKR'}
             if window is not None:
                 ticks = [t for t in ticks if t[0] + 60.0 <= window[1]]
-        md = self.market.get(pair_key)
-        if not md or md.get('long_spread') is None \
-                or md.get('short_spread') is None:
-            return {'ok': False, 'reason': 'no live price to measure the '
-                                           'bid-ask a trade would cross'}
-        width = md['long_spread'] - md['short_spread']
-        cost_in = self._algo_cost(pair)
-        k, qty = cost_in.get('k'), params['algo_qty']
-        settings = pair.exit_settings(self.config.settings)
-        margin = (self.margin_detail(pair) or {}).get('money')
-        terms = takeprofit.break_even_terms(pair, md, settings, qty, k, 0)
-        def target_for(pct):
-            if not pct:
-                return 0.0
-            if margin:
-                return takeprofit.points(
-                    float(pct) / 100.0 * float(margin) * float(qty), k, qty)
-            return None            # asked for, and cannot be priced
-        ladder_pct = settings.get('TP_TARGET_PCT_OF_MARGIN')
-        levels = {'fee_points': terms.get('added_points') or 0.0,
-                  'target_points': target_for(ladder_pct),
-                  'stop_points': self._algo_stop_points(pair, qty, k,
-                                                        margin)}
-        # Each side's own, where the side has its own exits.
-        levels['by_side'] = {}
-        for side in ('SELL', 'BUY'):
-            own = algo_module.for_side(params, side)
-            levels['by_side'][side] = {
-                'target_points': target_for(
-                    ladder_pct if own['tp_pct'] is None else own['tp_pct']),
-                'stop_points': self._algo_stop_points(pair, qty, k, margin,
-                                                      params=own)}
-        cutoff = PairSession(pair, self.config).cutoff
-        offset = self._offset_of(pair.account_a)
+        terms = self.replay_terms(pair, params)
+        if 'reason' in terms:
+            return {'ok': False, 'reason': terms['reason']}
+        width, cost_in, levels = (terms['width'], terms['cost_in'],
+                                  terms['levels'])
+        k, qty = terms['k'], terms['qty']
+        cutoff, offset = terms['cutoff'], terms['offset']
         result = backtest.run(rows, params, width, cost_in, levels, offset,
                               cutoff, ticks=ticks)
         tf = params['timeframe_min'] * 60.0
@@ -2375,6 +2348,48 @@ class Coordinator:
                 rows, plain, width, cost_in, levels, offset,
                 cutoff, ticks=ticks))['summary']
         return answer
+
+    def replay_terms(self, pair, params):
+        """How a replayed trade is priced, the same for every backtest:
+        today's bid-ask width, the costs, `k`, the stop and target in
+        spread points, the session cutoff and the clock offset - or
+        {'reason'} when it cannot be priced."""
+        md = self.market.get(pair.key)
+        if not md or md.get('long_spread') is None \
+                or md.get('short_spread') is None:
+            return {'reason': 'no live price to measure the bid-ask a '
+                              'trade would cross'}
+        width = md['long_spread'] - md['short_spread']
+        cost_in = self._algo_cost(pair)
+        k, qty = cost_in.get('k'), params['algo_qty']
+        settings = pair.exit_settings(self.config.settings)
+        margin = (self.margin_detail(pair) or {}).get('money')
+        terms = takeprofit.break_even_terms(pair, md, settings, qty, k, 0)
+        def target_for(pct):
+            if not pct:
+                return 0.0
+            if margin:
+                return takeprofit.points(
+                    float(pct) / 100.0 * float(margin) * float(qty), k, qty)
+            return None            # asked for, and cannot be priced
+        ladder_pct = settings.get('TP_TARGET_PCT_OF_MARGIN')
+        levels = {'fee_points': terms.get('added_points') or 0.0,
+                  'target_points': target_for(ladder_pct),
+                  'stop_points': self._algo_stop_points(pair, qty, k,
+                                                        margin)}
+        # Each side's own, where the side has its own exits.
+        levels['by_side'] = {}
+        for side in ('SELL', 'BUY'):
+            own = algo_module.for_side(params, side)
+            levels['by_side'][side] = {
+                'target_points': target_for(
+                    ladder_pct if own['tp_pct'] is None else own['tp_pct']),
+                'stop_points': self._algo_stop_points(pair, qty, k, margin,
+                                                      params=own)}
+        cutoff = PairSession(pair, self.config).cutoff
+        offset = self._offset_of(pair.account_a)
+        return {'width': width, 'cost_in': cost_in, 'levels': levels,
+                'k': k, 'qty': qty, 'cutoff': cutoff, 'offset': offset}
 
     def stop_taker_points(self, pair, md, position):
         """W3 brought a stop in by the taker fee a maker break-even had

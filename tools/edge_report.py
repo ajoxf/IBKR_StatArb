@@ -158,17 +158,41 @@ def _detail(name, result):
                      pct(long.get('beta_drift'))))
         rows.append(('Daily bars', f'{long["days"]}, {day(long["from"])} to '
                                    f'{day(long["to"])}'))
+    if rev.get('segments'):
+        rows.append(('Months that revert (5%)',
+                     f'{rev["segments_reverting"]} of {rev["segments"]} '
+                     f'pairs of contract months'))
     table = ''.join(f'<tr><th>{e(str(a))}</th><td>{e(str(b))}</td></tr>'
                     for a, b in rows)
     warn = ''.join(f'<li>{e(x)}</li>' for x in result['warnings'])
+    segs = ''
+    if result.get('segments'):
+        lines = ''.join(
+            f'<tr><td>{e(seg["label"])}</td><td>{day(seg["from"])}</td>'
+            f'<td>{day(seg["to"])}</td><td>{seg["trades"]}</td>'
+            f'<td>{money(seg["net"])}</td>'
+            f'<td>{e(seg.get("why") or "")}</td></tr>'
+            for seg in result['segments'])
+        segs = ('<h3>Month by month (each a pair of contracts; the band '
+                'restarts at every roll)</h3><table><tr><th>months held'
+                '</th><th>from</th><th>to</th><th>trades</th><th>net</th>'
+                '<th></th></tr>' + lines + '</table>')
+    notes = ''
+    if result.get('note'):
+        notes += f'<p><b>History:</b> {e(result["note"])}</p>'
+    if result.get('caveats'):
+        notes += ('<h3>What this replay cannot see</h3><ul>' +
+                  ''.join(f'<li>{e(c)}</li>' for c in result['caveats'])
+                  + '</ul>')
     return (f'<section><h2>{e(name)}</h2>'
             f'<p class="verdict" style="background:{colour}">'
             f'{e(result["verdict"])}</p><p>{e(result["why"])}</p>'
             + (f'<h3>Worth knowing</h3><ul>{warn}</ul>' if warn else '')
-            + f'<table class="detail">{table}</table></section>')
+            + f'<table class="detail">{table}</table>{segs}{notes}'
+            + '</section>')
 
 
-def render_html(results, generated_at):
+def render_html(results, generated_at, months=None):
     """The whole report: [(pair name, edge.report(...) or {'error'})]."""
     e = html.escape
     head = list(summary_row('', {'error': 'header'}).keys())
@@ -185,6 +209,9 @@ def render_html(results, generated_at):
         body.append(f'<tr>{cells}</tr>')
     when = datetime.datetime.fromtimestamp(generated_at, CT).strftime(
         '%a %d %b %Y %H:%M CT')
+    span = (f', over up to {months} months of chained contract months - '
+            f'each leg kept its place in its chain and rolled before its '
+            f'last trade' if months else ', over the last 30 days')
     return f'''<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>NEXUS IB - edge report</title>
@@ -202,7 +229,7 @@ section {{ border-top: 2px solid #ddd; margin-top: 24px; }}
 <h1>Edge report</h1>
 <p>Generated {e(when)}. A SIGNAL REPLAY of each pair's saved Algo
 settings on IBKR's own candles, priced at today's bid-ask with the
-commission. Nothing was sent.</p>
+commission{e(span)}. Nothing was sent.</p>
 <div class="banner"><b>Read this first.</b> The verdict is the FIRST
 test a pair fails, in this order: enough trades ({edge.MIN_TRADES}),
 profitable after costs, better than random entries (at
@@ -240,16 +267,47 @@ def write_csv(path, results):
         writer.writerows(rows)
 
 
-def measure(coordinator, pair, days, sims):
-    """One pair's edge.report, or {'error': why} in words."""
+def write_trades(path, results):
+    """Every trade of the long backtest, with the months it was on."""
+    with open(path, 'w', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        writer.writerow(['pair', 'months held', 'side', 'entered (CT)',
+                         'exited (CT)', 'entry', 'exit', 'entry z',
+                         'exit reason', 'P&L', 'MAE', 'MFE'])
+        for name, result in results:
+            for t in result.get('trades') or ():
+                writer.writerow([
+                    name, t.get('segment'), t.get('side'),
+                    _ct(t.get('opened_at')), _ct(t.get('closed_at')),
+                    t.get('entry'), t.get('exit'), t.get('entry_z'),
+                    t.get('reason'), t.get('pnl'), t.get('mae'),
+                    t.get('mfe')])
+
+
+def _ct(epoch):
+    if epoch is None:
+        return ''
+    return datetime.datetime.fromtimestamp(epoch, CT).strftime(
+        '%Y-%m-%d %H:%M')
+
+
+def measure(coordinator, pair, days, sims, months=None, store=None,
+            progress=None):
+    """One pair's edge.report, or {'error': why} in words. With
+    `months`, the long backtest over chained contract months."""
     from ibtrader import algo as algo_module
     from backtest_report import wait_for_prices
     if not wait_for_prices(coordinator, pair):
         return {'error': 'no live price for the pair - the replay prices '
                          'trades at today\'s bid-ask. Is the market open '
                          'and are both legs subscribed?'}
-    answer = coordinator.algo_backtest(pair.key, days=days, compare=False,
-                                       minutes=False)
+    if months:
+        from ibtrader import longtest
+        answer = longtest.run(coordinator, pair, months=months, store=store,
+                              progress=progress)
+    else:
+        answer = coordinator.algo_backtest(pair.key, days=days,
+                                           compare=False, minutes=False)
     if not answer.get('ok'):
         return {'error': f'the replay could not run: {answer.get("reason")}'}
     params = algo_module.clean_params(pair.algo_params)
@@ -262,9 +320,17 @@ def measure(coordinator, pair, days, sims):
             daily[name] = leg.rates(symbol, 1440, DAILY_BARS) if leg else None
         except Exception:
             daily[name] = None
-    return edge.report(answer, params['timeframe_min'], params['length'],
-                       commission, daily.get('a'), daily.get('b'),
-                       sims=sims)
+    result = edge.report(answer, params['timeframe_min'], params['length'],
+                         commission, daily.get('a'), daily.get('b'),
+                         sims=sims)
+    if months:
+        result['segments'] = [
+            {k: v for k, v in seg.items() if k != 'closes'}
+            for seg in answer['segments']]
+        result['note'] = answer.get('note')
+        result['caveats'] = answer.get('caveats')
+        result['trades'] = answer['trades']
+    return result
 
 
 def main():
@@ -278,6 +344,10 @@ def main():
     parser.add_argument('--days', type=int, default=30,
                         help='days of candles to replay (default and most: '
                              '30)')
+    parser.add_argument('--months', type=int, default=None,
+                        help='the LONG backtest: chain the contract months '
+                             'the pair would have held over this many '
+                             'months (IBKR keeps about 24)')
     parser.add_argument('--sims', type=int, default=edge.SIMS,
                         help=f'random runs per pair (default {edge.SIMS})')
     parser.add_argument('--config', default=os.path.join(ROOT,
@@ -305,13 +375,25 @@ def main():
             legs.setdefault(name, leg)
     coordinator = Coordinator(config, legs, sleep=lambda s: None)
     coordinator.start()
+    store = None
+    if args.months:
+        from ibtrader.longtest import HistoryStore
+        store = HistoryStore(os.path.join(args.out, 'history_cache'))
+        print(f'The long backtest: up to {args.months} months. The first '
+              f'run reads every month from IBKR at its pace (it can take '
+              f'an hour or more); expired months are then kept in '
+              f'{store.folder} and read from there.')
     results = []
     try:
         for pair in pairs:
             name = pair.name or pair.key
-            print(f'{name}: replaying {args.days} days and testing...')
+            print(f'{name}: replaying '
+                  + (f'up to {args.months} months' if args.months
+                     else f'{args.days} days') + ' and testing...')
             try:
-                result = measure(coordinator, pair, args.days, args.sims)
+                result = measure(coordinator, pair, args.days, args.sims,
+                                 months=args.months, store=store,
+                                 progress=print)
             except Exception as e:                    # one pair, not all
                 result = {'error': f'{type(e).__name__}: {e}'}
             results.append((name, result))
@@ -325,11 +407,16 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     stamp = datetime.datetime.now(CT).strftime('%Y%m%d_%H%M')
-    html_path = os.path.join(args.out, f'edge_report_{stamp}.html')
-    csv_path = os.path.join(args.out, f'edge_report_{stamp}.csv')
+    kind = f'edge_report_{args.months}m' if args.months else 'edge_report'
+    html_path = os.path.join(args.out, f'{kind}_{stamp}.html')
+    csv_path = os.path.join(args.out, f'{kind}_{stamp}.csv')
     with open(html_path, 'w', encoding='utf-8') as f:
-        f.write(render_html(results, time.time()))
+        f.write(render_html(results, time.time(), args.months))
     write_csv(csv_path, results)
+    if args.months:
+        trades_path = os.path.join(args.out, f'{kind}_{stamp}_trades.csv')
+        write_trades(trades_path, results)
+        print(f'Trades: {trades_path}')
     print()
     print(f'Report: {html_path}')
     print(f'CSV:    {csv_path}')

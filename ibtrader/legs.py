@@ -125,6 +125,26 @@ class LocalLeg:
             out.append(row)
         return out
 
+    def history_between(self, symbol, timeframe_min, start, end):
+        """One contract's bars between two times (UTC epoch seconds), in
+        the quoted units, for the long backtest: (bars, source) or
+        (None, why)."""
+        raw, scale = split_symbol(symbol)
+        reader = getattr(self.broker, 'history_between', None)
+        if reader is None:
+            return None, 'this price source keeps no dated history'
+        bars, source = reader(raw, timeframe_min, start, end)
+        if not bars or scale == 1.0:
+            return bars, source
+        out = []
+        for bar in bars:
+            row = dict(bar)
+            for key in ('open', 'high', 'low', 'close'):
+                if row.get(key) is not None:
+                    row[key] = row[key] * scale
+            out.append(row)
+        return out, source
+
     def resubscribe(self, symbol):
         raw, scale = split_symbol(symbol)
         tick = self.broker.resubscribe(raw)
