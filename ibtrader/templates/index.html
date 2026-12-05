@@ -855,6 +855,16 @@
           <label class="lsf" title="How far back the calm filter measures the legs' ratio move, in days (at most 30).">
             <span>Calm lookback (days)</span>
             <input class="ls-az-calm-days" type="number" min="1" max="30" step="1"></label>
+          <label class="lsf check-row" title="Correlation break: no new trade, on either side, while the two legs stop moving together - their daily moves over the recent days correlate under this floor, or fall more than the drop below the pair&#8217;s own normal (the whole window of daily closes). A spread whose legs have come apart is not a hedge. Read off both legs&#8217; daily bars; until it is measured, no entry. Exits are never held back.">
+            <span>Corr. break floor</span>
+            <input type="checkbox" class="ls-az-corr-on">
+            <input class="ls-az-corr-min" type="number" min="-1" max="1" step="0.05"></label>
+          <label class="lsf" title="Correlation break: pause when the recent correlation of the legs is this much below its normal (whole window). 0 = only the floor.">
+            <span>Corr. max drop</span>
+            <input class="ls-az-corr-drop" type="number" min="0" max="2" step="0.05"></label>
+          <label class="lsf" title="Correlation break: how many recent days of the legs&#8217; daily moves are compared with the normal (5 to 60).">
+            <span>Corr. recent (days)</span>
+            <input class="ls-az-corr-days" type="number" min="5" max="60" step="1"></label>
           <label class="lsf" title="No entry when the spread reverts faster than this (minutes) — noise. 0 = off.">
             <span>Half-life min (min)</span>
             <input class="ls-az-hl-min" type="number" min="0" step="1"></label>

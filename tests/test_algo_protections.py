@@ -151,7 +151,8 @@ def climbing(n=40, step=0.02):
 
 PARAMS = algo.clean_params({'trend_on': True, 'trend_sigma': 1.0,
                             'trend_lookback_min': 120, 'length': 20,
-                            'edge_on': False, 'regime_on': False})
+                            'edge_on': False, 'regime_on': False,
+                            'corr_on': False})
 
 
 def check_for(closes, params=PARAMS):

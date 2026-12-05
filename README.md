@@ -150,6 +150,15 @@ VOL sizing is off. Every limit is a % of that capital, and 0 turns one off.
 - **Drawdown.** Equity is the realized P&L since the track record's start
   plus open P&L. Measured from its peak, new entries go on at half size at
   *DD half %* and stop at *DD stop %*. Exits carry on.
+- **Correlation break.** A spread is only a hedge while its two legs move
+  together. The desk measures how their daily moves correlate over the last
+  15 days and compares that with the pair's normal (the whole 60 days).
+  New entries on that pair pause, on both sides, if the recent figure drops
+  under **0.4**, or more than **0.3** below normal. It is on by default:
+  the Algo window's *Corr.* fields change it per pair, and the *Corr* badge
+  shows the reading. Exits always carry on. Entries resume once the legs
+  move together again. A pause and a resume are both written to the log;
+  the Risk page lists any pair that is paused.
 - **Also shown:** VaR 95/99 (normal), and today's positions run through
   the last 60 real days (historical VaR and the worst day).
 

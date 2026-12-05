@@ -28,6 +28,13 @@ which pair, rather than counted as if that pair were riskless. A
 correlation that cannot be measured is taken as 1 (no diversification)
 and said.
 
+- **Correlation break.** A spread is a hedge only while its two legs
+  move together. `leg_moves` / `leg_correlation` compare the legs' daily
+  moves over the RECENT days with the whole window; `corr_break` says,
+  in words, when the recent figure is under a floor or has fallen too
+  far from the pair's own normal - and the Algo pauses ENTRIES on that
+  pair until it recovers (exits carry on).
+
 Pure arithmetic: numbers in, numbers out. Nothing here can reach an
 order.
 """
@@ -108,6 +115,77 @@ def pair_vol(bars_a, bars_b, beta):
         out['sigma'] = None
         out['note'] = 'the spread did not move on these days'
     return out
+
+
+def leg_moves(bars_a, bars_b):
+    """[(day, change of A, change of B)] on consecutive common days."""
+    def by_day(bars):
+        return {int(float(b['time']) // DAY): float(b['close'])
+                for b in bars or () if b.get('close') is not None
+                and b.get('time') is not None}
+    a, b = by_day(bars_a), by_day(bars_b)
+    days = sorted(set(a) & set(b))
+    return [(d, a[d] - a[p], b[d] - b[p]) for p, d in zip(days, days[1:])]
+
+
+def _pearson(pairs):
+    n = len(pairs)
+    if n < 3:
+        return None
+    mx = sum(x for x, _ in pairs) / n
+    my = sum(y for _, y in pairs) / n
+    sxy = sum((x - mx) * (y - my) for x, y in pairs)
+    sxx = sum((x - mx) ** 2 for x, _ in pairs)
+    syy = sum((y - my) ** 2 for _, y in pairs)
+    if sxx <= 0 or syy <= 0:
+        return None
+    return sxy / math.sqrt(sxx * syy)
+
+
+#: Fewest daily moves the recent correlation is read over.
+MIN_RECENT_DAYS = 5
+
+
+def leg_correlation(moves, recent_days):
+    """How the two legs' daily moves correlate over the whole window
+    ('long') and the last `recent_days` ('recent'). None, with a note,
+    where there are too few days to say."""
+    moves = list(moves or ())
+    recent_days = max(MIN_RECENT_DAYS, int(recent_days or 0))
+    out = {'long': None, 'recent': None, 'days': len(moves),
+           'recent_days': recent_days, 'note': None}
+    if len(moves) < max(MIN_CORR_DAYS, recent_days + 5):
+        out['note'] = (f'{len(moves)} days of both legs\' daily closes - '
+                       f'{max(MIN_CORR_DAYS, recent_days + 5)} are needed')
+        return out
+    out['long'] = _pearson([(x, y) for _d, x, y in moves])
+    out['recent'] = _pearson([(x, y) for _d, x, y in moves[-recent_days:]])
+    if out['long'] is None or out['recent'] is None:
+        out['note'] = 'a leg did not move on these days'
+    return out
+
+
+def corr_break(reading, floor, max_drop):
+    """Why the legs' relationship counts as BROKEN - in words - or None.
+
+    Broken when the recent correlation is under `floor`, or has fallen
+    more than `max_drop` below the pair's own whole-window figure.
+    Unmeasured is not 'holding': it is said, and it pauses."""
+    reading = reading or {}
+    recent, long_run = reading.get('recent'), reading.get('long')
+    if recent is None or long_run is None:
+        return ('correlation of the legs not measured - '
+                + (reading.get('note') or 'daily bars not read yet'))
+    n = reading.get('recent_days')
+    if floor is not None and recent < float(floor):
+        return (f'the legs\' correlation broke: {recent:.2f} over the last '
+                f'{n} days, under the {float(floor):g} floor (normally '
+                f'{long_run:.2f})')
+    if max_drop and long_run - recent > float(max_drop):
+        return (f'the legs\' correlation broke: {recent:.2f} over the last '
+                f'{n} days against {long_run:.2f} normally - down '
+                f'{long_run - recent:.2f}, more than {float(max_drop):g}')
+    return None
 
 
 def correlation(moves_x, moves_y):
@@ -221,7 +299,8 @@ def book(pairs, capital, limits, drawdown=None, margin_used=None):
                    k=p.get('k'), sigma_per_qty=sigma_one,
                    days=p.get('days'), note=p.get('note'),
                    sigma_ewma=p.get('sigma_ewma'),
-                   sigma_window=p.get('sigma_window'))
+                   sigma_window=p.get('sigma_window'),
+                   legs=p.get('legs'))
         pair_rows.append(row)
     undiversified = None if unmeasured else sum(abs(v) for v in x.values())
     out = {

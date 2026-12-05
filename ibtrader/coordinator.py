@@ -315,6 +315,9 @@ class Coordinator:
         self._risk_vol_busy = set()
         #: The book's risk, held between passes: (signature, state).
         self._risk_book = None
+        #: pair key -> True while its legs' correlation is broken (the
+        #: correlation-break filter), so a pause is announced once.
+        self._corr_state = {}
         #: (account, symbol) -> (at, that leg's DOM)
         self._depth_cache = {}
         #: pair key -> (at, margin for ONE spread across both accounts)
@@ -2457,6 +2460,7 @@ class Coordinator:
                 'cost': self._algo_cost(pair), 'size': size,
                 'session': session, 'levels': self._levels_gate(pair, md),
                 'calm': self._calm_gate(pair),
+                'corr': self._corr_gate(pair),
                 'risk': self._risk_gate(pair)}
 
     #: How often the calm filter reads the legs' history again, and how
@@ -2766,7 +2770,50 @@ class Coordinator:
             which = 'A' if not bars_a else 'B'
             return {'sigma': None,
                     'note': f'IBKR returned no daily bars for leg {which}'}
-        return risk_module.pair_vol(bars_a, bars_b, beta)
+        out = risk_module.pair_vol(bars_a, bars_b, beta)
+        # The legs' own daily moves: the correlation-break filter.
+        out['leg_moves'] = risk_module.leg_moves(bars_a, bars_b)
+        return out
+
+    def _corr_gate(self, pair):
+        """The legs' daily-move correlation (`risk.leg_correlation`) for
+        this ladder's correlation-break filter, or None while it is off:
+        nothing is fetched for a filter nobody uses. Logs the moment a
+        pair pauses or resumes."""
+        params = algo_module.clean_params(getattr(pair, 'algo_params', None))
+        if not params['corr_on']:
+            self._corr_state.pop(pair.key, None)
+            return None
+        vol = self.risk_vol(pair)
+        if vol is None:
+            reading = {'long': None, 'recent': None,
+                       'note': 'daily bars not read yet'}
+        elif vol.get('leg_moves') is None:
+            reading = {'long': None, 'recent': None,
+                       'note': vol.get('note') or 'daily bars not read'}
+        else:
+            reading = risk_module.leg_correlation(
+                vol['leg_moves'], params['corr_recent_days'])
+        why = risk_module.corr_break(reading, params['corr_min'],
+                                     params['corr_max_drop'])
+        broken = bool(why) and reading.get('recent') is not None
+        was = self._corr_state.get(pair.key)
+        if was is not None and was != broken:
+            text = (f'{pair.name}: entries PAUSED - {why}' if broken else
+                    f'{pair.name}: entries RESUME - the legs move together '
+                    f'again ({reading["recent"]:.2f} over '
+                    f'{reading["recent_days"]} days, normally '
+                    f'{reading["long"]:.2f})')
+            logging.warning('correlation break: %s', text)
+            if self.store is not None:
+                try:
+                    self.store.event('corr_break' if broken else
+                                     'corr_resume', pair.key, reason=text)
+                except Exception as exc:     # never let a record stop a poll
+                    logging.error('could not record a correlation break: '
+                                  '%s', exc)
+        self._corr_state[pair.key] = broken
+        return dict(reading, reason=why)
 
     @staticmethod
     def risk_sector(pair):
@@ -2807,8 +2854,28 @@ class Coordinator:
                 'days': vol.get('days'), 'note': vol.get('note'),
                 'changes': vol.get('changes') or {}, 'k': k or None,
                 'net_qty': sizing.tidy(net),
+                'legs': self._corr_public(pair),
                 'margin_per_qty': (self.margin_detail(pair) or {}).get('money')}
         return out
+
+    def _corr_public(self, pair):
+        """The legs' correlation for the Risk page, from the last read
+        (never a fetch of its own), with the pair's own thresholds."""
+        params = algo_module.clean_params(getattr(pair, 'algo_params', None))
+        cached = self._risk_vol.get(pair.key)
+        moves = ((cached or {}).get('vol') or {}).get('leg_moves')
+        reading = (risk_module.leg_correlation(moves,
+                                               params['corr_recent_days'])
+                   if moves is not None else None)
+        if reading is None:
+            return {'on': params['corr_on'], 'long': None, 'recent': None,
+                    'state': None, 'reason': None}
+        why = risk_module.corr_break(reading, params['corr_min'],
+                                     params['corr_max_drop'])
+        return dict(reading, on=params['corr_on'], min=params['corr_min'],
+                    max_drop=params['corr_max_drop'], reason=why,
+                    state=('BROKEN' if why and reading['recent'] is not None
+                           else ('HOLDING' if not why else None)))
 
     def _risk_drawdown(self, capital):
         """The equity curve's fall from its peak: realized closes since
@@ -2878,7 +2945,9 @@ class Coordinator:
         dd = self._risk_drawdown(capital)
         signature = (capital, tuple(sorted(limits.items())), margin_used,
                      tuple((k, p['net_qty'], p['sigma'], p['k'], p['sector'],
-                            p['days']) for k, p in sorted(pairs.items())))
+                            p['days'], (p.get('legs') or {}).get('recent'),
+                            (p.get('legs') or {}).get('state'))
+                           for k, p in sorted(pairs.items())))
         held = self._risk_book
         if held is None or held[0] != signature:
             state = risk_module.book(pairs, capital, limits, dd, margin_used)
@@ -4159,6 +4228,12 @@ class Coordinator:
                     blocks.append({'pair': pair.name, 'side': side,
                                    'qty': params['algo_qty'],
                                    'reason': gate[side]})
+            corr = self._corr_public(pair)
+            if corr.get('on') and corr.get('reason'):
+                blocks.append({'pair': pair.name, 'side': 'BOTH',
+                               'qty': params['algo_qty'],
+                               'reason': 'correlation break: '
+                                         + corr['reason']})
         out['blocks'] = blocks
         out['sizing'] = {
             pair.name: v for key, pair in self.config.pairs.items()

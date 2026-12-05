@@ -4099,6 +4099,10 @@
     ['.ls-az-calm-on', 'calm_on', 'check'],
     ['.ls-az-calm', 'calm_pct', 'number'],
     ['.ls-az-calm-days', 'calm_days', 'number'],
+    ['.ls-az-corr-on', 'corr_on', 'check'],
+    ['.ls-az-corr-min', 'corr_min', 'number'],
+    ['.ls-az-corr-drop', 'corr_max_drop', 'number'],
+    ['.ls-az-corr-days', 'corr_recent_days', 'number'],
     ['.ls-az-hl-min', 'half_life_min_min', 'number'],
     ['.ls-az-hl-max', 'half_life_max_min', 'number'],
     ['.ls-az-stop-on', 'stop_z_on', 'check'],
@@ -6023,6 +6027,7 @@
       '<small>Regime</small></div>' +
       '<div>' + trendBadge(filters.trend || {}) + '<small>Trend</small></div>' +
       '<div>' + calmBadge(filters.calm || {}) + '<small>Calm</small></div>' +
+      '<div>' + corrBadge(filters.corr || {}) + '<small>Corr</small></div>' +
       '<div>' + badge(filters.ready ? 'YES' : 'NO', filters.ready ? 'ok' : 'wait')
       + '<small>Ready</small></div>' +
       ((band[0] || band[1]) ? '<div>' + badge(
@@ -6090,6 +6095,24 @@
     if (trend.state === 'DOWN') { return badge('\u2193', 'bad', why + ' \u2014 no L to H'); }
     if (trend.state === 'FLAT') { return badge('\u2013', 'ok', why); }
     return badge('WAIT', 'wait', why);
+  }
+
+  function corrBadge(corr) {
+    /* Whether the two legs still move together: their daily moves over
+     * the recent days against the pair's normal. Broken: no new trade
+     * on either side; exits carry on. */
+    if (!corr.on) { return badge('OFF', 'off'); }
+    if (corr.recent === null || corr.recent === undefined) {
+      return badge('WAIT', 'wait', (corr.reason || 'the legs\u2019 correlation ' +
+        'is not measured yet') + ' \u2014 no entry until it is');
+    }
+    var why = 'legs\u2019 correlation ' + corr.recent.toFixed(2) + ' over the last ' +
+      corr.recent_days + ' days, normally ' + (corr.long === null ||
+      corr.long === undefined ? '\u2014' : corr.long.toFixed(2)) +
+      ' (floor ' + corr.min + ', max drop ' + corr.max_drop + ')';
+    return corr.state === 'BROKEN'
+      ? badge('\u2717', 'bad', why + ' \u2014 entries paused')
+      : badge(corr.recent.toFixed(2), 'ok', why);
   }
 
   function calmBadge(calm) {

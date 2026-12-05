@@ -162,8 +162,10 @@ def test_the_algo_runtime_reads_history_and_cannot_place_an_order():
     route — checked as code, because the way this breaks is an edit
     that looks harmless."""
     names, imports = _code_names('ibtrader/algodesk.py')
+    # `risk` is arithmetic only (test_risk checks it imports nothing but
+    # math): the correlation-break verdict.
     assert imports <= {'logging', 're', 'collections:deque', '.:algo',
-                       '.:bands', '.:algofilters'}, \
+                       '.:bands', '.:algofilters', '.:risk'}, \
         imports
     assert names & ORDER_VERBS == set(), names & ORDER_VERBS
     # The control: the checker does see a verb when there is one.

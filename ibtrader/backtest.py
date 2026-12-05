@@ -105,6 +105,9 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
     # candles has none: it is replayed off, and said so.
     calm_skipped = p['calm_on']
     p['calm_on'] = False
+    # So is the correlation break: it reads the legs' daily closes.
+    corr_skipped = p['corr_on']
+    p['corr_on'] = False
     signal = algo_module.AlgoSignal(p)
     tf = p['timeframe_min'] * 60.0
     rows = sorted((float(b), float(c)) for b, c in rows or ()
@@ -240,7 +243,8 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
                        'closed_at': None,
                        'exit': None, 'reason': 'still open', 'pnl': None})
     caveats = (TICK_CAVEATS if ticks else CAVEATS) + \
-        ([CALM_CAVEAT] if calm_skipped else [])
+        ([CALM_CAVEAT] if calm_skipped else []) + \
+        ([CORR_CAVEAT] if corr_skipped else [])
     return {'trades': trades, 'held': held,
             'summary': summarise(trades, rows, tf),
             'resolution': '1-minute' if ticks else 'candle',
@@ -250,6 +254,11 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
 CALM_CAVEAT = ('the calm filter is not replayed: it reads the two legs\' '
                'prices, and the replay has only the spread - entries it '
                'would have held back are taken here')
+
+
+CORR_CAVEAT = ('the correlation-break pause is not replayed: it reads '
+               'the two legs\' daily closes, and the replay has only the '
+               'spread - entries it would have paused are taken here')
 
 
 TICK_CAVEATS = [

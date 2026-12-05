@@ -136,6 +136,10 @@ TIMEFRAMES = (1, 5, 15, 30, 60, 240)
 #: same way. The take-profit is NOT here — it is the ladder's existing
 #: `tp_target_pct_of_margin`, so the exit signal and the TP on the Exit
 #: panel are one number, not two that can disagree.
+#: The correlation-break filter ships ON: entries pause when a pair's
+#: legs stop moving together (`corr_on`).
+CORR_ON_DEFAULT = True
+
 DEFAULT_PARAMS = {
     'entry_z': 2.5,
     #: Which way the Algo may ENTER: BOTH, H_TO_L (sell the spread
@@ -180,6 +184,18 @@ DEFAULT_PARAMS = {
     'calm_on': False,
     'calm_pct': 2.0,
     'calm_days': 7.0,
+    #: CORRELATION BREAK: no new entry, on either side, while the two
+    #: legs have stopped moving together - their daily moves over the
+    #: last `corr_recent_days` correlate under `corr_min`, or more than
+    #: `corr_max_drop` below the pair's own normal (the whole window of
+    #: daily closes, RISK_DAYS). A spread whose legs have come apart is
+    #: not a hedge, and its band is fitted to a relationship that is
+    #: gone. Read off both legs' daily bars (`risk.corr_break`);
+    #: unmeasured BLOCKS, as every filter does. Exits are never held back.
+    'corr_on': CORR_ON_DEFAULT,
+    'corr_min': 0.4,
+    'corr_max_drop': 0.3,
+    'corr_recent_days': 15,
     #: No entry signal in the last this-many minutes before the session
     #: cutoff, or after it. 0 = off.
     'cutoff_buffer_min': 20,
@@ -334,10 +350,10 @@ def for_side(params, side):
 
 _BOOLS = ('stop_z_on', 'reversion_on', 'time_stop_on', 'stop_loss_on',
           'progress_bar', 'edge_on', 'regime_on', 'prob_on', 'reentry_on',
-          'trend_on', 'calm_on', 'add_on')
+          'trend_on', 'calm_on', 'add_on', 'corr_on')
 _INTS = ('timeframe_min', 'length', 'confirm_ticks', 'time_stop_candles',
          'max_trades_day', 'max_losses_row', 'regime_min_crossings',
-         'atr_period', 'max_adds')
+         'atr_period', 'max_adds', 'corr_recent_days')
 
 #: How a stop or a target is sized.
 LEVEL_MODES = ('MARGIN', 'ATR')
@@ -440,6 +456,10 @@ def clean_params(raw):
     if out['calm_days'] <= 0:
         out['calm_days'] = DEFAULT_PARAMS['calm_days']
     out['calm_days'] = min(out['calm_days'], CALM_DAYS_MAX)
+    out['corr_min'] = min(max(out['corr_min'], -1.0), 1.0)
+    if out['corr_max_drop'] < 0:
+        out['corr_max_drop'] = DEFAULT_PARAMS['corr_max_drop']
+    out['corr_recent_days'] = min(max(out['corr_recent_days'], 5), 60)
     if out['algo_qty'] <= 0:
         out['algo_qty'] = DEFAULT_PARAMS['algo_qty']
     out['atr_period'] = max(2, out['atr_period'])
@@ -512,6 +532,12 @@ def check_params(raw):
         elif key == 'calm_days' and not 0 < number <= CALM_DAYS_MAX:
             problems.append(f'calm filter days must be above 0 and at '
                             f'most {CALM_DAYS_MAX:g}')
+        elif key == 'corr_min' and not -1 <= number <= 1:
+            problems.append('correlation floor must be between -1 and 1')
+        elif key == 'corr_max_drop' and not 0 <= number <= 2:
+            problems.append('correlation drop must be between 0 and 2')
+        elif key == 'corr_recent_days' and not 5 <= number <= 60:
+            problems.append('correlation recent days must be 5 to 60')
         elif key == 'add_sigma' and number <= 0:
             problems.append('add distance must be above 0 sigma')
         elif key == 'atr_period' and number < 2:

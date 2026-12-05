@@ -121,7 +121,8 @@
     let html = '<tr><th>Pair</th><th>Sector</th><th>Net qty</th>' +
       '<th>Sigma/day</th><th>EWMA</th><th>Window</th><th>k</th>' +
       '<th>1 spread/day</th><th>Risk now</th><th>% capital</th>' +
-      '<th>State</th><th>VOL size</th><th>Note</th></tr>';
+      '<th>State</th><th>Legs corr. recent / normal</th>' +
+      '<th>VOL size</th><th>Note</th></tr>';
     (risk.pairs || []).forEach((p) => {
       const vol = sizing[p.name];
       html += `<tr><td>${esc(p.name)}</td><td>${esc(p.sector)}</td>` +
@@ -130,11 +131,21 @@
         `<td class="n">${money(p.k, 2)}</td><td class="n">${money(p.sigma_per_qty)}</td>` +
         `<td class="n">${money(p.money)}</td><td class="n">${pct(p.pct)}</td>` +
         `<td>${state(p.state)}</td>` +
+        `<td class="n">${legs(p.legs)}</td>` +
         `<td class="n">${vol ? (vol.qty === null ? DASH : esc(vol.qty)) : ''}</td>` +
         `<td class="note">${esc((vol && vol.note) || p.note ||
           (p.days ? p.days + ' days of daily closes' : ''))}</td></tr>`;
     });
     $('rk-pairs').innerHTML = html;
+  }
+
+  function legs(reading) {
+    if (!reading || !reading.on) return '<span class="rk-muted">off</span>';
+    const text = num(reading.recent, 2) + ' / ' + num(reading.long, 2);
+    if (reading.state === 'BROKEN') {
+      return `${text} <span class="st st-BREACH" title="${esc(reading.reason)}">PAUSED</span>`;
+    }
+    return reading.state === 'HOLDING' ? `${text} <span class="st st-OK">OK</span>` : text;
   }
 
   function corr(risk) {

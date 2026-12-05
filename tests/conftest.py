@@ -301,6 +301,11 @@ def _algos_start_off(monkeypatch):
     tests of the auto-start switch it back on."""
     from ibtrader import config as cfg
     monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'ALGO_ON_AT_START', False)
+    # The correlation-break filter ships ON (`algo.CORR_ON_DEFAULT`) and
+    # reads daily bars these fakes do not have. The tests written before
+    # it start with it off; its own tests switch it on.
+    from ibtrader import algo as algo_module
+    monkeypatch.setitem(algo_module.DEFAULT_PARAMS, 'corr_on', False)
 
 
 @pytest.fixture(autouse=True)

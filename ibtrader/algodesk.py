@@ -43,6 +43,7 @@ from collections import deque
 from . import algo as algo_module
 from . import algofilters
 from . import bands
+from . import risk
 
 #: How often a ladder that is still short of candles asks MT5 again.
 BACKFILL_RETRY_SEC = 60.0
@@ -420,7 +421,7 @@ class AlgoDesk:
         self._backfill_if_due(pair, run, now)
         stats = run.candles.stats()
         filters, check = self._filters(run, md, stats, gates.get('cost'),
-                                       gates.get('calm'))
+                                       gates.get('calm'), gates.get('corr'))
         # READY is the band AND the warm-up: a band loaded from history
         # in a second is not a feed that has been watched.
         filters['ready'] = bool(filters['ready'] and gates['warmup']['done'])
@@ -554,11 +555,11 @@ class AlgoDesk:
             except Exception as e:           # never let a record stop a poll
                 logging.error('could not record a held-back signal: %s', e)
 
-    def _filters(self, run, md, stats, cost_in, calm=None):
+    def _filters(self, run, md, stats, cost_in, calm=None, corr=None):
         """The filters' readings for the panel, and the entry check —
         `judge_filters`, on this ladder's own candles."""
         return judge_filters(run.params, md, stats, run.candles.closes(),
-                             cost_in, calm)
+                             cost_in, calm, corr)
 
     def _record_exit(self, pair, run, intent, positions, now):
         """Hand an EXIT to `exits`, which records the close of every
@@ -774,7 +775,7 @@ CALM_BAR_MIN = 60
 calm_move = algofilters.calm_move
 
 
-def judge_filters(p, md, stats, closes, cost_in, calm=None):
+def judge_filters(p, md, stats, closes, cost_in, calm=None, corr=None):
     """The filters' readings for the panel, and the entry check.
 
     Read at the z an entry would be taken at for the panel, so its
@@ -784,7 +785,8 @@ def judge_filters(p, md, stats, closes, cost_in, calm=None):
     judges exactly what the live one would.
 
     `calm` is the legs' ratio move (`calm_move`), read by the caller off
-    the legs' own history - None while it is not measured.
+    the legs' own history - None while it is not measured. `corr` is the
+    legs' daily-move correlation (`risk.leg_correlation`), likewise.
     """
     cost_in = cost_in or {}
     qty = p['algo_qty']
@@ -806,6 +808,9 @@ def judge_filters(p, md, stats, closes, cost_in, calm=None):
     lookback = max(1, int(round(p['trend_lookback_min']
                                 / float(p['timeframe_min']))))
     drift = trend_drift(closes, p['length'], lookback, sigma)
+
+    broken = (risk.corr_break(corr, p['corr_min'], p['corr_max_drop'])
+              if p['corr_on'] else None)
 
     def edge_at(z):
         return algofilters.edge(z, sigma, k, qty, cost['total'],
@@ -853,6 +858,9 @@ def judge_filters(p, md, stats, closes, cost_in, calm=None):
                         f"each other in {p['calm_days']:g} days (limit "
                         f"{p['calm_pct']:g}%) — no new trade until it "
                         f"calms")
+        if p['corr_on'] and broken:
+            return 'correlation break: ' + broken + (
+                ' - no new trade until they move together again')
         if p['prob_on']:
             verdict = prob_at(z)
             if not verdict['ok']:
@@ -898,6 +906,16 @@ def judge_filters(p, md, stats, closes, cost_in, calm=None):
                            else ('MOVING' if abs(calm['moved_pct'])
                                  >= p['calm_pct'] else 'CALM')),
                  'note': (calm or {}).get('note')},
+        'corr': {'on': p['corr_on'], 'long': (corr or {}).get('long'),
+                 'recent': (corr or {}).get('recent'),
+                 'recent_days': p['corr_recent_days'],
+                 'days': (corr or {}).get('days'),
+                 'min': p['corr_min'], 'max_drop': p['corr_max_drop'],
+                 'state': (None if not p['corr_on'] else
+                           ('BROKEN' if broken and (corr or {}).get('recent')
+                            is not None else
+                            ('HOLDING' if not broken else None))),
+                 'reason': broken},
         'half_life_candles': hl_candles,
         'half_life_minutes': hl_minutes,
         'half_life_band': [p['half_life_min_min'],

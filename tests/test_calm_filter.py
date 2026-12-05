@@ -74,7 +74,8 @@ def test_each_leg_is_placed_by_its_own_clock():
 
 PARAMS = algo.clean_params({'calm_on': True, 'calm_pct': 2.0,
                             'calm_days': 7, 'trend_on': False,
-                            'edge_on': False, 'regime_on': False})
+                            'edge_on': False, 'regime_on': False,
+                            'corr_on': False})
 STATS = {'ready': True, 'mean': None, 'sigma': 0.1}
 
 
