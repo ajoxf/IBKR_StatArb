@@ -172,6 +172,14 @@ VOL sizing is off. Every limit is a % of that capital, and 0 turns one off.
   break). The panel shows *Stop held* with the price and the reason, and
   the stop fires when both legs trade again if the breach is still there.
   Targets, mean-reversion exits and time stops are never held.
+- **Depth-confirmed stops** (on by default). A stop breached while both
+  legs trade fires at once if the book can take it: on both legs, at
+  least 2x our own contracts showing at the prices we would close at.
+  On a thinner book the breach must hold for 5 seconds, then fires
+  whatever the book; if it comes back inside that, it is forgotten. If
+  the feed publishes no sizes, only the time is checked, and the panel
+  says so. Both numbers are in the Algo window (*Stop confirm*, *Stop
+  depth*). Backtests take a stop at the candle that breaches it.
 - **Also shown:** VaR 95/99 (normal), and today's positions run through
   the last 60 real days (historical VaR and the worst day).
 

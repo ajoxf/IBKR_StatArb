@@ -4066,6 +4066,9 @@
     ['.ls-az-atr-period', 'atr_period', 'number'],
     ['.ls-az-atr-stop', 'atr_stop_mult', 'number'],
     ['.ls-az-vol-stop', 'vol_stop_mult', 'number'],
+    ['.ls-az-stop-confirm-on', 'stop_confirm_on', 'check'],
+    ['.ls-az-stop-confirm', 'stop_confirm_sec', 'number'],
+    ['.ls-az-stop-depth', 'stop_depth_mult', 'number'],
     ['.ls-az-vol-target', 'vol_target_mult', 'number'],
     ['.ls-az-vol-stop-sell', 'vol_stop_mult_sell', 'number'],
     ['.ls-az-vol-stop-buy', 'vol_stop_mult_buy', 'number'],
@@ -5950,8 +5953,8 @@
            + 'the Buy spread for a SHORT. In brackets: the net P&L of the '
            + 'whole position closing there, after every cost') +
         (first.stop_held ? kv('Stop held', escapeHtml(first.stop_held),
-           'down', 'a stop is not taken on a quote from a shut market',
-           true) : '') +
+           'down', 'a stop is not taken on a shut market\u2019s quote, nor at ' +
+           'once on a thin book', true) : '') +
         addsHtml(held.slice(1), block, params, digits) +
         fillsHtml(key, first, digits) + coverageHtml(first) +
         (params.progress_bar === false ? '' : progressHtml(first, digits));

@@ -68,6 +68,14 @@ def compute_spread(pair, tick_a, tick_b, hedge_ratio=1.0, clock=time_mod.time):
         'leg_b_visible': tick_b.get('visible'),
         'leg_a_width': ask_a - bid_a,
         'leg_b_width': ask_b - bid_b,
+        # The contracts showing at each touch (IBKR's bidSize / askSize),
+        # or None where the feed does not publish them. A stop reads the
+        # two it would close into: is there size behind the breach, or
+        # is it one thin quote?
+        'leg_a_bid_size': tick_a.get('bid_size'),
+        'leg_a_ask_size': tick_a.get('ask_size'),
+        'leg_b_bid_size': tick_b.get('bid_size'),
+        'leg_b_ask_size': tick_b.get('ask_size'),
         'hedge_ratio': beta,
         'spread': mid_spread,
         # The same number by the name the Algo reads. Without it the

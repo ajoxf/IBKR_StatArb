@@ -136,6 +136,9 @@ TIMEFRAMES = (1, 5, 15, 30, 60, 240)
 #: same way. The take-profit is NOT here — it is the ladder's existing
 #: `tp_target_pct_of_margin`, so the exit signal and the TP on the Exit
 #: panel are one number, not two that can disagree.
+#: Depth-confirmed stops ship ON (`stop_confirm_on`).
+STOP_CONFIRM_DEFAULT = True
+
 #: The correlation-break filter ships ON: entries pause when a pair's
 #: legs stop moving together (`corr_on`).
 CORR_ON_DEFAULT = True
@@ -232,6 +235,17 @@ DEFAULT_PARAMS = {
     'atr_target_mult': 1.5,
     'vol_stop_mult': 2.5,
     'vol_target_mult': 1.0,
+    #: DEPTH-CONFIRMED STOPS: a stop breached in session fires at once
+    #: only when the book behind it has size - at the touches the
+    #: position would close into, at least `stop_depth_mult` times its
+    #: own contracts on BOTH legs. On a thinner book the breach must
+    #: HOLD `stop_confirm_sec` seconds, then fires whatever the book; a
+    #: breach that comes back inside that is forgotten. One flicker of a
+    #: one-lot quote is not a stop. Where the feed publishes no sizes,
+    #: only the time is asked for, and said.
+    'stop_confirm_on': STOP_CONFIRM_DEFAULT,
+    'stop_confirm_sec': 5.0,
+    'stop_depth_mult': 2.0,
     #: Show the SL <- entry -> TP bar while a position is on.
     'progress_bar': True,
     #: What ONE Algo trade is, in spreads (one spread = the ladder's
@@ -357,7 +371,7 @@ def for_side(params, side):
 
 _BOOLS = ('stop_z_on', 'reversion_on', 'time_stop_on', 'stop_loss_on',
           'progress_bar', 'edge_on', 'regime_on', 'prob_on', 'reentry_on',
-          'trend_on', 'calm_on', 'add_on', 'corr_on')
+          'trend_on', 'calm_on', 'add_on', 'corr_on', 'stop_confirm_on')
 _INTS = ('timeframe_min', 'length', 'confirm_ticks', 'time_stop_candles',
          'max_trades_day', 'max_losses_row', 'regime_min_crossings',
          'atr_period', 'max_adds', 'corr_recent_days')
@@ -467,6 +481,9 @@ def clean_params(raw):
     if out['corr_max_drop'] < 0:
         out['corr_max_drop'] = DEFAULT_PARAMS['corr_max_drop']
     out['corr_recent_days'] = min(max(out['corr_recent_days'], 5), 60)
+    out['stop_confirm_sec'] = min(max(out['stop_confirm_sec'], 0.0), 60.0)
+    if out['stop_depth_mult'] <= 0:
+        out['stop_depth_mult'] = DEFAULT_PARAMS['stop_depth_mult']
     if out['algo_qty'] <= 0:
         out['algo_qty'] = DEFAULT_PARAMS['algo_qty']
     out['atr_period'] = max(2, out['atr_period'])
@@ -541,6 +558,10 @@ def check_params(raw):
         elif key == 'calm_days' and not 0 < number <= CALM_DAYS_MAX:
             problems.append(f'calm filter days must be above 0 and at '
                             f'most {CALM_DAYS_MAX:g}')
+        elif key == 'stop_confirm_sec' and not 0 <= number <= 60:
+            problems.append('stop confirm must be 0 to 60 seconds')
+        elif key == 'stop_depth_mult' and number <= 0:
+            problems.append('stop depth multiple must be above 0')
         elif key == 'corr_min' and not -1 <= number <= 1:
             problems.append('correlation floor must be between -1 and 1')
         elif key == 'corr_max_drop' and not 0 <= number <= 2:
@@ -1020,6 +1041,31 @@ class AlgoSignal:
     #: The exits that are STOPS: a price that has gone against the trade.
     STOPS = ('STOP_LOSS', 'Z_STOP')
 
+    def _thin_book(self, md, pos):
+        """Why the book behind a stop breach is too thin to take it at
+        once, in words - or None when both closing touches show at least
+        `stop_depth_mult` times this position's contracts. Unpublished
+        sizes are thin: only the time can confirm them."""
+        md = md or {}
+        mult = self.params['stop_depth_mult']
+        # A long spread closes by selling B (its bid) and buying A (its
+        # ask); a short one the mirror.
+        keys = (('a', 'leg_a_ask_size'), ('b', 'leg_b_bid_size')) \
+            if pos.get('side') == 'BUY' else \
+            (('a', 'leg_a_bid_size'), ('b', 'leg_b_ask_size'))
+        words = []
+        for leg, key in keys:
+            shown = md.get(key)
+            need = pos.get(f'leg_{leg}_volume')
+            if shown is None:
+                return 'the feed publishes no book size - time only'
+            if need is None:
+                need = 1.0
+            if float(shown) < mult * float(need):
+                words.append(f'leg {leg.upper()} {float(shown):g} showing '
+                             f'for our {float(need):g}')
+        return ', '.join(words) or None
+
     def _judge_exit(self, now, md, pos, body):
         """Should THIS position come off, and why. Never gated - with one
         exception: a STOP is not taken on a quote from a market that is
@@ -1069,6 +1115,21 @@ class AlgoSignal:
                 >= p['time_stop_candles'] * p['timeframe_min'] * 60.0):
             reason = 'TIME_STOP'
         shut = (md or {}).get('session_closed')
+        breaches = getattr(self, '_breach_since', None)
+        if breaches is None:
+            breaches = self._breach_since = {}
+        if reason not in self.STOPS or shut:
+            breaches.pop(pos['position_id'], None)
+        elif p['stop_confirm_on']:
+            thin = self._thin_book(md, pos)
+            first = breaches.setdefault(pos['position_id'], now)
+            waited = now - first
+            if thin is not None and waited < p['stop_confirm_sec']:
+                row['stop_held'] = (
+                    f'stop breached ({closing:.4f}) on a thin book - '
+                    f'{thin}; waiting {waited:.0f} of '
+                    f'{p["stop_confirm_sec"]:g} s to see it hold')
+                reason = None
         if reason in self.STOPS and shut:
             row['stop_held'] = (
                 f'stop breached ({closing:.4f} against {sl:.4f}) on a quote '

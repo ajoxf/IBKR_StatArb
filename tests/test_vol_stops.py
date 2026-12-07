@@ -210,3 +210,108 @@ def test_the_engine_holds_a_stop_only_while_the_pair_is_shut(
         assert row['exit'] is None and row['stop_held']
     else:
         assert row['exit'] == 'STOP_LOSS' and 'stop_held' not in row
+
+
+# -- depth-confirmed stops ------------------------------------------------------
+
+
+def _confirming(**extra):
+    return algo.AlgoSignal(dict({'stop_confirm_on': True,
+                                 'stop_confirm_sec': 5,
+                                 'stop_depth_mult': 2}, **extra))
+
+
+POS = {'position_id': 'P1', 'side': 'BUY', 'entry_spread': 22.07,
+       'break_even': 22.08, 'tp': 22.28, 'sl': 21.08,
+       'leg_a_volume': 1.0, 'leg_b_volume': 1.0}
+
+
+def _book(a_ask, b_bid, closing=20.94):
+    """A BUY spread closes by buying A (its ask) and selling B (its bid)."""
+    return {'short_spread': closing, 'long_spread': closing + 0.05,
+            'leg_a_ask_size': a_ask, 'leg_b_bid_size': b_bid,
+            'leg_a_bid_size': 50, 'leg_b_ask_size': 50}
+
+
+def _look(signal, now, md, pos=POS):
+    body = {'mean': 22.0, 'sigma': 0.08, 'intents': []}
+    return signal._judge_exit(now, md, dict(pos), body), body
+
+
+def test_a_breach_backed_by_size_fires_at_once():
+    row, body = _look(_confirming(), 0, _book(5, 8))
+    assert row['exit'] == 'STOP_LOSS' and body['intents']
+
+
+def test_a_thin_book_must_hold_then_fires_whatever_the_book():
+    signal = _confirming()
+    row, body = _look(signal, 0, _book(1, 30))
+    assert row['exit'] is None and body['intents'] == []
+    assert 'thin book' in row['stop_held']
+    assert 'leg A 1 showing for our 1' in row['stop_held']
+    row, _ = _look(signal, 3, _book(1, 30))
+    assert row['exit'] is None                          # 3 of 5 s
+    row, body = _look(signal, 5, _book(1, 30))
+    assert row['exit'] == 'STOP_LOSS' and body['intents']
+
+
+def test_a_flicker_that_comes_back_is_forgotten():
+    signal = _confirming()
+    assert _look(signal, 0, _book(1, 1))[0]['exit'] is None
+    back = _book(1, 1, closing=21.50)                   # above the stop
+    assert _look(signal, 2, back)[0]['exit'] is None
+    # A new breach starts its own clock: 6 s after the first one is
+    # only 1 s into this one.
+    assert _look(signal, 5, _book(1, 1))[0]['exit'] is None
+    assert _look(signal, 6, _book(1, 1))[0]['exit'] is None
+    assert _look(signal, 10, _book(1, 1))[0]['exit'] == 'STOP_LOSS'
+
+
+def test_no_published_size_is_time_only_and_said():
+    signal = _confirming()
+    row, _ = _look(signal, 0, _book(None, None))
+    assert 'publishes no book size' in row['stop_held']
+    assert _look(signal, 5, _book(None, None))[0]['exit'] == 'STOP_LOSS'
+
+
+def test_the_CONTROL_off_a_thin_breach_fires_on_the_poll_that_sees_it():
+    signal = _confirming(stop_confirm_on=False)
+    row, body = _look(signal, 0, _book(1, 1))
+    assert row['exit'] == 'STOP_LOSS' and body['intents']
+
+
+def test_a_short_spread_reads_the_other_two_touches():
+    signal = _confirming()
+    short = dict(POS, side='SELL', break_even=22.0, sl=23.0, tp=21.8)
+    md = {'short_spread': 23.05, 'long_spread': 23.10,
+          'leg_a_bid_size': 1, 'leg_b_ask_size': 40,       # A thin
+          'leg_a_ask_size': 99, 'leg_b_bid_size': 99}
+    row, _ = _look(signal, 0, md, short)
+    assert row['exit'] is None and 'leg A 1 showing' in row['stop_held']
+
+
+def test_a_target_never_waits_for_depth():
+    row, body = _look(_confirming(), 0, _book(1, 1, closing=22.30))
+    assert row['exit'] == 'PROFIT_TARGET'
+
+
+def test_depth_confirmation_ships_on_and_the_replay_does_not_use_it():
+    assert algo.STOP_CONFIRM_DEFAULT is True
+    on = backtest.run(ranging(), dict(PLAIN, stop_confirm_on=True), 0.01,
+                      COST, LEVELS)
+    off = backtest.run(ranging(), dict(PLAIN, stop_confirm_on=False), 0.01,
+                       COST, LEVELS)
+    assert [t.get('reason') for t in on['trades']] == \
+        [t.get('reason') for t in off['trades']]
+
+
+def test_the_touch_sizes_reach_the_market_data():
+    from ibtrader.spread import compute_spread
+
+    class P:
+        key = 'k'
+    md = compute_spread(P(), {'bid': 1, 'ask': 2, 'bid_size': 3,
+                              'ask_size': 4},
+                        {'bid': 5, 'ask': 6, 'bid_size': 7, 'ask_size': 8})
+    assert (md['leg_a_bid_size'], md['leg_a_ask_size'],
+            md['leg_b_bid_size'], md['leg_b_ask_size']) == (3, 4, 7, 8)

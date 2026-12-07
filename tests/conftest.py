@@ -306,6 +306,10 @@ def _algos_start_off(monkeypatch):
     # it start with it off; its own tests switch it on.
     from ibtrader import algo as algo_module
     monkeypatch.setitem(algo_module.DEFAULT_PARAMS, 'corr_on', False)
+    # Depth-confirmed stops ship ON too; the stop tests written before
+    # them expect a breach to fire on the poll that sees it.
+    monkeypatch.setitem(algo_module.DEFAULT_PARAMS, 'stop_confirm_on',
+                        False)
 
 
 @pytest.fixture(autouse=True)

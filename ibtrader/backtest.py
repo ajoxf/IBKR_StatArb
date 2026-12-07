@@ -108,6 +108,9 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
     # So is the correlation break: it reads the legs' daily closes.
     corr_skipped = p['corr_on']
     p['corr_on'] = False
+    # One look per candle has no book and no seconds: a stop in the
+    # replay fires at the candle that breaches it.
+    p['stop_confirm_on'] = False
     vol_levels = any('VOL' in (s['stop_mode'], s['target_mode'])
                      for s in (algo_module.for_side(p, 'SELL'),
                                algo_module.for_side(p, 'BUY')))

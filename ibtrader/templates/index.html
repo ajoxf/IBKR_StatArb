@@ -902,6 +902,13 @@
           <label class="lsf" title="Take-profit = break-even plus this many ATRs (ATR mode).">
             <span>Target x ATR</span>
             <input class="ls-az-atr-target" type="number" min="0.1" step="0.1"></label>
+          <label class="lsf check-row" title="Depth-confirmed stops: a stop breached while both legs trade fires at once only when the book behind it has size - at least the multiple below of our own contracts showing at both closing touches. On a thinner book the breach must hold this many seconds, then fires whatever the book; one that comes back inside that is forgotten. Without published sizes, only the time is asked for.">
+            <span>Stop confirm (s)</span>
+            <input type="checkbox" class="ls-az-stop-confirm-on">
+            <input class="ls-az-stop-confirm" type="number" min="0" max="60" step="1"></label>
+          <label class="lsf" title="Depth-confirmed stops: the contracts that must show at each closing touch, as a multiple of ours, for a stop to fire at once.">
+            <span>Stop depth x our size</span>
+            <input class="ls-az-stop-depth" type="number" min="0.5" step="0.5"></label>
           <label class="lsf" title="Stop loss = break-even less this many DAILY sigmas of the spread (VOL mode). 2.5 is a wide, institutional start: a normal day does not reach it.">
             <span>Stop x daily &#963;</span>
             <input class="ls-az-vol-stop" type="number" min="0.1" step="0.1"></label>
