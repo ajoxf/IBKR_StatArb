@@ -219,12 +219,19 @@ DEFAULT_PARAMS = {
     #: target) or ATR (a multiple of the spread's average true range,
     #: close to close, on the Algo's own candles). ATR sizes itself to
     #: the market: wider when the spread is busy, tighter when quiet.
+    #: Or VOL: a multiple of the spread's DAILY sigma (the larger of its
+    #: recent EWMA and the RISK_DAYS window, from both legs' daily bars -
+    #: `risk.pair_vol`, the Risk page's figure). A stop sized to how far
+    #: the spread really moves in a day, not to a share of the margin:
+    #: a margin stop on a spread that moves 1.00 a day is a coin toss.
     #: Either way it is measured from break-even and frozen at entry.
     'stop_mode': 'MARGIN',
     'target_mode': 'MARGIN',
     'atr_period': 14,
     'atr_stop_mult': 2.0,
     'atr_target_mult': 1.5,
+    'vol_stop_mult': 2.5,
+    'vol_target_mult': 1.0,
     #: Show the SL <- entry -> TP bar while a position is on.
     'progress_bar': True,
     #: What ONE Algo trade is, in spreads (one spread = the ladder's
@@ -317,7 +324,7 @@ def add_quantity(params):
 #: margin. `stop_loss_on` stays one switch for both sides: a stop is a
 #: protection, not a per-side preference.
 SIDE_KEYS = ('stop_mode', 'target_mode', 'stop_loss_pct', 'atr_stop_mult',
-             'atr_target_mult', 'tp_pct')
+             'atr_target_mult', 'tp_pct', 'vol_stop_mult', 'vol_target_mult')
 SIDES = {'SELL': 'sell', 'BUY': 'buy'}
 for _key in SIDE_KEYS:
     for _suffix in SIDES.values():
@@ -356,7 +363,7 @@ _INTS = ('timeframe_min', 'length', 'confirm_ticks', 'time_stop_candles',
          'atr_period', 'max_adds', 'corr_recent_days')
 
 #: How a stop or a target is sized.
-LEVEL_MODES = ('MARGIN', 'ATR')
+LEVEL_MODES = ('MARGIN', 'ATR', 'VOL')
 
 #: The calm filter's longest look-back: 30 days of 1-hour bars is 720 of
 #: each leg, a few pages of history.
@@ -466,7 +473,8 @@ def clean_params(raw):
     out['max_adds'] = max(0, out['max_adds'])
     if out['add_sigma'] <= 0:
         out['add_sigma'] = DEFAULT_PARAMS['add_sigma']
-    for key in ('atr_stop_mult', 'atr_target_mult'):
+    for key in ('atr_stop_mult', 'atr_target_mult', 'vol_stop_mult',
+                'vol_target_mult'):
         if out[key] <= 0:
             out[key] = DEFAULT_PARAMS[key]
     # A side's own number that is not above 0 is no override at all -
@@ -505,7 +513,8 @@ def check_params(raw):
         if key in ('stop_mode', 'target_mode') or \
                 _side_base(key) in ('stop_mode', 'target_mode'):
             if str(value).strip().upper() not in LEVEL_MODES:
-                problems.append(f'{key} {value!r} — choose MARGIN or ATR')
+                problems.append(f'{key} {value!r} — choose MARGIN, ATR or '
+                                f'VOL')
             continue
         try:
             number = float(value)
@@ -545,7 +554,8 @@ def check_params(raw):
         elif _side_base(key) is not None and number <= 0:
             problems.append(f'{key.replace("_", " ")} must be above 0 - '
                             f'leave it blank for the ladder\'s own')
-        elif key in ('atr_stop_mult', 'atr_target_mult') and number <= 0:
+        elif key in ('atr_stop_mult', 'atr_target_mult', 'vol_stop_mult',
+                     'vol_target_mult') and number <= 0:
             problems.append(f'{key.replace("_", " ")} must be above 0')
         elif number < 0:
             problems.append(f'{key} cannot be negative')
@@ -562,7 +572,8 @@ def zscore(value, mean, sigma):
 _POSITION_DISPLAY = ('quantity', 'opened_at', 'age_sec', 'source',
                      'entry_atr', 'stop_mode', 'target_mode',
                      'tp_money', 'sl_money', 'atr_stop_mult',
-                     'atr_target_mult',
+                     'atr_target_mult', 'entry_sigma', 'vol_stop_mult',
+                     'vol_target_mult', 'stop_held',
                      'leg_a_side', 'leg_a_entry', 'leg_a_now',
                      'leg_b_side', 'leg_b_entry', 'leg_b_now',
                      # Fills read as one position (`combined.py`): the
@@ -1006,8 +1017,17 @@ class AlgoSignal:
 
     # -- exit -------------------------------------------------------------
 
+    #: The exits that are STOPS: a price that has gone against the trade.
+    STOPS = ('STOP_LOSS', 'Z_STOP')
+
     def _judge_exit(self, now, md, pos, body):
-        """Should THIS position come off, and why. Never gated."""
+        """Should THIS position come off, and why. Never gated - with one
+        exception: a STOP is not taken on a quote from a market that is
+        shut. While either leg is outside its session (the pair is not
+        quoted: `md['session_closed']`), a stop breach is held, and said;
+        it fires at the reopen if the breach is still there. A shut
+        market's quotes are not trades - the 6 December stop was taken on
+        one. A target, a mean reversion and a time stop are not held."""
         p = self.params
         side = pos.get('side')
         closing = (md or {}).get('short_spread' if side == 'BUY'
@@ -1048,6 +1068,17 @@ class AlgoSignal:
                 now - float(pos['opened_at'])
                 >= p['time_stop_candles'] * p['timeframe_min'] * 60.0):
             reason = 'TIME_STOP'
+        shut = (md or {}).get('session_closed')
+        if reason in self.STOPS and shut:
+            row['stop_held'] = (
+                f'stop breached ({closing:.4f} against {sl:.4f}) on a quote '
+                f'while the market is shut - {shut}. It fires when both '
+                f'legs trade again, if the breach is still there'
+                if reason == 'STOP_LOSS' and sl is not None else
+                f'z-stop breached on a quote while the market is shut - '
+                f'{shut}. It fires when both legs trade again, if still '
+                f'breached')
+            reason = None
         row['exit'] = reason
         if reason is None:
             self._exits_live.pop(pos['position_id'], None)

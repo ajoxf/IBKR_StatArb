@@ -1244,7 +1244,8 @@ class Coordinator:
                    'stop_mode', 'target_mode', 'atr_stop_mult',
                    'atr_target_mult', 'tp_pct', 'stop_loss_pct',
                    'entry_margin', 'entry_atr', 'stop_points',
-                   'spread_units')
+                   'spread_units', 'entry_sigma', 'vol_stop_mult',
+                   'vol_target_mult')
 
     def _level_marks(self, pair, md):
         """{position_id: the levels it is judged against}, or {}.
@@ -1519,7 +1520,8 @@ class Coordinator:
                                 spread_units=row.get('units'))
         lv = self._position_levels(pair, md, trade, params, settings,
                                    row.get('entry_margin'),
-                                   row.get('entry_atr'))
+                                   row.get('entry_atr'),
+                                   row.get('entry_sigma'))
         row['break_even'], row['tp'], row['sl'] = \
             lv['break_even'], lv['tp'], lv['sl']
         closing = self._closing_spread(md, row['side'])
@@ -1685,12 +1687,17 @@ class Coordinator:
                 algofilters.atr(closed, side_params['atr_period'])
                 if 'ATR' in (side_params['stop_mode'],
                              side_params['target_mode']) else None)
+            row['entry_sigma'] = (
+                self.daily_sigma(pair)
+                if 'VOL' in (side_params['stop_mode'],
+                             side_params['target_mode']) else None)
             trade = SimpleNamespace(side=SpreadSide(side),
                                     entry_spread=intent.get('spread'),
                                     quantity=qty,
                                     spread_units=(one * qty) if one else None)
             lv = self._position_levels(pair, md, trade, params, settings,
-                                       row['entry_margin'], row['entry_atr'])
+                                       row['entry_margin'], row['entry_atr'],
+                                       row['entry_sigma'])
             signals.enter(row, now, intent.get('z'),
                           {'entry': intent.get('spread'),
                            'break_even': lv['break_even'],
@@ -1839,7 +1846,7 @@ class Coordinator:
         return out
 
     def _position_levels(self, pair, md, position, ladder_params,
-                         ladder_settings, margin, atr):
+                         ladder_settings, margin, atr, sigma=None):
         """The break-even, take-profit and stop the Algo judges ONE
         position against, and the setting behind each.
 
@@ -1850,7 +1857,8 @@ class Coordinator:
         the journal's was none at all - its trade never closed, and the
         shadow, holding it, refused the next signal.
 
-        `margin` and `atr` are the ones frozen at entry; a position-like
+        `margin`, `atr` and `sigma` (the spread's daily sigma, for VOL
+        levels) are the ones frozen at entry; a position-like
         object needs `side`, `entry_spread`, `quantity`, `spread_units`.
         """
         nights = float(ladder_settings.get('BREAK_EVEN_NIGHTS', 0.0) or 0.0)
@@ -1886,6 +1894,16 @@ class Coordinator:
                 be + params['atr_target_mult'] * atr
                 if position.side is SpreadSide.BUY
                 else be - params['atr_target_mult'] * atr)
+        if params['stop_mode'] == 'VOL':
+            # A multiple of the spread's DAILY sigma at entry; unmeasured
+            # stays unmeasured - never a stop placed on nothing.
+            stop = (params['vol_stop_mult'] * sigma
+                    if params['stop_loss_on'] and sigma else None)
+        if params['target_mode'] == 'VOL':
+            tp = None if not sigma or be is None else (
+                be + params['vol_target_mult'] * sigma
+                if position.side is SpreadSide.BUY
+                else be - params['vol_target_mult'] * sigma)
         # A stop crosses at MARKET, so it pays TAKER on the way out where
         # break-even assumed maker. The stop is brought in by that
         # difference, so what it actually loses is the % asked for -
@@ -1914,8 +1932,11 @@ class Coordinator:
             atr = None
             if 'ATR' in (params['stop_mode'], params['target_mode']):
                 atr = self.entry_atr(pair, position)
+            sigma = None
+            if 'VOL' in (params['stop_mode'], params['target_mode']):
+                sigma = self.entry_sigma(pair, position)
             lv = self._position_levels(pair, md, position, ladder_params,
-                                       ladder_settings, margin, atr)
+                                       ladder_settings, margin, atr, sigma)
             settings, pct, stop = lv['settings'], lv['pct'], lv['stop']
             be, tp, sl = lv['break_even'], lv['tp'], lv['sl']
             _gross, net_pnl, _closing = mark_position(position, md, settings)
@@ -1959,6 +1980,9 @@ class Coordinator:
                                            else None),
                          'entry_margin': margin,
                          'entry_margin_source': position.entry_margin_source,
+                         'entry_sigma': sigma,
+                         'vol_stop_mult': params['vol_stop_mult'],
+                         'vol_target_mult': params['vol_target_mult'],
                          'stop_points': stop,
                          'spread_units': units,
                          **self._leg_marks(position, md)})
@@ -2037,6 +2061,25 @@ class Coordinator:
                 position.entry_atr = float(value)
                 self.remember(position)
         return position.entry_atr
+
+    def daily_sigma(self, pair):
+        """The spread's DAILY sigma now (`risk.pair_vol`: the larger of
+        its recent EWMA and the RISK_DAYS window), from both legs' daily
+        bars read off the loop - the figure a VOL stop or target is a
+        multiple of. None until it is measured."""
+        return (self.risk_vol(pair) or {}).get('sigma')
+
+    def entry_sigma(self, pair, position):
+        """The daily sigma an open position's VOL stop and target are a
+        multiple of: read the first time it is priced, then FROZEN on the
+        position and saved - a stop never moves under a trade because the
+        market got wilder. None until it can be read - never a guess."""
+        if getattr(position, 'entry_sigma', None) is None:
+            value = self.daily_sigma(pair)
+            if value:
+                position.entry_sigma = float(value)
+                self.remember(position)
+        return position.entry_sigma
 
     @staticmethod
     def _leg_marks(position, md):
@@ -2394,13 +2437,30 @@ class Coordinator:
                                                         margin)}
         # Each side's own, where the side has its own exits.
         levels['by_side'] = {}
+        sigma = None
+        wants_vol = any('VOL' in (own['stop_mode'], own['target_mode'])
+                        for own in (algo_module.for_side(params, s)
+                                    for s in ('SELL', 'BUY')))
+        if wants_vol:
+            # VOL levels are a multiple of the daily sigma: TODAY's, on
+            # every replayed entry (the replay says so in its caveats).
+            sigma = self.daily_sigma(pair)
+            if not sigma:
+                return {'reason': 'a VOL stop or target needs the spread\'s '
+                                  'daily sigma, which is not measured yet'}
         for side in ('SELL', 'BUY'):
             own = algo_module.for_side(params, side)
-            levels['by_side'][side] = {
-                'target_points': target_for(
-                    ladder_pct if own['tp_pct'] is None else own['tp_pct']),
-                'stop_points': self._algo_stop_points(pair, qty, k, margin,
-                                                      params=own)}
+            target = target_for(
+                ladder_pct if own['tp_pct'] is None else own['tp_pct'])
+            stop = self._algo_stop_points(pair, qty, k, margin, params=own)
+            if own['target_mode'] == 'VOL':
+                target = own['vol_target_mult'] * sigma
+            if own['stop_mode'] == 'VOL':
+                stop = (own['vol_stop_mult'] * sigma
+                        if own['stop_loss_on'] else None)
+            levels['by_side'][side] = {'target_points': target,
+                                       'stop_points': stop}
+        levels['daily_sigma'] = sigma
         cutoff = PairSession(pair, self.config).cutoff
         offset = self._offset_of(pair.account_a)
         return {'width': width, 'cost_in': cost_in, 'levels': levels,
@@ -2544,10 +2604,19 @@ class Coordinator:
                 return (f'levels: ATR({params["atr_period"]}) not measured '
                         f'yet - it needs {params["atr_period"] + 1} closed '
                         f'candles')
+        sigma = None
+        if 'VOL' in (params['stop_mode'], params['target_mode']):
+            sigma = self.daily_sigma(pair)
+            if not sigma:
+                note = (self.risk_vol(pair) or {}).get('note')
+                return ('levels: the spread\'s daily sigma is not measured '
+                        'yet' + (f' ({note})' if note else ''))
         if not params['stop_loss_on'] or md is None:
             return None
         if params['stop_mode'] == 'ATR':
             stop = params['atr_stop_mult'] * atr
+        elif params['stop_mode'] == 'VOL':
+            stop = params['vol_stop_mult'] * sigma
         else:
             stop = self._algo_stop_points(
                 pair, params['algo_qty'],

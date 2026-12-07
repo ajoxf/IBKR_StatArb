@@ -4065,6 +4065,12 @@
     ['.ls-az-target-mode', 'target_mode', 'text'],
     ['.ls-az-atr-period', 'atr_period', 'number'],
     ['.ls-az-atr-stop', 'atr_stop_mult', 'number'],
+    ['.ls-az-vol-stop', 'vol_stop_mult', 'number'],
+    ['.ls-az-vol-target', 'vol_target_mult', 'number'],
+    ['.ls-az-vol-stop-sell', 'vol_stop_mult_sell', 'number'],
+    ['.ls-az-vol-stop-buy', 'vol_stop_mult_buy', 'number'],
+    ['.ls-az-vol-target-sell', 'vol_target_mult_sell', 'number'],
+    ['.ls-az-vol-target-buy', 'vol_target_mult_buy', 'number'],
     // Each side's own exits: blank is the ladder's own value.
     ['.ls-az-stop-mode-sell', 'stop_mode_sell', 'text'],
     ['.ls-az-stop-mode-buy', 'stop_mode_buy', 'text'],
@@ -5934,10 +5940,18 @@
              ? ' <small>(ATR ' + fmt(first.entry_atr, digits) + ' at entry: ' +
                (first.target_mode === 'ATR' ? 'TP ' + (first.atr_target_mult || params.atr_target_mult) + '\u00d7' : 'TP %') +
                ', ' + (first.stop_mode === 'ATR' ? 'SL ' + (first.atr_stop_mult || params.atr_stop_mult) + '\u00d7' : 'SL %') +
+               ')</small>' : '') +
+           (first.stop_mode === 'VOL' || first.target_mode === 'VOL'
+             ? ' <small>(daily \u03c3 ' + fmt(first.entry_sigma, digits) + ' at entry: ' +
+               (first.target_mode === 'VOL' ? 'TP ' + (first.vol_target_mult || params.vol_target_mult) + '\u03c3' : 'TP ' + first.target_mode) +
+               ', ' + (first.stop_mode === 'VOL' ? 'SL ' + (first.vol_stop_mult || params.vol_stop_mult) + '\u03c3' : 'SL ' + first.stop_mode) +
                ')</small>' : ''),
            '', 'compare with the CLOSING price: the Sell spread for a LONG, '
            + 'the Buy spread for a SHORT. In brackets: the net P&L of the '
            + 'whole position closing there, after every cost') +
+        (first.stop_held ? kv('Stop held', escapeHtml(first.stop_held),
+           'down', 'a stop is not taken on a quote from a shut market',
+           true) : '') +
         addsHtml(held.slice(1), block, params, digits) +
         fillsHtml(key, first, digits) + coverageHtml(first) +
         (params.progress_bar === false ? '' : progressHtml(first, digits));

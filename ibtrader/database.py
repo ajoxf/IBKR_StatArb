@@ -476,6 +476,10 @@ class Store:
         ('positions', 'trough_min', 'REAL'),
         # The ATR frozen when the position was first priced.
         ('positions', 'entry_atr', 'REAL'),
+        # The daily sigma frozen when the position was first priced
+        # (a VOL stop or target is a multiple of it).
+        ('positions', 'entry_sigma', 'REAL'),
+        ('signal_events', 'entry_sigma', 'REAL'),
         # JSON: the break-even, take-profit and stop this position was
         # last judged against, and which setting produced each. NULL on
         # every row closed before it was kept, which is why the Analysis
@@ -550,9 +554,10 @@ class Store:
                     closed_at, close_reason, realized_pnl, entry_slippage,
                     exit_slippage, click_to_on_ms, naked_ms, leg_a, leg_b,
                     source, entry_margin, peak_pnl, peak_min, trough_pnl,
-                    trough_min, entry_atr, exit_levels, realized_before_last)
+                    trough_min, entry_atr, exit_levels, realized_before_last,
+                    entry_sigma)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
-                           ?,?)""",
+                           ?,?,?)""",
                 (row['position_id'], row['pair_key'], row['side'],
                  row['quantity'], row['entry_spread'], row['exit_spread'],
                  row['spread_units'], row['order_type'], row['opened_at'],
@@ -566,7 +571,8 @@ class Store:
                  row.get('entry_atr'),
                  json.dumps(row['exit_levels'])
                  if row.get('exit_levels') else None,
-                 row.get('realized_before_last')))
+                 row.get('realized_before_last'),
+                 row.get('entry_sigma')))
         return position
 
     def next_rec_number(self):
@@ -1171,7 +1177,8 @@ class Store:
                       'edge_ratio', 'edge_required', 'exit_spread',
                       'quantity', 'leg_a_side', 'leg_a_entry',
                       'leg_b_side', 'leg_b_entry', 'entry_margin',
-                      'entry_atr', 'decided_by', 'leg_a_account',
+                      'entry_atr', 'entry_sigma', 'decided_by',
+                      'leg_a_account',
                       'leg_a_broker', 'leg_b_account', 'leg_b_broker',
                       'edge_on', 'armed_spread')
 

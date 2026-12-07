@@ -45,7 +45,11 @@ lists the files that are still W3's and how to carry a fix across.
   to enter in TT. Recorded fill prices are editable to the TT fill;
   until corrected, slippage is `None` ("—"), never 0.00.
 - **Guards withhold ENTRY signals only**, each saying why. No guard
-  (stale, jump, session, kill) ever withholds an EXIT alert. Exit
+  (stale, jump, session, kill) ever withholds an EXIT alert - with ONE
+  exception, asked for by the trader (7 Dec): a STOP (stop loss, z-stop)
+  is not taken on a quote while either leg's market is shut; the breach
+  is held and said on the panel, and fires at the reopen if still there.
+  Targets, mean reversion and time stops are never held. Exit
   alerts are said once and kept until acknowledged; while IBKR is
   disconnected they stand on the last prices with "prices not live".
 - **Margin is never read as zero.** No margin entered = no TP/SL levels,

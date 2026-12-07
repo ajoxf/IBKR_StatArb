@@ -159,6 +159,19 @@ VOL sizing is off. Every limit is a % of that capital, and 0 turns one off.
   shows the reading. Exits always carry on. Entries resume once the legs
   move together again. A pause and a resume are both written to the log;
   the Risk page lists any pair that is paused.
+- **Volatility stops.** In the Algo window, *Stop sized by* and *Target
+  sized by* -> **VOL**. The stop is then break-even less *Stop x daily
+  sigma* (default 2.5) of the spread's daily move, and the target is
+  break-even plus *Target x daily sigma* (default 1.0). That sigma is the
+  same figure the Risk page shows. It is frozen when the trade opens, so a
+  stop never moves under a trade. Until the daily sigma is measured, the
+  Algo makes no entries. The default is still *% of margin*: choose VOL
+  per pair (or per side).
+- **Stops wait for the market.** A stop loss or z-stop is not taken on a
+  quote while either leg is outside its trading hours (weekend, daily
+  break). The panel shows *Stop held* with the price and the reason, and
+  the stop fires when both legs trade again if the breach is still there.
+  Targets, mean-reversion exits and time stops are never held.
 - **Also shown:** VaR 95/99 (normal), and today's positions run through
   the last 60 real days (historical VaR and the worst day).
 

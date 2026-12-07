@@ -108,6 +108,9 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
     # So is the correlation break: it reads the legs' daily closes.
     corr_skipped = p['corr_on']
     p['corr_on'] = False
+    vol_levels = any('VOL' in (s['stop_mode'], s['target_mode'])
+                     for s in (algo_module.for_side(p, 'SELL'),
+                               algo_module.for_side(p, 'BUY')))
     signal = algo_module.AlgoSignal(p)
     tf = p['timeframe_min'] * 60.0
     rows = sorted((float(b), float(c)) for b, c in rows or ()
@@ -244,7 +247,8 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
                        'exit': None, 'reason': 'still open', 'pnl': None})
     caveats = (TICK_CAVEATS if ticks else CAVEATS) + \
         ([CALM_CAVEAT] if calm_skipped else []) + \
-        ([CORR_CAVEAT] if corr_skipped else [])
+        ([CORR_CAVEAT] if corr_skipped else []) + \
+        ([VOL_CAVEAT] if vol_levels else [])
     return {'trades': trades, 'held': held,
             'summary': summarise(trades, rows, tf),
             'resolution': '1-minute' if ticks else 'candle',
@@ -254,6 +258,11 @@ def run(rows, params, width, cost_in, levels, offset_sec=None,
 CALM_CAVEAT = ('the calm filter is not replayed: it reads the two legs\' '
                'prices, and the replay has only the spread - entries it '
                'would have held back are taken here')
+
+
+VOL_CAVEAT = ('VOL stops and targets use TODAY\'s daily sigma of the spread '
+              'on every replayed entry - live, each trade freezes the sigma '
+              'of its own day')
 
 
 CORR_CAVEAT = ('the correlation-break pause is not replayed: it reads '

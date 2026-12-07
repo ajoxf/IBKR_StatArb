@@ -879,17 +879,19 @@
                same distance on a quiet day and a wild one; an ATR stop
                sizes itself to the market. Measured from break-even and
                frozen when the trade opens, either way. -->
-          <label class="lsf" title="How the stop loss is sized. % of margin: the SL % margin above. ATR: a multiple of the spread's average true range (close to close, on the Algo's candles) - wider when the spread is busy, tighter when it is quiet. Frozen when the trade opens.">
+          <label class="lsf" title="How the stop loss is sized. % of margin: the SL % margin above. ATR: a multiple of the spread's average true range (close to close, on the Algo's candles) - wider when the spread is busy, tighter when it is quiet. VOL: a multiple of the spread's DAILY sigma (the Risk page's figure, from both legs' daily bars) - sized to how far it really moves in a day. Frozen when the trade opens.">
             <span>Stop sized by</span>
             <select class="ls-az-stop-mode">
               <option value="MARGIN">% of margin</option>
               <option value="ATR">ATR</option>
+              <option value="VOL">VOL (daily &#963;)</option>
             </select></label>
-          <label class="lsf" title="How the take-profit is sized. % of margin: this ladder's TP % of margin. ATR: a multiple of the spread's ATR. Frozen when the trade opens.">
+          <label class="lsf" title="How the take-profit is sized. % of margin: this ladder's TP % of margin. ATR: a multiple of the spread's ATR. VOL: a multiple of its daily sigma. Frozen when the trade opens.">
             <span>Target sized by</span>
             <select class="ls-az-target-mode">
               <option value="MARGIN">% of margin</option>
               <option value="ATR">ATR</option>
+              <option value="VOL">VOL (daily &#963;)</option>
             </select></label>
           <label class="lsf" title="How many candles the ATR averages over - 14 is the usual, 21 is slower and steadier. The Algo takes no entry in ATR mode until it has this many closed candles plus one.">
             <span>ATR period (candles)</span>
@@ -900,18 +902,24 @@
           <label class="lsf" title="Take-profit = break-even plus this many ATRs (ATR mode).">
             <span>Target x ATR</span>
             <input class="ls-az-atr-target" type="number" min="0.1" step="0.1"></label>
+          <label class="lsf" title="Stop loss = break-even less this many DAILY sigmas of the spread (VOL mode). 2.5 is a wide, institutional start: a normal day does not reach it.">
+            <span>Stop x daily &#963;</span>
+            <input class="ls-az-vol-stop" type="number" min="0.1" step="0.1"></label>
+          <label class="lsf" title="Take-profit = break-even plus this many DAILY sigmas of the spread (VOL mode).">
+            <span>Target x daily &#963;</span>
+            <input class="ls-az-vol-target" type="number" min="0.1" step="0.1"></label>
           <!-- EACH SIDE'S OWN EXITS. Blank is the ladder's own value
                above; a trade keeps the levels it was given when it
                opened. -->
           <div class="lsf-side-note hint">Per side - H to L | L to H. Blank uses the value above.</div>
           <label class="lsf side-pair" title="Stop sized by for H to L (left) and L to H (right). Blank = the ladder&#39;s own.">
             <span>SL by</span>
-            <select class="ls-az-stop-mode-sell" title="blank = the ladder&#39;s own"><option value="">same</option><option value="MARGIN">%</option><option value="ATR">ATR</option></select>
-            <select class="ls-az-stop-mode-buy" title="blank = the ladder&#39;s own"><option value="">same</option><option value="MARGIN">%</option><option value="ATR">ATR</option></select></label>
+            <select class="ls-az-stop-mode-sell" title="blank = the ladder&#39;s own"><option value="">same</option><option value="MARGIN">%</option><option value="ATR">ATR</option><option value="VOL">VOL</option></select>
+            <select class="ls-az-stop-mode-buy" title="blank = the ladder&#39;s own"><option value="">same</option><option value="MARGIN">%</option><option value="ATR">ATR</option><option value="VOL">VOL</option></select></label>
           <label class="lsf side-pair" title="Target sized by for H to L (left) and L to H (right). Blank = the ladder&#39;s own.">
             <span>TP by</span>
-            <select class="ls-az-target-mode-sell" title="blank = the ladder&#39;s own"><option value="">same</option><option value="MARGIN">%</option><option value="ATR">ATR</option></select>
-            <select class="ls-az-target-mode-buy" title="blank = the ladder&#39;s own"><option value="">same</option><option value="MARGIN">%</option><option value="ATR">ATR</option></select></label>
+            <select class="ls-az-target-mode-sell" title="blank = the ladder&#39;s own"><option value="">same</option><option value="MARGIN">%</option><option value="ATR">ATR</option><option value="VOL">VOL</option></select>
+            <select class="ls-az-target-mode-buy" title="blank = the ladder&#39;s own"><option value="">same</option><option value="MARGIN">%</option><option value="ATR">ATR</option><option value="VOL">VOL</option></select></label>
           <label class="lsf side-pair" title="SL % margin for H to L (left) and L to H (right). Blank = the ladder&#39;s own.">
             <span>SL %</span>
             <input class="ls-az-sl-sell" type="number" min="0" step="0.1" placeholder="H to L">
@@ -928,6 +936,14 @@
             <span>TP ATR</span>
             <input class="ls-az-atr-target-sell" type="number" min="0" step="0.1" placeholder="H to L">
             <input class="ls-az-atr-target-buy" type="number" min="0" step="0.1" placeholder="L to H"></label>
+          <label class="lsf side-pair" title="Stop x daily sigma for H to L (left) and L to H (right). Blank = the ladder&#39;s own.">
+            <span>SL &#963;</span>
+            <input class="ls-az-vol-stop-sell" type="number" min="0" step="0.1" placeholder="H to L">
+            <input class="ls-az-vol-stop-buy" type="number" min="0" step="0.1" placeholder="L to H"></label>
+          <label class="lsf side-pair" title="Target x daily sigma for H to L (left) and L to H (right). Blank = the ladder&#39;s own.">
+            <span>TP &#963;</span>
+            <input class="ls-az-vol-target-sell" type="number" min="0" step="0.1" placeholder="H to L">
+            <input class="ls-az-vol-target-buy" type="number" min="0" step="0.1" placeholder="L to H"></label>
           <label class="lsf check-row" title="While a position is on: a bar from the stop loss to the take-profit, with the entry marked and the closing price on it.">
             <span>Progress bar</span>
             <input type="checkbox" class="ls-az-progress"></label>
