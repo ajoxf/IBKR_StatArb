@@ -281,6 +281,13 @@ class FakeIB:
                 'Historical data request pacing violation', contract)
             return []
         if whatToShow == 'MIDPOINT' and con_id in self.gateway.no_midpoint:
+            # As IBKR: an empty answer is error 162 too - "no data", NOT
+            # a pacing violation.
+            asyncio.get_event_loop().call_soon(
+                self.errorEvent.emit, -1, 162,
+                'Historical Market Data Service error message:HMDS query '
+                'returned no data: ' + str(contract.localSymbol or con_id)
+                + ' Midpoint', contract)
             return []
         if whatToShow != 'TRADES' and con_id in self.gateway.trades_only:
             return []

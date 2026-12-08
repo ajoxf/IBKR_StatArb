@@ -187,6 +187,10 @@ class IBFeed:
         self.server_version = None
         self.accounts = []
         self.history_source = {}
+        #: conId -> IBKR's last word on a history request that came back
+        #: empty ("162 ... HMDS query returned no data"). Kept apart from
+        #: `_errors`, which is the LIVE price's state.
+        self.history_errors = {}
         self.pacing_note = None
         # IBKR's 60-requests-in-10-minutes rule is for bars of 30 seconds
         # or less, which this desk never asks for. Applied to every
@@ -384,6 +388,16 @@ class IBFeed:
             asyncio.ensure_future(self._resubscribe_all())
             return
         if code in PACING_CODES:
+            if code == 162 and 'pacing' not in text.lower():
+                # 162 is ALSO IBKR's answer "HMDS query returned no
+                # data" (an expired month with no MIDPOINT, say) and "no
+                # market data permissions". That is an ANSWER, not a
+                # pacing violation: holding every history request for
+                # it - and asking the same empty question again - froze
+                # the Algo's own candle reads.
+                if con_id is not None:
+                    self.history_errors[con_id] = f'{code} {text}'
+                return
             self.pacer.violated()
             self.pacing_note = 'IBKR pacing — waiting'
             return
@@ -599,7 +613,8 @@ class IBFeed:
                 return out, what
             tried.append(what)
         detail = self._errors.get(con_id) or {}
-        why = detail.get('text') or self.last_error or 'no bars'
+        why = (self.history_errors.get(con_id) or detail.get('text')
+               or self.last_error or 'no bars')
         return None, (f'IBKR returned no history ({", ".join(tried)}) for '
                       f'contract {con_id}: {why}')
 

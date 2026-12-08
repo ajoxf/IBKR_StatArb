@@ -322,3 +322,40 @@ def test_today_s_beta_is_applied_without_reading_again(desk):
     # CONTROL: Load (refresh) reads IBKR again.
     coordinator.pair_history(pair.key, refresh=True)
     assert len(calls) == 2 * asked
+
+
+# -- IBKR's "no data" is an answer, not a pacing violation ------------------
+
+def test_IBKR_no_data_162_does_not_hold_history_or_ask_again():
+    """162 is IBKR's code for a pacing violation AND for "HMDS query
+    returned no data". Read as pacing, every expired month with no
+    MIDPOINT froze ALL history requests - the Algo's candles included -
+    and asked the same empty question four times."""
+    gw = FakeGateway()
+    gw.add_future(5001, 'CL', 'CLF6', 'NYMEX', 1000, 0.01, '20251219',
+                  expired=True)
+    gw.bars[5001] = [{'date': (_d('2025-12-01') + d) * DAY, 'open': 60.0,
+                      'high': 60.0, 'low': 60.0, 'close': 60.0,
+                      'volume': 1} for d in range(10)]
+    gw.no_midpoint.add(5001)
+    feed = gateway_feed(gw)
+    try:
+        feed.all_months('CL', 'NYMEX', 'CL')
+        start = _d('2025-12-01') * DAY
+        began = time.time()
+        bars, source = feed.history_between('5001', 1440, start,
+                                            start + 20 * DAY)
+        assert source == 'BID_ASK' and len(bars) == 10
+        time.sleep(0.1)                      # the error event lands
+        assert feed.pacer.violations == 0
+        assert feed.pacer.wait() < 2.5       # bursts only - no 15 s hold
+        assert time.time() - began < 5
+        asked = [c[2:] for c in gw.history_calls if c[0] == 5001]
+        assert asked.count(('1 day', 'MIDPOINT')) == 1
+        assert 'returned no data' in feed.history_errors[5001]
+        # CONTROL: a real pacing violation still holds everything.
+        gw.pacing_next = 1
+        feed.history_between('5001', 1440, start, start + 20 * DAY)
+        assert feed.pacer.violations == 1
+    finally:
+        feed.shutdown()

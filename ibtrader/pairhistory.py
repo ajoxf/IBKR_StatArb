@@ -36,6 +36,9 @@ from . import chain
 from .contracts import split_symbol
 
 DAY = 86400
+#: Days of a contract's life read, back from its last trade date: the
+#: same span for every pair, so a month kept on disk serves them all.
+YEAR_SPAN = 360
 
 
 def _day(epoch):
@@ -81,29 +84,40 @@ def read(legs, pair, months, roll_days, now, store=None, gap_sec=0.0,
     if not segs:
         return {'ok': False, 'reason': note or 'no contract months to read'}
     today = _day(now)
-    days, out_segs = [], []
+    # Each contract is read ONCE, over a fixed span ending at its last
+    # trade date: a contract held in two segments (the legs roll on
+    # different days) is not asked for twice, and an expired month kept
+    # on disk serves every pair that holds it.
+    wanted = {}
+    for seg in segs:
+        for name in ('a', 'b'):
+            con = seg[name]
+            key = (name, int(con['con_id']))
+            last = chain.last_trade_epoch(con) or float(now)
+            lo = min(last - YEAR_SPAN * DAY, seg['from'])
+            span = wanted.get(key)
+            wanted[key] = (con, min(lo, span[1]) if span else lo,
+                           min(last + DAY, float(now)))
+    bars, sources = {}, {}
     asked = 0
+    for n, ((name, con_id), (con, lo, hi)) in enumerate(wanted.items()):
+        say(f'reading {con.get("local_symbol")} ({n + 1} of {len(wanted)})')
+        got, source, cached = _bars(readers[name], con, scales[name], 1440,
+                                    lo, hi, store, now)
+        if not cached:
+            asked += 1
+            if gap_sec > 0:
+                # Spaced out, so the Algo's own candle reads always come
+                # first.
+                sleep(gap_sec)
+        bars[(name, con_id)] = {_day(b['time']): float(b['close'])
+                                for b in got or ()
+                                if b.get('close') is not None}
+        sources[(name, con_id)] = source
+    days, out_segs = [], []
     for n, seg in enumerate(segs):
-        label = (f"{seg['a'].get('local_symbol')} / "
-                 f"{seg['b'].get('local_symbol')}")
-        say(f'reading {label} ({n + 1} of {len(segs)})')
-        got, sources = {}, {}
-        for name in ('a', 'b'):
-            bars, source, cached = _bars(readers[name], seg[name],
-                                         scales[name], 1440, seg['from'],
-                                         seg['to'], store, now)
-            if not cached:
-                asked += 1
-                if gap_sec > 0:
-                    # Never crowd out the Algo's own candle reads: IBKR
-                    # paces every history request of this connection.
-                    sleep(gap_sec)
-            got[name], sources[name] = bars, source
-        closes = {}
-        for name in ('a', 'b'):
-            closes[name] = {_day(b['time']): float(b['close'])
-                            for b in got[name] or ()
-                            if b.get('close') is not None}
+        closes = {name: bars[(name, int(seg[name]['con_id']))]
+                  for name in ('a', 'b')}
         shared = sorted(d for d in closes['a'] if d in closes['b']
                         and seg['from'] <= d * DAY < seg['to']
                         and d < today)
@@ -113,7 +127,9 @@ def read(legs, pair, months, roll_days, now, store=None, gap_sec=0.0,
                          'b': seg['b'].get('local_symbol'),
                          'from': seg['from'], 'to': seg['to'],
                          'days': len(shared),
-                         'source_a': sources['a'], 'source_b': sources['b']})
+                         'source_a': sources[('a', int(seg['a']['con_id']))],
+                         'source_b': sources[('b',
+                                              int(seg['b']['con_id']))]})
     if not days:
         why = '; '.join(f"{s['a']}: {s['source_a']}, {s['b']}: "
                         f"{s['source_b']}" for s in out_segs[-2:])
