@@ -186,6 +186,38 @@ VOL sizing is off. Every limit is a % of that capital, and 0 turns one off.
 Nothing here sends an order. Like everything else, it has only run against
 the simulator and `tests/fake_ib.py` so far.
 
+## What a spread usually is (History & season)
+
+Each Algo window has a **History & season** section. It reads years of
+daily closes for both products from IBKR's *continuous future*: the
+front month, rolled by IBKR. It reads 7 years by default
+(`HISTORY_YEARS`), and the engine keeps the result for 12 hours. It
+works the spread out with the pair's beta and shows:
+
+- **Now against the years.** Today's percentile, the median, and the
+  10–90% range.
+- **This time of year.** The seasonal fair value is the spread's
+  12-month median plus what the season usually adds at this date. The
+  season is each past year's gap from its own trailing 12-month median,
+  within ±15 days of today. The usual band is shown, and whether today
+  is above it, inside it or below it.
+- **The next 5 and 20 trading days from this date**, in past years: the
+  median move, and in how many years the spread rose. This is what an
+  overnight hold has usually met.
+- **A month-by-month table.** For each month it shows the season, the
+  level that season means at today's 12-month level, and the actual
+  median for that month across all years.
+- **For a crack, the spread as a % of leg A's price.**
+
+It is a reading; no signal is taken on it. A calendar spread (both legs
+the same product) has no continuous history, and the panel says so; the
+long backtest reads about 2 years of the actual months. Caveats:
+
+- The history is the front month of each product, not the months this
+  pair holds.
+- Today's beta is applied to every past day.
+- A regime such as 2022 sits inside the medians.
+
 ## Recorded trades, margin and costs
 
 - A click or "Record it" records both legs **at the touch** in whole

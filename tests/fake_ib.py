@@ -80,6 +80,11 @@ class FakeGateway:
         self.clients = []
         self.calls = []
         self.history_calls = []
+        #: (symbol, trading class) -> conId of IBKR's continuous future;
+        #: its daily bars live in `bars` like any contract's.
+        self.contfut = {}
+        #: conId -> where IBKR says its history starts (a datetime).
+        self.head = {}
         self.loop = None
 
     # -- the catalogue ---------------------------------------------------
@@ -214,6 +219,15 @@ class FakeIB:
     async def reqContractDetailsAsync(self, contract):
         self.gateway.calls.append(('reqContractDetails', contract.conId,
                                    contract.symbol, contract.exchange))
+        if contract.secType == 'CONTFUT':
+            con_id = self.gateway.contfut.get(
+                (contract.symbol, contract.tradingClass or contract.symbol))
+            if con_id is None:
+                return []
+            return [ib_async.ContractDetails(contract=ib_async.Contract(
+                secType='CONTFUT', conId=con_id, symbol=contract.symbol,
+                exchange=contract.exchange,
+                tradingClass=contract.tradingClass))]
         rows = self.gateway.contracts.values()
         # As IBKR: an expired contract is answered only when asked for
         # with includeExpired.
@@ -265,6 +279,12 @@ class FakeIB:
         self.tickers.pop(int(contract.conId or 0), None)
         self.gateway.calls.append(('cancelMktData', int(contract.conId or 0)))
         return True
+
+    async def reqHeadTimeStampAsync(self, contract, whatToShow, useRTH,
+                                    formatDate):
+        self.gateway.calls.append(('reqHeadTimeStamp', contract.conId,
+                                   whatToShow))
+        return self.gateway.head.get(int(contract.conId))
 
     async def reqHistoricalDataAsync(self, contract, endDateTime,
                                      durationStr, barSizeSetting, whatToShow,

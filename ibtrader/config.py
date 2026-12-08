@@ -392,6 +392,8 @@ DEFAULT_SETTINGS = {
     #: over, and how often they are read again (seconds).
     'RISK_DAYS': 60,
     'RISK_REFRESH_SEC': 3600.0,
+    # Years of daily history the Algo window's History reads.
+    'HISTORY_YEARS': 7,
     #: THE TRACK RECORD'S START, a UTC date 'YYYY-MM-DD': trades opened
     #: before it were the testing period - the reports and the Analysis
     #: tab say what it was in one line and leave it out of every

@@ -28,7 +28,7 @@ from . import algo as algo_module, algofilters, analysis, atomicfile, \
     depth as depth_book, fairvalue, hedgeratio, signals, sizing, \
     takeprofit
 from . import book as book_module
-from . import catalogue
+from . import catalogue, seasonal
 from . import risk as risk_module
 from .contracts import quote_scale
 from . import algodesk
@@ -312,6 +312,8 @@ class Coordinator:
         #: pair key -> {'at', 'beta', 'vol'}: the spread's daily
         #: volatility and moves (`risk.pair_vol`), read off the loop.
         self._risk_vol = {}
+        #: (leg, contract, years) -> (read at, bars, info): `pair_history`.
+        self._history_cache = {}
         self._risk_vol_busy = set()
         #: The book's risk, held between passes: (signature, state).
         self._risk_book = None
@@ -2320,6 +2322,89 @@ class Coordinator:
                                                 'timeframe_min', 'at')}
         out['candles'] = len(answer.get('candles') or ())
         return out
+
+    #: A product's years of daily closes are read again after this long
+    #: (one IBKR request per leg); a failed read is tried again sooner.
+    HISTORY_TTL_SEC = 12 * 3600.0
+    HISTORY_RETRY_SEC = 600.0
+
+    def _product_daily(self, leg, symbol, years):
+        cache = self._history_cache
+        key = (getattr(leg, 'name', None), symbol, years)
+        hit = cache.get(key)
+        now = self.clock()
+        if hit is not None:
+            ttl = self.HISTORY_TTL_SEC if hit[1] else self.HISTORY_RETRY_SEC
+            if now - hit[0] < ttl:
+                return hit[1], hit[2]
+        reader = getattr(leg, 'continuous_daily', None)
+        if reader is None:
+            bars, info = None, 'this price source keeps no long daily history'
+        else:
+            try:
+                bars, info = reader(symbol, years)
+            except Exception as exc:               # never kill the loop
+                bars, info = None, f'daily history unread: {exc}'
+        cache[key] = (now, bars, info)
+        return bars, info
+
+    def pair_history(self, pair_key):
+        """What this spread USUALLY is (`seasonal.context`): years of
+        both products' daily closes from IBKR's continuous futures, with
+        the pair's beta - its whole-history range, its seasonal fair
+        value now, its month-by-month profile, and what the next days
+        have usually brought from this date. A reading for the trader;
+        no signal is taken on it. Sends nothing."""
+        pair = self.config.pairs.get(pair_key)
+        if pair is None:
+            return {'ok': False, 'reason': f'no pair {pair_key}'}
+        meta_a, meta_b = pair.meta_a or {}, pair.meta_b or {}
+        class_a, class_b = meta_a.get('trading_class'), \
+            meta_b.get('trading_class')
+        if class_a and class_a == class_b:
+            return {'ok': False, 'calendar': True,
+                    'reason': f'both legs are {class_a}: IBKR\'s continuous '
+                              f'future is the FRONT month only, so it has no '
+                              f'history of a calendar spread. The long '
+                              f'backtest (LONG-BACKTEST.bat) reads about two '
+                              f'years of the actual months.'}
+        leg_a = self.legs.get(pair.account_a)
+        leg_b = self.legs.get(pair.account_b)
+        if leg_a is None or leg_b is None:
+            return {'ok': False, 'reason': 'a leg is not connected'}
+        try:
+            years = int(float(self.config.get('HISTORY_YEARS', 7) or 7))
+        except (TypeError, ValueError):
+            years = 7
+        bars_a, info_a = self._product_daily(leg_a, pair.symbol_a, years)
+        bars_b, info_b = self._product_daily(leg_b, pair.symbol_b, years)
+        for name, bars, info in (('A', bars_a, info_a), ('B', bars_b, info_b)):
+            if not bars:
+                return {'ok': False,
+                        'reason': f'leg {name}: {info or "no daily history"}'}
+        beta = float(pair.hedge_ratio or 1.0)
+        rows = seasonal.daily_spread(bars_a, bars_b, beta)
+        if len(rows) < 2 * seasonal.MIN_TRAIL:
+            return {'ok': False,
+                    'reason': f'only {len(rows)} days on which both '
+                              f'products closed - too few to say what is '
+                              f'usual'}
+        md = self.market.get(pair_key) or {}
+        live = md.get('spread')
+        body = seasonal.context(rows, now=live,
+                                now_a=md.get('leg_a_mid') if live is not None
+                                else None,
+                                today=int(self.clock()) // seasonal.DAY)
+        body.update(ok=True, beta=beta, years_asked=years,
+                    legs=[dict(info_a, leg='A'), dict(info_b, leg='B')],
+                    caveats=[
+                        'Front month of each product, rolled by IBKR - '
+                        'not the months this pair holds; a roll can show '
+                        'as a jump.',
+                        'Today\'s beta applied to every past day.',
+                        'Regimes change (2022\'s cracks were no normal '
+                        'year): the season is a median, not a promise.'])
+        return body
 
     def algo_backtest(self, pair_key, days=5, compare=True, start=None,
                       end=None, overrides=None, minutes=False):

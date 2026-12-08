@@ -8991,3 +8991,66 @@ def test_tt_compare_shows_tts_price_and_whether_it_agrees_with_ibkr(page):
     assert 'down' in down and 'NotFound CL Dec39' in down, down
     # CONTROL: TT prices off - nothing is drawn.
     assert line(None, 85.76, 85.79) == ''
+
+
+def test_the_algo_window_says_what_the_spread_usually_is(page):
+    """History & season: years of IBKR's continuous futures, read on the
+    ENGINE - the percentile, the seasonal fair value and a 12-month
+    table with this month marked. The CONTROL: a calendar spread, which
+    a continuous future cannot price, says why instead of showing
+    numbers."""
+    open_ladder(page)
+    months = [{'month': m, 'offset': (m - 6.5) / 2.0, 'years': 6,
+               'level': 20.0 + (m - 6.5) / 2.0, 'median': 19.0 + m,
+               'current': m == 12} for m in range(1, 13)]
+    answer = {'ok': True, 'years': 7.0, 'first': '2019-12-09',
+              'last': '2026-12-07', 'days': 1826, 'beta': 1.0,
+              'now': 27.05, 'now_source': 'live',
+              'all': {'pct': 66.0, 'median': 24.64, 'p10': 18.05,
+                      'p90': 30.88},
+              'trailing': {'median': 22.4, 'days': 261},
+              'season': {'years': 6, 'window_days': 15, 'offset': 0.74,
+                         'fair': 23.15, 'band_lo': 18.51, 'band_hi': 26.27,
+                         'deviation': 3.9, 'where': 'ABOVE', 'up': 4,
+                         'by_year': [{'year': 2025, 'offset': 1.18}]},
+              'forward': [{'days': 5, 'n': 6, 'median': -0.37, 'up': 2,
+                           'low': -3.46, 'high': 0.89}],
+              'months': months,
+              'legs': [{'leg': 'A', 'product': 'CL (CL)',
+                        'source': 'IBKR continuous future (TRADES)'}],
+              'caveats': ['Front month of each product.']}
+    try:
+        _ladder_with_algo(page, 'SIGNALS')
+        page.wait_for_selector('.window.algowin .aw-hist-run', timeout=WAIT)
+        win = page.locator('.window.algowin').first
+        page.evaluate(SPY_ON_COMMANDS, answer)
+        win.locator('.aw-hist-run').click()
+        page.wait_for_function(
+            "() => (document.querySelector('.window.algowin .aw-hist-out')"
+            " || {textContent: ''}).textContent.includes('This time of year')",
+            timeout=WAIT)
+        out = win.locator('.aw-hist-out').text_content()
+        assert '66% percentile' in out and 'ABOVE the band' in out
+        assert 'rose in 2 of 6 yrs' in out
+        assert 'no signal is taken on it' in out
+        rows = win.locator('.aw-hist-months tbody tr')
+        assert rows.count() == 12
+        assert win.locator('.aw-hist-months tr.now td').first \
+            .text_content() == 'Dec'
+        kinds = page.evaluate("() => window.__commands.map(c => c.kind)")
+        assert kinds == ['pair_history']
+        # CONTROL: a calendar spread - the reason, and no table.
+        page.evaluate(SPY_ON_COMMANDS, {
+            'ok': False, 'calendar': True,
+            'reason': "both legs are CL: IBKR's continuous future is the "
+                      "FRONT month only"})
+        win.locator('.aw-hist-run').click()
+        page.wait_for_function(
+            "() => (document.querySelector('.window.algowin .aw-hist-out')"
+            " || {textContent: ''}).textContent.includes('FRONT month')",
+            timeout=WAIT)
+        assert win.locator('.aw-hist-months').count() == 0
+    finally:
+        page.evaluate('() => { window.fetch = window.__realFetch || '
+                      'window.fetch; }')
+        _algo_off(page)

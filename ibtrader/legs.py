@@ -145,6 +145,19 @@ class LocalLeg:
             out.append(row)
         return out, source
 
+    def continuous_daily(self, symbol, years=7):
+        """Years of daily closes of the product behind this leg's
+        contract (IBKR's continuous future), in the QUOTED units (x the
+        leg's scale): (bars, info) or (None, why)."""
+        raw, scale = split_symbol(symbol)
+        reader = getattr(self.broker, 'continuous_daily', None)
+        if reader is None:
+            return None, 'this price source keeps no long daily history'
+        bars, info = reader(raw, years)
+        if not bars or scale == 1.0:
+            return bars, info
+        return [dict(bar, close=bar['close'] * scale) for bar in bars], info
+
     def resubscribe(self, symbol):
         raw, scale = split_symbol(symbol)
         tick = self.broker.resubscribe(raw)

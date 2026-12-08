@@ -374,6 +374,11 @@ class CommandRunner:
                                               start=payload.get('start'),
                                               end=payload.get('end'))
 
+    def _do_pair_history(self, payload):
+        """What one pair's spread usually is - years of daily history
+        and its season - for the Algo window's History. Reads only."""
+        return self.coordinator.pair_history(payload['pair'])
+
     def _do_chart_history(self, payload):
         """One ladder's spread as 15m, 1h or 4h candles from MT5's bars,
         for the chart window. Reads only."""
