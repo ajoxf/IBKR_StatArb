@@ -570,13 +570,9 @@
   color: #5a9bd8; text-decoration: none; }
 #risk-link:hover { text-decoration: underline; }
 
-/* The Algo window's History & season. */
+/* The Algo window's History. */
 .aw-history .aw-head { display: flex; justify-content: space-between; align-items: center; }
 .aw-hist-line { margin: 2px 0; line-height: 1.35; }
-.aw-hist-fair { margin: 4px 0; }
-.aw-hist-above { color: #e0656b; }
-.aw-hist-below { color: #4fb3d9; }
-.aw-hist-inside { color: #8fbf7f; }
 .aw-hist-months { border-collapse: collapse; margin: 6px 0; font-size: 11px; }
 .aw-hist-months th, .aw-hist-months td { padding: 1px 8px; text-align: right; }
 .aw-hist-months th:first-child, .aw-hist-months td:first-child { text-align: left; }

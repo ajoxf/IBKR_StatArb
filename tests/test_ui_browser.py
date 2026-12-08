@@ -8993,61 +8993,69 @@ def test_tt_compare_shows_tts_price_and_whether_it_agrees_with_ibkr(page):
     assert line(None, 85.76, 85.79) == ''
 
 
-def test_the_algo_window_says_what_the_spread_usually_is(page):
-    """History & season: years of IBKR's continuous futures, read on the
-    ENGINE - the percentile, the seasonal fair value and a 12-month
-    table with this month marked. The CONTROL: a calendar spread, which
-    a continuous future cannot price, says why instead of showing
-    numbers."""
+def test_the_algo_window_says_what_the_spread_has_been(page):
+    """History: daily closes of the real contracts, read on the ENGINE in
+    the background - "reading" while it is, then the percentile, the
+    range and a month x year table with this month marked. The CONTROL:
+    a reason instead of numbers when there is no history."""
     open_ladder(page)
-    months = [{'month': m, 'offset': (m - 6.5) / 2.0, 'years': 6,
-               'level': 20.0 + (m - 6.5) / 2.0, 'median': 19.0 + m,
-               'current': m == 12} for m in range(1, 13)]
-    answer = {'ok': True, 'years': 7.0, 'first': '2019-12-09',
-              'last': '2026-12-07', 'days': 1826, 'beta': 1.0,
-              'now': 27.05, 'now_source': 'live',
-              'all': {'pct': 66.0, 'median': 24.64, 'p10': 18.05,
-                      'p90': 30.88},
-              'trailing': {'median': 22.4, 'days': 261},
-              'season': {'years': 6, 'window_days': 15, 'offset': 0.74,
-                         'fair': 23.15, 'band_lo': 18.51, 'band_hi': 26.27,
-                         'deviation': 3.9, 'where': 'ABOVE', 'up': 4,
-                         'by_year': [{'year': 2025, 'offset': 1.18}]},
-              'forward': [{'days': 5, 'n': 6, 'median': -0.37, 'up': 2,
-                           'low': -3.46, 'high': 0.89}],
-              'months': months,
-              'legs': [{'leg': 'A', 'product': 'CL (CL)',
-                        'source': 'IBKR continuous future (TRADES)'}],
-              'caveats': ['Front month of each product.']}
+    months = [{'month': m, 'current': m == 12, 'cells': (
+        {'2025': {'median': 20.0 + m, 'days': 21, 'low': 19.0,
+                  'high': 25.0}} if m != 6 else {})} for m in range(1, 13)]
+    answer = {'ok': True, 'first': '2024-12-20', 'last': '2026-12-07',
+              'days': 498, 'beta': 1.0, 'now': 23.25,
+              'now_source': 'live mid', 'pct': 93.4, 'median': 20.1,
+              'p10': 15.2, 'p90': 26.4, 'low': 9.1,
+              'low_date': '2025-02-03', 'high': 31.0,
+              'high_date': '2025-06-10', 'years': [2025],
+              'months': months, 'segments': 24,
+              'first_pair': 'CLF5 / RBF5', 'last_pair': 'CLG7 / RBG7',
+              'sources': ['MIDPOINT', 'TRADES'], 'note': None}
     try:
         _ladder_with_algo(page, 'SIGNALS')
         page.wait_for_selector('.window.algowin .aw-hist-run', timeout=WAIT)
         win = page.locator('.window.algowin').first
-        page.evaluate(SPY_ON_COMMANDS, answer)
-        win.locator('.aw-hist-run').click()
+        # Still reading: it says so, and asks again.
+        page.evaluate(SPY_ON_COMMANDS, {'ok': False, 'pending': True,
+                                        'progress': 'reading CLF5 / RBF5 '
+                                                    '(1 of 24)'})
+        # (the window's own first read is still asking: Load waits)
         page.wait_for_function(
             "() => (document.querySelector('.window.algowin .aw-hist-out')"
-            " || {textContent: ''}).textContent.includes('This time of year')",
+            " || {textContent: ''}).textContent.includes('1 of 24')",
+            timeout=WAIT)
+        assert win.locator('.aw-hist-run').is_disabled()
+        page.evaluate("(a) => { window.__answer = a; }", answer)
+        page.wait_for_function(
+            "() => (document.querySelector('.window.algowin .aw-hist-out')"
+            " || {textContent: ''}).textContent.includes('above 93%')",
             timeout=WAIT)
         out = win.locator('.aw-hist-out').text_content()
-        assert '66% percentile' in out and 'ABOVE the band' in out
-        assert 'rose in 2 of 6 yrs' in out
-        assert 'no signal is taken on it' in out
+        assert 'Now 23.25 (live mid) is above 93% of the 498 days' in out
+        assert 'low 9.10 (2025-02-03)' in out
+        assert 'CLF5 / RBF5' in out and 'CLG7 / RBG7' in out
+        assert 'MIDPOINT, TRADES' in out
+        # Asked again, never with refresh: only Load reads IBKR afresh.
+        again = page.evaluate("() => window.__commands"
+                              ".map(c => c.payload.refresh)")
+        assert again and not any(again)
         rows = win.locator('.aw-hist-months tbody tr')
         assert rows.count() == 12
         assert win.locator('.aw-hist-months tr.now td').first \
             .text_content() == 'Dec'
-        kinds = page.evaluate("() => window.__commands.map(c => c.kind)")
-        assert kinds == ['pair_history']
-        # CONTROL: a calendar spread - the reason, and no table.
+        # A month with no days reads "—", never 0.
+        assert rows.nth(5).locator('td').nth(1).text_content() == '\u2014'
+        assert rows.nth(0).locator('td').nth(1).text_content() == '21.00'
+        # CONTROL: no history - the reason, and no table.
         page.evaluate(SPY_ON_COMMANDS, {
-            'ok': False, 'calendar': True,
-            'reason': "both legs are CL: IBKR's continuous future is the "
-                      "FRONT month only"})
+            'ok': False, 'reason': 'leg B: IBKR lists no future RB'})
         win.locator('.aw-hist-run').click()
+        # Load reads IBKR afresh.
+        assert page.evaluate(
+            "() => window.__commands[0].payload.refresh") is True
         page.wait_for_function(
             "() => (document.querySelector('.window.algowin .aw-hist-out')"
-            " || {textContent: ''}).textContent.includes('FRONT month')",
+            " || {textContent: ''}).textContent.includes('no future RB')",
             timeout=WAIT)
         assert win.locator('.aw-hist-months').count() == 0
     finally:

@@ -440,44 +440,6 @@ class SimFeed:
             at += step
         return (bars or None), ('MIDPOINT' if bars else 'no bars')
 
-    def continuous_daily(self, symbol, years=7):
-        """Years of daily closes of the product behind `symbol`, as
-        IBKR's continuous future would give them: the product's slow
-        wander, its group's driver and a SEASON (a yearly swing of its
-        own), so the History panel has something to find. Deterministic."""
-        contract = self._contract(symbol)
-        if contract is None:
-            return None, f'no simulated contract {symbol}'
-        product = contract.get('code') or 'x'
-        group = contract.get('group') or 'x'
-        rng = random.Random(zlib.crc32(f'{group}/g'.encode()))
-        waves = [(rng.uniform(0.02, 0.10), 2 * math.pi /
-                  rng.uniform(20, 400) / 86400.0, rng.uniform(0, 6.3))
-                 for _ in range(4)]
-        own = random.Random(zlib.crc32(f'{product}/season'.encode()))
-        season = (own.uniform(0.03, 0.08), own.uniform(0, 6.3))
-        drift = [(own.uniform(0.01, 0.04), 2 * math.pi /
-                  own.uniform(30, 600) / 86400.0, own.uniform(0, 6.3))
-                 for _ in range(3)]
-        year = 365.25 * 86400.0
-        end = int(self.clock()) // 86400 * 86400
-        start = end - int(max(1, min(int(years), 20)) * year)
-        bars = []
-        for at in range(start, end, 86400):
-            if ((at // 86400) + 3) % 7 >= 5:             # weekend
-                continue
-            level = sum(a * math.sin(w * at + p) for a, w, p in waves)
-            level += sum(a * math.sin(w * at + p) for a, w, p in drift)
-            level += season[0] * math.sin(2 * math.pi * at / year
-                                          + season[1])
-            noise = random.Random(zlib.crc32(
-                f'{product}/{at}'.encode())).gauss(0, 0.006)
-            price = contract['_base'] * math.exp(level + noise)
-            bars.append({'time': at, 'close': round(price, 6)})
-        return bars, {'source': 'simulated continuous future',
-                      'first': bars[0]['time'] if bars else None,
-                      'product': f'{contract["symbol"]} ({product})'}
-
     def contract(self, con_id):
         found = self._contract(con_id)
         if found is None:

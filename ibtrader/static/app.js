@@ -5333,7 +5333,7 @@
     node.querySelector('.aw-hist-run').addEventListener('click',
       function (e) {
         e.preventDefault();
-        runHistory(node, key);
+        runHistory(node, key, true);
       });
     // Read once as the window opens: the engine keeps it for hours, so
     // a reopened window costs IBKR nothing.
@@ -5408,130 +5408,103 @@
     }).catch(function (error) { done(escapeHtml(error.message), 'down'); });
   }
 
-  function runHistory(node, key) {
-    /* What this spread usually is: years of IBKR's continuous futures
-     * and their season, read on the engine. Reads only. */
+  function runHistory(node, key, refresh) {
+    /* What this spread has been: daily closes of the REAL contracts it
+     * would have held, read on the engine in the background - asked
+     * again every few seconds until it is in. Reads only. */
     var out = node.querySelector('.aw-hist-out');
     var button = node.querySelector('.aw-hist-run');
-    out.className = 'aw-hist-out hint';
-    out.textContent = 'reading years of daily history from IBKR…';
+    var asked = 0;
     button.disabled = true;
     function done(html, cls) {
       button.disabled = false;
       out.className = 'aw-hist-out' + (cls ? ' ' + cls : '');
       out.innerHTML = html;
     }
-    fetch('/api/command', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({kind: 'pair_history', payload: {pair: key}})
-    }).then(function (r) { return r.json(); }).then(function (sent) {
-      if (!sent.ok) { return done(escapeHtml(sent.error || 'refused'), 'down'); }
-      var tries = 0;
-      (function poll() {
-        fetch('/api/result/' + sent.id).then(function (r) { return r.json(); })
-          .then(function (result) {
+    function ask(first) {
+      if (!document.body.contains(node)) { return; }   // window closed
+      fetch('/api/command', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({kind: 'pair_history',
+                              payload: {pair: key,
+                                        refresh: !!(first && refresh)}})
+      }).then(function (r) { return r.json(); }).then(function (sent) {
+        if (!sent.ok) {
+          return done(escapeHtml(sent.error || 'refused'), 'down');
+        }
+        var tries = 0;
+        (function poll() {
+          fetch('/api/result/' + sent.id).then(function (r) {
+            return r.json();
+          }).then(function (result) {
             if (result && result.pending) {
-              if (++tries > 600) {
+              if (++tries > 120) {
                 return done('no answer from the engine yet — Load ' +
                             'again', 'down');
               }
               return window.setTimeout(poll, 250);
             }
             var data = (result && result.data) || {};
+            if (data.pending) {
+              out.className = 'aw-hist-out hint';
+              out.textContent = 'reading real contracts from IBKR, paced ' +
+                'so the Algo’s candles come first — ' +
+                (data.progress || '');
+              if (++asked > 2000) { return done('still reading', 'hint'); }
+              return window.setTimeout(function () { ask(false); }, 3000);
+            }
             if (!result || result.ok === false || data.ok === false) {
               return done('no history: ' + escapeHtml(
                 (result && result.error) || data.reason || 'unknown'),
-                data.calendar ? 'hint' : 'down');
+                'down');
             }
             var row = (state.snapshot.pairs || {})[key] || {};
             done(historyHtml(data, digitsFor(row.increment)));
           });
-      })();
-    }).catch(function (error) { done(escapeHtml(error.message), 'down'); });
+        })();
+      }).catch(function (error) { done(escapeHtml(error.message), 'down'); });
+    }
+    ask(true);
   }
 
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug',
                 'Sep', 'Oct', 'Nov', 'Dec'];
 
   function historyHtml(data, digits) {
-    /* The History panel: the years, the season now, the next days from
-     * this date, and the spread month by month. */
+    /* Three lines and one table, every number a daily close of a real
+     * contract. */
     function n(value) { return fmt(value, digits); }
-    function sg(value) {
-      if (value === null || value === undefined) { return DASH; }
-      return (value > 0 ? '+' : value < 0 ? '−' : '') +
-        fmt(Math.abs(value), digits);
-    }
-    function pct(value) {
-      return value === null || value === undefined ? DASH
-        : Math.round(value) + '%';
-    }
-    var all = data.all || {};
-    var season = data.season || {};
-    var html = '<div class="aw-hist-line">' + escapeHtml(String(data.years)) +
-      ' yrs (' + escapeHtml(data.first) + ' – ' +
-      escapeHtml(data.last) + ', ' + data.days + ' days) · β ' +
-      fmt(data.beta, 3) + '</div>';
-    html += '<div class="aw-hist-line">Now <b>' + n(data.now) + '</b> (' +
-      escapeHtml(data.now_source) + ') · <b>' + pct(all.pct) +
-      '</b> percentile of all ' + escapeHtml(String(data.years)) +
-      ' yrs · median ' + n(all.median) + ' · usual (10–90%) ' +
-      n(all.p10) + ' – ' + n(all.p90) + '</div>';
-    if (season.fair !== undefined) {
-      var where = season.where || '';
-      html += '<div class="aw-hist-line aw-hist-fair">This time of year: ' +
-        'fair <b>' + n(season.fair) + '</b> (12-month median ' +
-        n((data.trailing || {}).median) + ' ' + sg(season.offset) +
-        ' season) · usual band ' + n(season.band_lo) + ' – ' +
-        n(season.band_hi) + ' · now ' + sg(season.deviation) +
-        (where ? ' <b class="aw-hist-' + where.toLowerCase() + '">' +
-         (where === 'INSIDE' ? 'inside the band' : where + ' the band') +
-         '</b>' : '') + '<br><small>±' + season.window_days +
-        ' days of today, in ' + season.years + ' past years: above its ' +
-        '12-month level in ' + season.up + ' of ' + season.years + ' (' +
-        (season.by_year || []).map(function (y) {
-          return y.year + ' ' + sg(y.offset);
-        }).join(', ') + ')</small></div>';
-    } else {
-      html += '<div class="aw-hist-line hint">Season: ' +
-        escapeHtml(season.note || 'not measured') + '</div>';
-    }
-    (data.forward || []).forEach(function (f) {
-      html += '<div class="aw-hist-line">Next ' + f.days + ' trading days ' +
-        'from this date: ' + (f.n ? 'median <b>' + sg(f.median) +
-        '</b>, rose in ' + f.up + ' of ' + f.n + ' yrs (' + sg(f.low) +
-        ' to ' + sg(f.high) + ')' : DASH + ' (no past years)') + '</div>';
-    });
-    if (data.share) {
-      html += '<div class="aw-hist-line">As % of leg A’s price: now ' +
-        fmt(data.share.now, 1) + '% · median ' +
-        fmt(data.share.median, 1) + '% · usual ' +
-        fmt(data.share.p10, 1) + '–' + fmt(data.share.p90, 1) +
-        '% · ' + pct(data.share.pct) + ' percentile</div>';
-    }
+    var html = '<div class="aw-hist-line">Now <b>' + n(data.now) +
+      '</b> (' + escapeHtml(data.now_source) + ') is above <b>' +
+      Math.round(data.pct) + '%</b> of the ' + data.days + ' days</div>';
+    html += '<div class="aw-hist-line">Median ' + n(data.median) +
+      ' · 10–90% ' + n(data.p10) + ' – ' + n(data.p90) +
+      ' · low ' + n(data.low) + ' (' + escapeHtml(data.low_date) +
+      ') · high ' + n(data.high) + ' (' + escapeHtml(data.high_date) +
+      ')</div>';
+    var years = data.years || [];
     html += '<table class="aw-hist-months"><thead><tr><th>Month</th>' +
-      '<th title="The spread’s usual gap from its own trailing ' +
-      '12-month median in this month (median across years)">Season</th>' +
-      '<th title="Today’s 12-month median plus that month’s ' +
-      'season: what the month usually reads at today’s level">At ' +
-      'today’s level</th><th title="What the spread actually ' +
-      'traded at in this month, every year pooled">Median, all yrs</th>' +
-      '<th>Yrs</th></tr></thead><tbody>';
+      years.map(function (y) { return '<th>' + y + '</th>'; }).join('') +
+      '</tr></thead><tbody>';
     (data.months || []).forEach(function (m) {
       html += '<tr' + (m.current ? ' class="now"' : '') + '><td>' +
-        MONTHS[m.month - 1] + '</td><td>' + sg(m.offset) + '</td><td>' +
-        n(m.level) + '</td><td>' + n(m.median) + '</td><td>' +
-        (m.years || DASH) + '</td></tr>';
+        MONTHS[m.month - 1] + '</td>' + years.map(function (y) {
+          var c = (m.cells || {})[String(y)];
+          return c ? '<td title="median of ' + c.days + ' daily closes; ' +
+            'low ' + n(c.low) + ', high ' + n(c.high) + '">' +
+            n(c.median) + '</td>' : '<td>' + DASH + '</td>';
+        }).join('') + '</tr>';
     });
     html += '</tbody></table>';
-    html += '<div class="aw-hist-src hint">' + (data.legs || []).map(
-      function (leg) {
-        return 'leg ' + leg.leg + ': ' + escapeHtml(leg.product || '') +
-          ' · ' + escapeHtml(leg.source || '') + (leg.first
-            ? ' · IBKR holds from ' + new Date(leg.first * 1000)
-              .toISOString().slice(0, 10) : '');
-      }).join('<br>') + '<br>' + (data.caveats || []).map(escapeHtml)
-      .join(' ') + ' A reading - no signal is taken on it.</div>';
+    html += '<div class="aw-hist-src hint">' + escapeHtml(data.first) +
+      ' to ' + escapeHtml(data.last) + ' · daily closes of the real ' +
+      'contracts at this pair’s place in each chain (' +
+      escapeHtml(data.first_pair) + ' … ' + escapeHtml(data.last_pair) +
+      ', ' + data.segments + ' pairs of months) · ' +
+      escapeHtml((data.sources || []).join(', ')) + ' · β ' +
+      fmt(data.beta, 3) + ' on every day · table: median of each ' +
+      'month’s daily closes' + (data.note ? ' · ' +
+      escapeHtml(data.note) : '') + '</div>';
     return html;
   }
 

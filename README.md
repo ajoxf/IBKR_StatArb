@@ -186,37 +186,50 @@ VOL sizing is off. Every limit is a % of that capital, and 0 turns one off.
 Nothing here sends an order. Like everything else, it has only run against
 the simulator and `tests/fake_ib.py` so far.
 
-## What a spread usually is (History & season)
+## What a spread has been (History)
 
-Each Algo window has a **History & season** section. It reads years of
-daily closes for both products from IBKR's *continuous future*: the
-front month, rolled by IBKR. It reads 7 years by default
-(`HISTORY_YEARS`), and the engine keeps the result for 12 hours. It
-works the spread out with the pair's beta and shows:
+The bottom of each Algo window shows what this spread has been. Every
+number is a daily close of a contract that actually traded, read from
+IBKR. No continuous or roll-adjusted series is used: an adjusted series
+shifts old prices by the roll gaps, so a spread built from it is not a
+price anyone could have traded.
 
-- **Now against the years.** Today's percentile, the median, and the
-  10–90% range.
-- **This time of year.** The seasonal fair value is the spread's
-  12-month median plus what the season usually adds at this date. The
-  season is each past year's gap from its own trailing 12-month median,
-  within ±15 days of today. The usual band is shown, and whether today
-  is above it, inside it or below it.
-- **The next 5 and 20 trading days from this date**, in past years: the
-  median move, and in how many years the spread rose. This is what an
-  overnight hold has usually met.
-- **A month-by-month table.** For each month it shows the season, the
-  level that season means at today's 12-month level, and the actual
-  median for that month across all years.
-- **For a crack, the spread as a % of leg A's price.**
+- **Which contracts.** Each leg keeps its place in its product's chain,
+  as the long backtest does. If today's pair is the front CL month
+  against the front RB month, every past day is the front CL month
+  against the front RB month of that day. A calendar spread stays a
+  calendar spread.
+- **When it rolls.** A leg moves to the next month `ROLL_WARN_DAYS`
+  before its last trade date. One day is always one pair of contracts.
+- **Which days count.** Only days on which both legs have a daily bar.
+  Today is left out because its session isn't over; the live mid stands
+  for today.
+- **How far back.** As far as IBKR keeps expired futures, about 2 years
+  (`HISTORY_MONTHS`, 24 by default). The panel always gives the span.
+- **The spread.** B − β × A, with today's β on every day, in the quoted
+  units (a leg read × 42 is × 42 here too).
 
-It is a reading; no signal is taken on it. A calendar spread (both legs
-the same product) has no continuous history, and the panel says so; the
-long backtest reads about 2 years of the actual months. Caveats:
+It shows:
 
-- The history is the front month of each product, not the months this
-  pair holds.
-- Today's beta is applied to every past day.
-- A regime such as 2022 sits inside the medians.
+1. Now (the live mid), and the share of past days it is above. Ties
+   count half.
+2. The median, the 10–90% range (linear interpolation, the same as
+   Excel's `PERCENTILE.INC`), and the low and high with their dates.
+3. A month × year table. Each cell is the median of that month's daily
+   closes; hover over it for the number of days, the low and the high.
+   A month with no days shows "—".
+
+The footnote gives the contracts at each end, and which IBKR price each
+contract's bars came from (MIDPOINT, BID_ASK or TRADES).
+
+**How it is read.** The read runs in the background, one pair at a time.
+It pauses `HISTORY_REQUEST_GAP_SEC` (15 s) after each request, so the
+Algo's own candles always come first. The first read of a pair can take
+several minutes. Expired months are kept on disk
+(`reports/history_cache`, shared with the long backtest), so later reads
+only ask for the live months. Load reads again.
+
+It is a reading; no signal is taken on it.
 
 ## Recorded trades, margin and costs
 

@@ -310,6 +310,10 @@ def _algos_start_off(monkeypatch):
     # them expect a breach to fire on the poll that sees it.
     monkeypatch.setitem(algo_module.DEFAULT_PARAMS, 'stop_confirm_on',
                         False)
+    # The History keeps expired months on disk and paces its requests
+    # on the desk; a test keeps nothing on disk and waits for nothing.
+    monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'HISTORY_CACHE_DIR', '')
+    monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'HISTORY_REQUEST_GAP_SEC', 0.0)
 
 
 @pytest.fixture(autouse=True)

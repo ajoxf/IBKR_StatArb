@@ -392,8 +392,13 @@ DEFAULT_SETTINGS = {
     #: over, and how often they are read again (seconds).
     'RISK_DAYS': 60,
     'RISK_REFRESH_SEC': 3600.0,
-    # Years of daily history the Algo window's History reads.
-    'HISTORY_YEARS': 7,
+    # The Algo window's History: months of REAL contracts read back (IBKR
+    # keeps expired futures about two years), where their daily bars are
+    # kept on disk, and the pause between History's requests to IBKR so
+    # it never crowds out the Algo's own candles.
+    'HISTORY_MONTHS': 24,
+    'HISTORY_CACHE_DIR': 'reports/history_cache',
+    'HISTORY_REQUEST_GAP_SEC': 15.0,
     #: THE TRACK RECORD'S START, a UTC date 'YYYY-MM-DD': trades opened
     #: before it were the testing period - the reports and the Analysis
     #: tab say what it was in one line and leave it out of every
