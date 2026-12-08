@@ -5470,41 +5470,125 @@
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug',
                 'Sep', 'Oct', 'Nov', 'Dec'];
 
+  function historyLevel(pct) {
+    /* The percentile in a word - a description of the LEVEL only, never
+     * a direction to trade. */
+    if (pct >= 90) { return ['VERY HIGH', 'vhigh']; }
+    if (pct >= 75) { return ['HIGH', 'high']; }
+    if (pct > 25) { return ['NORMAL', 'normal']; }
+    if (pct > 10) { return ['LOW', 'low']; }
+    return ['VERY LOW', 'vlow'];
+  }
+
   function historyHtml(data, digits) {
-    /* Three lines and one table, every number a daily close of a real
-     * contract. */
+    /* A trader's quick read, top to bottom: the level in a word, where
+     * today sits on the range, this month in past years, then the month
+     * table shaded low (blue) to high (red). Every number a daily close
+     * of a real contract. */
     function n(value) { return fmt(value, digits); }
-    var html = '<div class="aw-hist-line">Now <b>' + n(data.now) +
-      '</b> (' + escapeHtml(data.now_source) + ') is above <b>' +
-      Math.round(data.pct) + '%</b> of the ' + data.days + ' days</div>';
-    html += '<div class="aw-hist-line">Median ' + n(data.median) +
-      ' · 10–90% ' + n(data.p10) + ' – ' + n(data.p90) +
-      ' · low ' + n(data.low) + ' (' + escapeHtml(data.low_date) +
-      ') · high ' + n(data.high) + ' (' + escapeHtml(data.high_date) +
-      ')</div>';
+    function sg(value) {
+      return (value > 0 ? '+' : value < 0 ? '−' : '') +
+        fmt(Math.abs(value), digits);
+    }
+    var level = historyLevel(data.pct);
+    var span = data.first.slice(0, 7) + ' to ' + data.last.slice(0, 7);
+    var html = '<div class="aw-hist-verdict"><b class="aw-hist-badge ' +
+      level[1] + '">' + level[0] + '</b> Now <b>' + n(data.now) +
+      '</b> is above <b>' + Math.round(data.pct) + '%</b> of days ' +
+      '(' + escapeHtml(span) + ') · ' + sg(data.now - data.median) +
+      ' vs the median ' + n(data.median) + '</div>';
+
+    // The range bar: low ... [10% | median | 90%] ... high, and NOW.
+    var lo = Math.min(data.low, data.now);
+    var hi = Math.max(data.high, data.now);
+    var width = hi - lo || 1;
+    function at(value) { return (100 * (value - lo) / width).toFixed(1); }
+    html += '<div class="aw-hist-bar" title="Grey: lowest to highest day. ' +
+      'Dark: where the middle 80% of days were (10% to 90%). White tick: ' +
+      'the median. Arrow: now.">' +
+      '<span class="track" style="left:' + at(data.low) + '%;right:' +
+      (100 - at(data.high)) + '%"></span>' +
+      '<span class="usual" style="left:' + at(data.p10) + '%;right:' +
+      (100 - at(data.p90)) + '%"></span>' +
+      '<span class="median" style="left:' + at(data.median) + '%"></span>' +
+      '<span class="now ' + level[1] + '" style="left:' + at(data.now) +
+      '%"></span></div>' +
+      '<div class="aw-hist-scale"><span>low ' + n(data.low) + '<br><small>' +
+      escapeHtml(data.low_date) + '</small></span><span>usual ' +
+      n(data.p10) + ' – ' + n(data.p90) + '<br><small>middle 80% of ' +
+      'days</small></span><span>high ' + n(data.high) + '<br><small>' +
+      escapeHtml(data.high_date) + '</small></span></div>';
+    if (data.now > data.high || data.now < data.low) {
+      html += '<div class="aw-hist-line"><b>Now is a new ' +
+        (data.now > data.high ? 'HIGH' : 'LOW') + '</b> for this span.' +
+        '</div>';
+    }
+
+    // This month in past years - the comparison for an overnight hold.
+    var months = data.months || [];
+    var current = months.filter(function (m) { return m.current; })[0];
     var years = data.years || [];
+    if (current) {
+      var seen = years.filter(function (y) {
+        return (current.cells || {})[String(y)];
+      });
+      html += '<div class="aw-hist-line">' + MONTHS[current.month - 1] +
+        ' in past years: ' + (seen.length ? seen.map(function (y) {
+          var c = current.cells[String(y)];
+          var partial = String(y) === data.last.slice(0, 4);
+          return '<b>' + n(c.median) + '</b> (' + y +
+            (partial ? ', so far' : '') + ')';
+        }).join(' · ') : DASH + ' (no days)');
+      // Now against this month's FINISHED past years (not this one).
+      var past = seen.filter(function (y) {
+        return String(y) !== data.last.slice(0, 4);
+      }).map(function (y) { return current.cells[String(y)].median; })
+        .sort(function (a, b) { return a - b; });
+      if (past.length) {
+        var mid = past.length % 2 ? past[(past.length - 1) / 2]
+          : (past[past.length / 2 - 1] + past[past.length / 2]) / 2;
+        html += ' → now <b>' + sg(data.now - mid) + '</b> vs ' +
+          (past.length > 1 ? 'their median' : 'that') + ' ' + n(mid);
+      }
+      html += '</div>';
+    }
+
+    // The table, each cell shaded by where its median sits on the range.
+    function shade(value) {
+      var t = Math.max(0, Math.min(1, (value - data.low) /
+                                    ((data.high - data.low) || 1)));
+      // blue (low) -> white (middle) -> red (high), light enough to read.
+      var end = t < 0.5 ? [120, 170, 255] : [255, 125, 115];
+      var k = Math.abs(t - 0.5) * 2;
+      return 'rgb(' + [0, 1, 2].map(function (i) {
+        return Math.round(255 + (end[i] - 255) * k);
+      }).join(',') + ')';
+    }
     html += '<table class="aw-hist-months"><thead><tr><th>Month</th>' +
       years.map(function (y) { return '<th>' + y + '</th>'; }).join('') +
       '</tr></thead><tbody>';
-    (data.months || []).forEach(function (m) {
+    months.forEach(function (m) {
       html += '<tr' + (m.current ? ' class="now"' : '') + '><td>' +
-        MONTHS[m.month - 1] + '</td>' + years.map(function (y) {
+        MONTHS[m.month - 1] + (m.current ? ' ◀' : '') + '</td>' +
+        years.map(function (y) {
           var c = (m.cells || {})[String(y)];
-          return c ? '<td title="median of ' + c.days + ' daily closes; ' +
-            'low ' + n(c.low) + ', high ' + n(c.high) + '">' +
-            n(c.median) + '</td>' : '<td>' + DASH + '</td>';
+          return c ? '<td style="background:' + shade(c.median) +
+            '" title="median of ' + c.days + ' daily closes; low ' +
+            n(c.low) + ', high ' + n(c.high) + '">' + n(c.median) + '</td>'
+            : '<td>' + DASH + '</td>';
         }).join('') + '</tr>';
     });
     html += '</tbody></table>';
-    html += '<div class="aw-hist-src hint">' + escapeHtml(data.first) +
-      ' to ' + escapeHtml(data.last) + ' · daily closes of the real ' +
-      'contracts at this pair’s place in each chain (' +
-      escapeHtml(data.first_pair) + ' … ' + escapeHtml(data.last_pair) +
-      ', ' + data.segments + ' pairs of months) · ' +
+    html += '<div class="aw-hist-src hint">Blue = low, red = high for ' +
+      'this span. Each cell: median of that month’s daily closes ' +
+      '(hover for days, low, high). Now: ' + escapeHtml(data.now_source) +
+      '. ' + data.days + ' days of real contracts at this pair’s ' +
+      'place in each chain (' + escapeHtml(data.first_pair) + ' … ' +
+      escapeHtml(data.last_pair) + ') · ' +
       escapeHtml((data.sources || []).join(', ')) + ' · β ' +
-      fmt(data.beta, 3) + ' on every day · table: median of each ' +
-      'month’s daily closes' + (data.note ? ' · ' +
-      escapeHtml(data.note) : '') + '</div>';
+      fmt(data.beta, 3) + ' on every day' + (data.note ? ' · ' +
+      escapeHtml(data.note) : '') + '. A reading — HIGH / LOW ' +
+      'describe the level, not a trade.</div>';
     return html;
   }
 

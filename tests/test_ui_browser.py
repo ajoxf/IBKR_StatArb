@@ -9031,10 +9031,22 @@ def test_the_algo_window_says_what_the_spread_has_been(page):
             " || {textContent: ''}).textContent.includes('above 93%')",
             timeout=WAIT)
         out = win.locator('.aw-hist-out').text_content()
-        assert 'Now 23.25 (live mid) is above 93% of the 498 days' in out
-        assert 'low 9.10 (2025-02-03)' in out
+        # The level in a word, then the numbers behind it.
+        assert win.locator('.aw-hist-badge').text_content() == 'VERY HIGH'
+        assert 'Now 23.25 is above 93% of days (2024-12 to 2026-12)' in out
+        assert '+3.15 vs the median 20.10' in out
+        assert 'low 9.10' in out and '2025-02-03' in out
+        assert 'usual 15.20 \u2013 26.40' in out
+        # The arrow sits where 23.25 sits between the low and the high.
+        left = win.locator('.aw-hist-bar .now').evaluate(
+            'e => parseFloat(e.style.left)')
+        assert left == pytest.approx(100 * (23.25 - 9.1) / (31.0 - 9.1),
+                                     abs=0.1)
+        # This month in past years.
+        assert 'Dec in past years: 32.00 (2025)' in out
         assert 'CLF5 / RBF5' in out and 'CLG7 / RBG7' in out
         assert 'MIDPOINT, TRADES' in out
+        assert 'describe the level, not a trade' in out
         # Asked again, never with refresh: only Load reads IBKR afresh.
         again = page.evaluate("() => window.__commands"
                               ".map(c => c.payload.refresh)")
@@ -9042,7 +9054,7 @@ def test_the_algo_window_says_what_the_spread_has_been(page):
         rows = win.locator('.aw-hist-months tbody tr')
         assert rows.count() == 12
         assert win.locator('.aw-hist-months tr.now td').first \
-            .text_content() == 'Dec'
+            .text_content() == 'Dec \u25c0'
         # A month with no days reads "—", never 0.
         assert rows.nth(5).locator('td').nth(1).text_content() == '\u2014'
         assert rows.nth(0).locator('td').nth(1).text_content() == '21.00'
