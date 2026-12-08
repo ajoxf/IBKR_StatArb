@@ -9015,7 +9015,8 @@ def test_the_algo_window_says_what_the_spread_has_been(page):
                          'high_date': '2025-12-20'},
               'months': months, 'segments': 24,
               'first_pair': 'CLF5 / RBF5', 'last_pair': 'CLG7 / RBG7',
-              'sources': ['MIDPOINT', 'TRADES'], 'note': None}
+              'sources': ['MIDPOINT', 'TRADES'], 'note': None,
+              'read_at': 1796760000, 'updating': None}
     try:
         _ladder_with_algo(page, 'SIGNALS')
         page.wait_for_selector('.window.algowin .aw-hist-run', timeout=WAIT)
@@ -9042,6 +9043,8 @@ def test_the_algo_window_says_what_the_spread_has_been(page):
         assert badges.nth(0).text_content() == 'VERY HIGH'
         assert badges.nth(1).text_content() == 'LOW'
         assert 'Now 23.25 (live mid)' in out
+        # When the history was read (it is kept on disk between runs).
+        assert 'history read' in out and 'updating' not in out
         assert 'All days, 2024-12 to 2026-12' in out
         assert 'now above 93% of 498 days' in out
         assert '+3.15 vs median' in out

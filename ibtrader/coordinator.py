@@ -17,6 +17,7 @@ import calendar
 import json
 import logging
 import os
+import re
 import threading
 import time
 from types import SimpleNamespace
@@ -2342,13 +2343,23 @@ class Coordinator:
         if pair is None:
             return {'ok': False, 'reason': f'no pair {pair_key}'}
         entry = self._history.get(pair_key)
+        if entry is None:
+            # Read before, by this desk or a previous run: on disk.
+            saved = self._history_load(pair)
+            if saved is not None:
+                entry = {'status': 'done', 'read': saved,
+                         'at': saved['read_at'], 'progress': None}
+                self._history[pair_key] = entry
         now = self.clock()
         stale = (entry is None or refresh and entry['status'] != 'reading'
                  or entry['status'] != 'reading'
                  and now - entry['at'] > self.HISTORY_TTL_SEC)
         if stale:
+            # What was read before is still shown while it is read again.
+            before = entry['read'] if entry and (entry.get('read') or {}) \
+                .get('ok') else None
             entry = {'status': 'reading', 'progress': 'queued',
-                     'at': now, 'read': None}
+                     'at': entry['at'] if before else now, 'read': before}
             self._history[pair_key] = entry
 
             def work():
@@ -2370,8 +2381,11 @@ class Coordinator:
                     except Exception as exc:      # never kill the loop
                         result = {'ok': False,
                                   'reason': f'history unread: {exc}'}
-                entry.update(status='done', read=result, at=self.clock())
                 if result.get('ok'):
+                    result['read_at'] = self.clock()
+                    self._history_save(pair, result)
+                    entry.update(status='done', read=result,
+                                 at=result['read_at'])
                     logging.info('history: %s - %d days of real contracts '
                                  '(%s to %s), %d request(s) to IBKR',
                                  pair.name, len(result['days']),
@@ -2381,13 +2395,22 @@ class Coordinator:
                 else:
                     logging.warning('history: %s - none: %s', pair.name,
                                     result.get('reason'))
+                    if before is not None:
+                        # Keep showing what was read; say the refresh
+                        # failed.
+                        entry.update(status='done', read=dict(
+                            before, refresh_failed=result.get('reason')),
+                            at=self.clock())
+                    else:
+                        entry.update(status='done', read=result,
+                                     at=self.clock())
 
             if self.config.get('SPREAD_DAY_SYNC'):
                 work()
             else:
                 threading.Thread(target=work, daemon=True,
                                  name='pair-history').start()
-        if entry['status'] == 'reading':
+        if entry['status'] == 'reading' and entry['read'] is None:
             return {'ok': False, 'pending': True,
                     'progress': entry['progress']}
         result = entry['read']
@@ -2405,8 +2428,56 @@ class Coordinator:
                                 f"{result['segments'][0]['b']}"),
                     last_pair=(f"{result['segments'][-1]['a']} / "
                                f"{result['segments'][-1]['b']}"),
-                    sources=sources, note=result.get('note'))
+                    sources=sources, note=result.get('note'),
+                    read_at=result.get('read_at'),
+                    refresh_failed=result.get('refresh_failed'),
+                    updating=(entry['progress']
+                              if entry['status'] == 'reading' else None))
         return body
+
+    def _history_file(self, pair):
+        folder = self.config.get('HISTORY_CACHE_DIR')
+        if not folder:
+            return None
+        name = re.sub(r'[^A-Za-z0-9_.-]', '_', pair.key)
+        return os.path.join(folder, f'pair_{name}.json')
+
+    def _history_save(self, pair, result):
+        """A pair's History as read, kept on disk so a restart shows it
+        at once instead of asking IBKR again."""
+        path = self._history_file(pair)
+        if path is None:
+            return
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            atomicfile.write_json(path, {
+                'contracts': [pair.symbol_a, pair.symbol_b],
+                'months': self.config.get('HISTORY_MONTHS', 24),
+                'read_at': result['read_at'],
+                'days': [list(d) for d in result['days']],
+                'segments': result['segments'],
+                'note': result.get('note')})
+        except Exception as exc:                 # a reading, never a crash
+            logging.warning('history: %s not kept on disk: %s', pair.name,
+                            exc)
+
+    def _history_load(self, pair):
+        """The History kept on disk for exactly this pair of contracts,
+        or None - a pair rolled to other months starts afresh."""
+        path = self._history_file(pair)
+        if path is None:
+            return None
+        body = atomicfile.read_json(path)
+        if not body or body.get('contracts') != [pair.symbol_a,
+                                                 pair.symbol_b] \
+                or body.get('months') != self.config.get('HISTORY_MONTHS',
+                                                         24) \
+                or not body.get('days'):
+            return None
+        return {'ok': True, 'read_at': float(body['read_at']),
+                'days': [tuple(d) for d in body['days']],
+                'segments': body['segments'], 'note': body.get('note'),
+                'asked': 0}
 
     def _history_store(self):
         folder = self.config.get('HISTORY_CACHE_DIR')

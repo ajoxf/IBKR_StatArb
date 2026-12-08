@@ -378,3 +378,94 @@ def test_the_last_12_months_are_summed_up_on_their_own():
     few += [(d, 0.0, 30.0, 0) for d in range(today - 10, today)]
     assert pairhistory.summary(few, 1.0, now=25.0,
                                today=today)['recent'] is None
+
+
+# -- kept on disk: a restart asks IBKR nothing ------------------------------
+
+def _counting(sim):
+    calls = []
+    real = sim.history_between
+
+    def counted(*args):
+        calls.append(args[0])
+        return real(*args)
+    sim.history_between = counted
+    return calls
+
+
+def _restart(coordinator, sim):
+    again = Coordinator(coordinator.config, coordinator.legs,
+                        sleep=lambda s: None)
+    return again
+
+
+def test_a_restart_shows_the_kept_history_without_asking_IBKR(desk,
+                                                              tmp_path):
+    coordinator, pair, sim = desk
+    settings = coordinator.config.settings
+    settings.update(SPREAD_DAY_SYNC=True,
+                    HISTORY_CACHE_DIR=str(tmp_path / 'cache'))
+    calls = _counting(sim)
+    first = coordinator.pair_history(pair.key)
+    assert first['ok'] and calls
+    kept = list((tmp_path / 'cache').glob('pair_*.json'))
+    assert len(kept) == 1 and '|' not in kept[0].name   # a Windows name
+    calls.clear()
+    again = _restart(coordinator, sim)
+    body = again.pair_history(pair.key)
+    assert calls == []                              # nothing asked
+    assert body['ok'] and body['days'] == first['days']
+    assert body['median'] == pytest.approx(first['median'])
+    assert body['read_at'] == first['read_at'] and body['updating'] is None
+    # CONTROL: past 6 hours it is read again - and only the months still
+    # trading are asked for; the expired ones come from disk.
+    later = again.clock() + again.HISTORY_TTL_SEC + 60
+    again.clock = lambda: later
+    again.pair_history(pair.key)
+    live = {str(c) for c in sim.contracts}
+    assert calls and all(symbol in live for symbol in calls), calls
+
+
+def test_a_pair_on_other_contracts_does_not_use_the_kept_history(
+        desk, tmp_path):
+    coordinator, pair, sim = desk
+    coordinator.config.settings.update(
+        SPREAD_DAY_SYNC=True, HISTORY_CACHE_DIR=str(tmp_path / 'cache'))
+    coordinator.pair_history(pair.key)
+    again = _restart(coordinator, sim)
+    path = again._history_file(pair)
+    body = json.loads(open(path, encoding='utf-8').read())
+    body['contracts'] = ['1', '2']                  # a rolled pair
+    open(path, 'w', encoding='utf-8').write(json.dumps(body))
+    assert again._history_load(pair) is None
+    # CONTROL: the file as written is used.
+    coordinator._history_save(pair, coordinator._history[pair.key]['read'])
+    assert again._history_load(pair)['ok']
+
+
+def test_while_it_is_read_again_the_kept_history_stays_on_screen(
+        desk, tmp_path):
+    coordinator, pair, sim = desk
+    coordinator.config.settings.update(
+        SPREAD_DAY_SYNC=True, HISTORY_CACHE_DIR=str(tmp_path / 'cache'))
+    first = coordinator.pair_history(pair.key)
+    coordinator.config.settings['SPREAD_DAY_SYNC'] = False
+    gate = __import__('threading').Event()
+    real = sim.history_between
+
+    def slow(*args):
+        gate.wait(5)
+        return real(*args)
+    sim.history_between = slow
+    try:
+        body = coordinator.pair_history(pair.key, refresh=True)
+        assert body['ok'] and body['updating']
+        assert body['days'] == first['days']
+    finally:
+        gate.set()
+    done = _wait(coordinator, pair.key)
+    end = time.time() + 10
+    while done.get('updating') and time.time() < end:
+        time.sleep(0.05)
+        done = coordinator.pair_history(pair.key)
+    assert done['ok'] and done['updating'] is None

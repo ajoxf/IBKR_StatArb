@@ -211,8 +211,9 @@ price anyone could have traded.
 
 It shows:
 
-1. Now (the live mid), and the share of past days it is above. Ties
-   count half.
+1. Now (the live mid), and the share of past days it is above, twice:
+   over all days and over the last 12 months. Ties count half. The bar
+   marks now and the median.
 2. The median, the 10–90% range (linear interpolation, the same as
    Excel's `PERCENTILE.INC`), and the low and high with their dates.
 3. A month × year table. Each cell is the median of that month's daily
@@ -228,6 +229,15 @@ Algo's own candles always come first. The first read of a pair can take
 several minutes. Expired months are kept on disk
 (`reports/history_cache`, shared with the long backtest), so later reads
 only ask for the live months. Load reads again.
+
+**Kept between runs.** Each pair's finished History is also kept on
+disk, in `reports/history_cache/pair_<pair>.json`. After a restart the
+panel shows it at once, with "history read <date>", and asks IBKR for
+nothing. Once it is more than 6 hours old it is read again in the
+background (only the live months go to IBKR) while the kept copy stays
+on screen. If that read fails, the kept copy stays and the panel says
+so. A kept file for other contracts, or another `HISTORY_MONTHS`, is
+ignored.
 
 It is a reading; no signal is taken on it.
 

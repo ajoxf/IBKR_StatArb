@@ -5460,6 +5460,11 @@
             }
             var row = (state.snapshot.pairs || {})[key] || {};
             done(historyHtml(data, digitsFor(row.increment)));
+            if (data.updating) {
+              // The kept history is on screen; the fresh read replaces it.
+              button.disabled = true;
+              window.setTimeout(function () { ask(false); }, 5000);
+            }
           });
         })();
       }).catch(function (error) { done(escapeHtml(error.message), 'down'); });
@@ -5538,8 +5543,20 @@
       }
       return html;
     }
+    var read = data.read_at ? new Date(data.read_at * 1000)
+      .toLocaleString('en-GB', {day: 'numeric', month: 'short',
+                                hour: '2-digit', minute: '2-digit',
+                                hourCycle: 'h23'}) : null;
     var html = '<div class="aw-hist-line">Now <b>' + n(data.now) +
-      '</b> (' + escapeHtml(data.now_source) + ')</div>';
+      '</b> (' + escapeHtml(data.now_source) + ')' + (read
+        ? ' <small class="hint">\u00b7 history read ' + escapeHtml(read) +
+          (data.updating ? ', updating\u2026' : '') + '</small>' : '') +
+      '</div>';
+    if (data.refresh_failed) {
+      html += '<div class="aw-hist-line down">Could not read it again: ' +
+        escapeHtml(data.refresh_failed) + ' \u2014 showing the history ' +
+        'read ' + escapeHtml(read || '') + '.</div>';
+    }
     html += block(data, 'All days, ' + escapeHtml(data.first.slice(0, 7)) +
                   ' to ' + escapeHtml(data.last.slice(0, 7)));
     if (data.recent) {
