@@ -148,31 +148,43 @@ def _quantile(ordered, q):
     return ordered[low] + (ordered[high] - ordered[low]) * (at - low)
 
 
+#: Days in the last 12 months before they are summed up on their own.
+MIN_RECENT = 20
+
+
+def _stats(rows, now):
+    """Where `now` sits among `rows` [(day, spread)], and their range."""
+    values = [v for _d, v in rows]
+    ordered = sorted(values)
+    below = sum(1 for v in values if v < now)
+    same = sum(1 for v in values if v == now)
+    low = min(rows, key=lambda r: r[1])
+    high = max(rows, key=lambda r: r[1])
+    return {'first': _iso(rows[0][0]), 'last': _iso(rows[-1][0]),
+            'days': len(rows),
+            'pct': 100.0 * (below + 0.5 * same) / len(values),
+            'median': _quantile(ordered, 0.5),
+            'p10': _quantile(ordered, 0.1), 'p90': _quantile(ordered, 0.9),
+            'low': low[1], 'low_date': _iso(low[0]),
+            'high': high[1], 'high_date': _iso(high[0])}
+
+
 def summary(days, beta, now=None, today=None):
     """What the panel shows, from `read`'s days and today's beta.
 
     `now` is today's live mid spread; None uses the last daily close and
     says so."""
     rows = [(d, b - beta * a) for d, a, b, _seg in days]
-    values = [v for _d, v in rows]
-    ordered = sorted(values)
     source = 'live mid'
     if now is None:
         now, source = rows[-1][1], f'last daily close ({_iso(rows[-1][0])})'
-    below = sum(1 for v in values if v < now)
-    same = sum(1 for v in values if v == now)
-    low = min(rows, key=lambda r: r[1])
-    high = max(rows, key=lambda r: r[1])
-    out = {
-        'first': _iso(rows[0][0]), 'last': _iso(rows[-1][0]),
-        'days': len(rows), 'beta': beta,
-        'now': now, 'now_source': source,
-        'pct': 100.0 * (below + 0.5 * same) / len(values),
-        'median': _quantile(ordered, 0.5),
-        'p10': _quantile(ordered, 0.1), 'p90': _quantile(ordered, 0.9),
-        'low': low[1], 'low_date': _iso(low[0]),
-        'high': high[1], 'high_date': _iso(high[0]),
-    }
+    out = dict(_stats(rows, now), beta=beta, now=now, now_source=source)
+    # The same, over the last 12 months only: where today sits against
+    # the level the spread has traded at lately, not against older years.
+    end = rows[-1][0] if today is None else int(today)
+    recent = [r for r in rows if r[0] > end - 365]
+    out['recent'] = (_stats(recent, now) if len(recent) >= MIN_RECENT
+                     else None)
     # Month by month: the median daily close of each calendar month of
     # each year, with how many days it is made of.
     cells = {}

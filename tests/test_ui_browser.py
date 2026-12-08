@@ -9008,6 +9008,11 @@ def test_the_algo_window_says_what_the_spread_has_been(page):
               'p10': 15.2, 'p90': 26.4, 'low': 9.1,
               'low_date': '2025-02-03', 'high': 31.0,
               'high_date': '2025-06-10', 'years': [2025],
+              'recent': {'first': '2025-12-09', 'last': '2026-12-07',
+                         'days': 250, 'pct': 20.0, 'median': 29.0,
+                         'p10': 22.0, 'p90': 30.5, 'low': 20.0,
+                         'low_date': '2026-01-05', 'high': 31.0,
+                         'high_date': '2025-12-20'},
               'months': months, 'segments': 24,
               'first_pair': 'CLF5 / RBF5', 'last_pair': 'CLG7 / RBG7',
               'sources': ['MIDPOINT', 'TRADES'], 'note': None}
@@ -9031,14 +9036,28 @@ def test_the_algo_window_says_what_the_spread_has_been(page):
             " || {textContent: ''}).textContent.includes('above 93%')",
             timeout=WAIT)
         out = win.locator('.aw-hist-out').text_content()
-        # The level in a word, then the numbers behind it.
-        assert win.locator('.aw-hist-badge').text_content() == 'VERY HIGH'
-        assert 'Now 23.25 is above 93% of days (2024-12 to 2026-12)' in out
-        assert '+3.15 vs the median 20.10' in out
+        # Two views, each the level in a word: all days, and the last 12
+        # months (CONTROL: the same now reads differently against each).
+        badges = win.locator('.aw-hist-badge')
+        assert badges.nth(0).text_content() == 'VERY HIGH'
+        assert badges.nth(1).text_content() == 'LOW'
+        assert 'Now 23.25 (live mid)' in out
+        assert 'All days, 2024-12 to 2026-12' in out
+        assert 'now above 93% of 498 days' in out
+        assert '+3.15 vs median' in out
+        assert 'Last 12 months' in out and 'now above 20% of 250 days' in out
+        assert '\u22125.75 vs median' in out
+        # NOW and the MEDIAN are marked on each bar with their values.
+        assert win.locator('.aw-hist-marks .now').first.text_content() \
+            == 'now 23.25'
+        assert win.locator('.aw-hist-marks .median').first \
+            .text_content() == 'median 20.10'
+        assert win.locator('.aw-hist-marks .median').nth(1) \
+            .text_content() == 'median 29.00'
         assert 'low 9.10' in out and '2025-02-03' in out
-        assert 'usual 15.20 \u2013 26.40' in out
+        assert 'middle 80%: 15.20 \u2013 26.40' in out
         # The arrow sits where 23.25 sits between the low and the high.
-        left = win.locator('.aw-hist-bar .now').evaluate(
+        left = win.locator('.aw-hist-bar .now').first.evaluate(
             'e => parseFloat(e.style.left)')
         assert left == pytest.approx(100 * (23.25 - 9.1) / (31.0 - 9.1),
                                      abs=0.1)

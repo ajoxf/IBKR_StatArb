@@ -5490,38 +5490,60 @@
       return (value > 0 ? '+' : value < 0 ? '−' : '') +
         fmt(Math.abs(value), digits);
     }
-    var level = historyLevel(data.pct);
-    var span = data.first.slice(0, 7) + ' to ' + data.last.slice(0, 7);
-    var html = '<div class="aw-hist-verdict"><b class="aw-hist-badge ' +
-      level[1] + '">' + level[0] + '</b> Now <b>' + n(data.now) +
-      '</b> is above <b>' + Math.round(data.pct) + '%</b> of days ' +
-      '(' + escapeHtml(span) + ') · ' + sg(data.now - data.median) +
-      ' vs the median ' + n(data.median) + '</div>';
-
-    // The range bar: low ... [10% | median | 90%] ... high, and NOW.
-    var lo = Math.min(data.low, data.now);
-    var hi = Math.max(data.high, data.now);
-    var width = hi - lo || 1;
-    function at(value) { return (100 * (value - lo) / width).toFixed(1); }
-    html += '<div class="aw-hist-bar" title="Grey: lowest to highest day. ' +
-      'Dark: where the middle 80% of days were (10% to 90%). White tick: ' +
-      'the median. Arrow: now.">' +
-      '<span class="track" style="left:' + at(data.low) + '%;right:' +
-      (100 - at(data.high)) + '%"></span>' +
-      '<span class="usual" style="left:' + at(data.p10) + '%;right:' +
-      (100 - at(data.p90)) + '%"></span>' +
-      '<span class="median" style="left:' + at(data.median) + '%"></span>' +
-      '<span class="now ' + level[1] + '" style="left:' + at(data.now) +
-      '%"></span></div>' +
-      '<div class="aw-hist-scale"><span>low ' + n(data.low) + '<br><small>' +
-      escapeHtml(data.low_date) + '</small></span><span>usual ' +
-      n(data.p10) + ' – ' + n(data.p90) + '<br><small>middle 80% of ' +
-      'days</small></span><span>high ' + n(data.high) + '<br><small>' +
-      escapeHtml(data.high_date) + '</small></span></div>';
-    if (data.now > data.high || data.now < data.low) {
-      html += '<div class="aw-hist-line"><b>Now is a new ' +
-        (data.now > data.high ? 'HIGH' : 'LOW') + '</b> for this span.' +
-        '</div>';
+    function block(st, title) {
+      /* One view of the history: the level in a word, then a bar from
+       * the lowest day to the highest - the middle 80% dark, the MEDIAN
+       * and NOW marked with their values. */
+      var level = historyLevel(st.pct);
+      var html = '<div class="aw-hist-verdict"><span class="aw-hist-scope">' +
+        title + '</span><b class="aw-hist-badge ' + level[1] + '">' +
+        level[0] + '</b> now above <b>' + Math.round(st.pct) +
+        '%</b> of ' + st.days + ' days · <b>' +
+        sg(data.now - st.median) + '</b> vs median</div>';
+      var lo = Math.min(st.low, data.now);
+      var hi = Math.max(st.high, data.now);
+      var width = hi - lo || 1;
+      function at(value) { return 100 * (value - lo) / width; }
+      // A label near either end is pinned inside the bar.
+      function place(value) {
+        var x = at(value);
+        return x < 12 ? 'left:0' : x > 88 ? 'right:0'
+          : 'left:' + x.toFixed(1) + '%;transform:translateX(-50%)';
+      }
+      html += '<div class="aw-hist-marks top"><span class="now ' +
+        level[1] + '" style="' + place(data.now) + '">now <b>' +
+        n(data.now) + '</b></span></div>' +
+        '<div class="aw-hist-bar" title="Grey: lowest to highest day. ' +
+        'Dark: where the middle 80% of days were (10% to 90%). White ' +
+        'tick: the median. Arrow: now.">' +
+        '<span class="track" style="left:' + at(st.low).toFixed(1) +
+        '%;right:' + (100 - at(st.high)).toFixed(1) + '%"></span>' +
+        '<span class="usual" style="left:' + at(st.p10).toFixed(1) +
+        '%;right:' + (100 - at(st.p90)).toFixed(1) + '%"></span>' +
+        '<span class="median" style="left:' + at(st.median).toFixed(1) +
+        '%"></span><span class="now ' + level[1] + '" style="left:' +
+        at(data.now).toFixed(1) + '%"></span></div>' +
+        '<div class="aw-hist-marks"><span class="median" style="' +
+        place(st.median) + '">median <b>' + n(st.median) +
+        '</b></span></div>' +
+        '<div class="aw-hist-scale"><span>low ' + n(st.low) + '<br><small>' +
+        escapeHtml(st.low_date) + '</small></span><span>middle 80%: ' +
+        n(st.p10) + ' – ' + n(st.p90) + '</span><span>high ' +
+        n(st.high) + '<br><small>' + escapeHtml(st.high_date) +
+        '</small></span></div>';
+      if (data.now > st.high || data.now < st.low) {
+        html += '<div class="aw-hist-line"><b>Now is a new ' +
+          (data.now > st.high ? 'HIGH' : 'LOW') + '</b> for this span.' +
+          '</div>';
+      }
+      return html;
+    }
+    var html = '<div class="aw-hist-line">Now <b>' + n(data.now) +
+      '</b> (' + escapeHtml(data.now_source) + ')</div>';
+    html += block(data, 'All days, ' + escapeHtml(data.first.slice(0, 7)) +
+                  ' to ' + escapeHtml(data.last.slice(0, 7)));
+    if (data.recent) {
+      html += block(data.recent, 'Last 12 months');
     }
 
     // This month in past years - the comparison for an overnight hold.

@@ -587,7 +587,15 @@
 .aw-hist-badge.normal { background: #6c757d; }
 .aw-hist-badge.low { background: #64b5f6; }
 .aw-hist-badge.vlow { background: #1565c0; }
-.aw-hist-bar { position: relative; height: 14px; margin: 4px 6px 2px; }
+.aw-hist-bar { position: relative; height: 14px; margin: 0 6px; }
+.aw-hist-scope { display: block; font-size: 10px; text-transform: uppercase;
+  letter-spacing: .04em; color: #6c757d; margin-top: 4px; }
+.aw-hist-marks { position: relative; height: 15px; margin: 0 6px;
+  font-size: 11px; }
+.aw-hist-marks span { position: absolute; white-space: nowrap; }
+.aw-hist-marks .median { color: #495057; }
+.aw-hist-marks .now.vhigh, .aw-hist-marks .now.high { color: #c62828; }
+.aw-hist-marks .now.vlow, .aw-hist-marks .now.low { color: #1565c0; }
 .aw-hist-bar span { position: absolute; top: 4px; height: 6px; }
 .aw-hist-bar .track { background: #d5d9de; border-radius: 3px; }
 .aw-hist-bar .usual { background: #7d8792; }

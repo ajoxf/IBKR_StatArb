@@ -359,3 +359,22 @@ def test_IBKR_no_data_162_does_not_hold_history_or_ask_again():
         assert feed.pacer.violations == 1
     finally:
         feed.shutdown()
+
+
+def test_the_last_12_months_are_summed_up_on_their_own():
+    # A year at 10, then a year at 30: 25 is HIGH against both years,
+    # but LOW against the last 12 months.
+    today = _d('2026-12-08')
+    days = [(d, 0.0, 10.0, 0) for d in range(today - 700, today - 365)]
+    days += [(d, 0.0, 30.0 + (d % 2), 0) for d in range(today - 364, today)]
+    out = pairhistory.summary(days, 1.0, now=25.0, today=today)
+    assert out['pct'] > 45 and out['recent']['pct'] == 0.0
+    assert out['recent']['days'] == 364
+    assert out['recent']['median'] == pytest.approx(30.5)
+    assert out['recent']['low'] == 30.0 and out['recent']['high'] == 31.0
+    assert out['recent']['first'] == pairhistory._iso(today - 364)
+    # CONTROL: fewer than 20 days in the last year - not summed up.
+    few = [(d, 0.0, 10.0, 0) for d in range(today - 700, today - 366)]
+    few += [(d, 0.0, 30.0, 0) for d in range(today - 10, today)]
+    assert pairhistory.summary(few, 1.0, now=25.0,
+                               today=today)['recent'] is None
