@@ -2796,6 +2796,16 @@
          'what one Algo trade ties up at Orient, from the margins you ' +
          'entered' +
          (exit.margin_source ? ' (' + exit.margin_source + ')' : ''), true) +
+      // Leverage: the trade's value over the margin it ties up. '—'
+      // when either is unknown - never a guess.
+      kv('Leverage', notional === null || !trade ? DASH
+         : fmt(notional * qty / trade, 1) + 'x', '',
+         'trade size / trade margin: ' +
+         (notional === null || !trade ? 'not known yet'
+           : money(notional * qty) + ' / ' + money(trade)) +
+         '. Each leg on its own: A ' + lev(la) + ', B ' + lev(lb) +
+         '. What you make or lose is the SPREAD\u2019s move, which is ' +
+         'usually far smaller than either leg\u2019s', true) +
       kv('Of equity', share === null ? DASH : fmt(share, 1) + '%',
          share !== null && share > 50 ? 'down' : '',
          'one Algo trade’s margin against the account’s equity' +

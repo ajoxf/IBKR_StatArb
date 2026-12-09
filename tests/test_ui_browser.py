@@ -7319,6 +7319,46 @@ def _algo_leg_expiries(page, expiry):
             "() => !document.querySelector('.window.algowin')", timeout=WAIT)
 
 
+def _algo_margin_text(page, extra):
+    """The Algo window's Margin block text for published pair fields."""
+    open_ladder(page)
+    publisher = page.paths['publisher']
+    was = dict(publisher.pair_extra)
+    publisher.algo = 'ALGO'
+    publisher.algo_block = _algo_block()
+    publisher.pair_extra.update(extra)
+    try:
+        publisher.publish()
+        page.wait_for_selector('.window.algowin .aw-margin', timeout=WAIT)
+        page.evaluate('() => window.MT5Trader.render()')
+        page.wait_for_function(
+            "() => document.querySelector('.window.algowin .aw-margin')"
+            ".textContent.includes('Leverage')", timeout=WAIT)
+        return page.locator('.window.algowin .aw-margin').first.text_content()
+    finally:
+        publisher.pair_extra.clear()
+        publisher.pair_extra.update(was)
+        publisher.algo = 'NONE'
+        publisher.algo_block = None
+        publisher.publish()
+        page.wait_for_function(
+            "() => !document.querySelector('.window.algowin')", timeout=WAIT)
+
+
+def test_the_algo_window_shows_the_trades_leverage(page):
+    """Leverage = trade size / trade margin: CL 81,765 + BZ 91,070 over
+    7,750 = 22.3x."""
+    text = _algo_margin_text(page, {
+        'exit': {'margin_per_spread': 7750.0},
+        'leg_notional': {'a': 81765.0, 'b': 91070.0}})
+    assert 'Leverage22.3x' in text.replace(' ', ''), text
+    # CONTROL: no margin entered - no leverage, never a guess.
+    text = _algo_margin_text(page, {
+        'exit': {'margin_per_spread': None},
+        'leg_notional': {'a': 81765.0, 'b': 91070.0}})
+    assert 'Leverage\u2014' in text.replace(' ', ''), text
+
+
 def test_the_algo_window_shows_each_legs_expiry_red_near_the_roll(page):
     lines = _algo_leg_expiries(page, {
         'warn_days': 5,
