@@ -397,6 +397,14 @@ DEFAULT_SETTINGS = {
     # kept on disk, and the pause between History's requests to IBKR so
     # it never crowds out the Algo's own candles.
     'HISTORY_MONTHS': 24,
+    #: The spread SCANNER (`scanner.py`): every spread in the catalogue,
+    #: read from IBKR every this many hours in the background (0 = off),
+    #: the first scan this long after the start. Results kept in
+    #: SCAN_DIR; only these product groups are scanned.
+    'SCAN_EVERY_HOURS': 4.0,
+    'SCAN_START_DELAY_SEC': 300.0,
+    'SCAN_DIR': 'reports/scan',
+    'SCAN_GROUPS': ['Energy', 'Metals', 'Grains', 'Softs', 'Livestock'],
     'HISTORY_CACHE_DIR': 'reports/history_cache',
     'HISTORY_REQUEST_GAP_SEC': 15.0,
     #: THE TRACK RECORD'S START, a UTC date 'YYYY-MM-DD': trades opened

@@ -314,6 +314,10 @@ def _algos_start_off(monkeypatch):
     # on the desk; a test keeps nothing on disk and waits for nothing.
     monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'HISTORY_CACHE_DIR', '')
     monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'HISTORY_REQUEST_GAP_SEC', 0.0)
+    # The spread scanner runs on its own schedule on the desk; a test
+    # never starts one unless it asks, and keeps nothing on disk.
+    monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'SCAN_EVERY_HOURS', 0.0)
+    monkeypatch.setitem(cfg.DEFAULT_SETTINGS, 'SCAN_DIR', '')
 
 
 @pytest.fixture(autouse=True)

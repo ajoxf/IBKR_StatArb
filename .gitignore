@@ -76,3 +76,4 @@ econ_forecasts.json
 
 # Daily bars kept by History and the long backtest
 reports/history_cache/
+reports/scan/

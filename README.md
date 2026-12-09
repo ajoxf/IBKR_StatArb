@@ -241,6 +241,48 @@ ignored.
 
 It is a reading; no signal is taken on it.
 
+## The spread scanner
+
+**+ → Spread scanner.** Every spread in the catalogue (`catalogue.SPREADS`:
+calendars, cracks, the crush legs, WTI / Brent, gold / silver, ICE softs,
+ICE gasoil, SGX iron ore and more), read from IBKR's daily closes and
+ranked. A screen on past prices, not a signal: nothing is built or
+recorded from it. **Build pair** opens the picker with both legs.
+
+- **When.** In the background every `SCAN_EVERY_HOURS` (4), the first
+  `SCAN_START_DELAY_SEC` (5 min) after the start; **Scan now** at any
+  time. Each request takes the History lock for itself only and is
+  spaced `HISTORY_REQUEST_GAP_SEC` (15 s) apart, so the Algo's candles
+  and the History panel come first. A full scan is about 50 contracts,
+  so about 15 minutes. The result is kept in `reports/scan/latest.json`;
+  a restart shows it without asking IBKR. While IBKR is not connected
+  it waits, and says so.
+- **Which markets.** `SCAN_GROUPS`: Energy, Metals, Grains, Softs,
+  Livestock. A product IBKR does not give you (no subscription, or a
+  symbol IBKR does not know) is listed as NOT SCORED with IBKR's own
+  words. IBKR's symbols for ICE gasoil (`GOIL`) and SGX iron ore
+  (`FEF`) are not confirmed: the first scan will say.
+- **Which contracts.** Liquid months only, none within `ROLL_WARN_DAYS`
+  of its last trade: an inter-commodity spread is each product's front
+  month, a calendar the front against the next.
+- **The scores**, at the last daily close (today is not finished):
+  - **z**: the spread against its mean and deviation of the last 60 days;
+    beta by least squares over 120 days, turned into whole contracts.
+  - **Past year**: the share of the year's days it was below now.
+  - **Coint p, half-life**: whether, and how fast, it has come back.
+  - **1 day σ** in money against the **round trip**: fees both ways plus
+    ONE TICK of bid-ask on each leg - assumed, since nobody is watching
+    those books. Check the book in TT.
+  - **Replay**: a walk-forward SIGNAL replay on the same daily closes.
+    Each day uses only the days before it; in at |z| ≥ 2, out back at the
+    mean, at |z| ≥ 4 or after 20 days; each trade pays the round trip.
+- **STRETCHED** (green): |z| ≥ 2 now, the replay made money over at least
+  3 trades, and a day's move is worth at least 2 round trips. **WATCH**:
+  passes, not stretched now. Telegram says each NEW stretched spread
+  once.
+- Two currencies are never priced (no FX is assumed); a leg with no
+  multiplier or tick from IBKR is said, never taken as zero.
+
 ## Recorded trades, margin and costs
 
 - A click or "Record it" records both legs **at the touch** in whole

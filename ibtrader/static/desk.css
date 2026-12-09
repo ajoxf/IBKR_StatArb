@@ -611,3 +611,28 @@
 .aw-hist-scale span:nth-child(2) { text-align: center; }
 .aw-hist-scale span:last-child { text-align: right; }
 .aw-hist-src { font-size: 10px; margin-top: 4px; }
+
+/* THE SPREAD SCANNER window. */
+.window.scanwin { background: #fff; }
+.window.scanwin .sc-head { padding: 6px 10px; display: flex; gap: 10px;
+  align-items: center; font-size: 12px; border-bottom: 1px solid #e1e5ea; }
+.window.scanwin .sc-body { padding: 6px 10px; overflow: auto; font-size: 12px; }
+.window.scanwin.maximized { display: flex; flex-direction: column; }
+.window.scanwin.maximized .sc-body { flex: 1 1 auto; min-height: 0; }
+.sc-table { border-collapse: collapse; width: 100%;
+  font-variant-numeric: tabular-nums; }
+.sc-table th { background: #d9dde3; border: 1px solid #b9c0ca; padding: 3px 6px;
+  text-align: right; font-weight: 600; font-size: 11px; }
+.sc-table td { border: 1px solid #e1e5ea; padding: 2px 6px; text-align: right;
+  white-space: nowrap; vertical-align: top; }
+.sc-table th.l, .sc-table td.l { text-align: left; }
+.sc-table tr.sc-row-go td { background: #f3fbf6; }
+.sc-table tr.sc-note td { border-top: 0; color: #667085; }
+.sc-table .sc-hi { color: #b42318; } .sc-table .sc-lo { color: #1d4ed8; }
+.sc-tag { display: inline-block; padding: 1px 6px; border-radius: 3px;
+  font-size: 10px; font-weight: 700; letter-spacing: .03em; }
+.sc-tag.sc-go { background: #1f9d55; color: #fff; }
+.sc-tag.sc-watch { background: #e0e7ff; color: #1e3a8a; }
+.sc-tag.sc-none { background: #f2f4f7; color: #667085; }
+.sc-tag.sc-pass { color: #98a2b3; }
+.window.scanwin .note { padding: 6px 10px; font-size: 11px; color: #475467; }

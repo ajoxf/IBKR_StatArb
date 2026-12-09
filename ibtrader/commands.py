@@ -381,6 +381,12 @@ class CommandRunner:
         return self.coordinator.pair_history(
             payload['pair'], refresh=bool(payload.get('refresh')))
 
+    def _do_spread_scan(self, payload):
+        """The spread scanner's last result (`refresh` starts a scan).
+        Reads only; nothing is built or recorded from it."""
+        return self.coordinator.spread_scan(
+            refresh=bool((payload or {}).get('refresh')))
+
     def _do_chart_history(self, payload):
         """One ladder's spread as 15m, 1h or 4h candles from MT5's bars,
         for the chart window. Reads only."""

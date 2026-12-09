@@ -29,7 +29,7 @@ from . import algo as algo_module, algofilters, analysis, atomicfile, \
     depth as depth_book, fairvalue, hedgeratio, signals, sizing, \
     takeprofit
 from . import book as book_module
-from . import catalogue, pairhistory
+from . import catalogue, pairhistory, scanner
 from . import risk as risk_module
 from .contracts import quote_scale
 from . import algodesk
@@ -316,6 +316,10 @@ class Coordinator:
         #: pair key -> its History read (`pair_history`), one at a time.
         self._history = {}
         self._history_lock = threading.Lock()
+        #: The spread scanner: {'status', 'progress', 'result', 'started'}.
+        #: The result is loaded from disk on the first look.
+        self._scan = None
+        self._scan_born = None
         self._risk_vol_busy = set()
         #: The book's risk, held between passes: (signature, state).
         self._risk_book = None
@@ -700,6 +704,10 @@ class Coordinator:
             # screen is a peg holding a level nobody is showing.
             self.quoter.work(pair, md)
             self.tidy_closing_orders(pair)
+        try:
+            self.scan_due()
+        except Exception as exc:                 # a reading, never a stop
+            logging.warning('scan: not started: %s', exc)
         return self.market
 
     def _read_ticks(self):
@@ -2434,6 +2442,139 @@ class Coordinator:
                     updating=(entry['progress']
                               if entry['status'] == 'reading' else None))
         return body
+
+    # -- the spread scanner ---------------------------------------------
+
+    def _scan_state(self):
+        if self._scan_born is None:
+            # The first look - the engine's first poll - is the start.
+            self._scan_born = self.clock()
+        if self._scan is None:
+            saved = None
+            folder = self.config.get('SCAN_DIR')
+            if folder:
+                saved = atomicfile.read_json(os.path.join(folder,
+                                                          'latest.json'))
+            self._scan = {'status': 'idle', 'progress': None,
+                          'result': saved if (saved or {}).get('ok')
+                          else None}
+        return self._scan
+
+    def _scan_leg(self):
+        """The IBKR price leg the scanner reads through, or None."""
+        for leg in (self.legs or {}).values():
+            broker = getattr(leg, 'broker', None)
+            if getattr(broker, 'contract_months', None) is None:
+                continue
+            alive = getattr(broker, 'is_alive', None)
+            if alive is not None and not alive():
+                continue
+            return leg
+        return None
+
+    def scan_due(self):
+        """Start a scan when one is due: every SCAN_EVERY_HOURS, the
+        first SCAN_START_DELAY_SEC after the start (or at once when the
+        kept result is already older than that). Off at 0."""
+        every = float(self.config.get('SCAN_EVERY_HOURS', 0) or 0)
+        state = self._scan_state()
+        if every <= 0 or state['status'] == 'reading':
+            return False
+        now = self.clock()
+        if now - self._scan_born < float(self.config.get(
+                'SCAN_START_DELAY_SEC', 300) or 0):
+            return False
+        last = (state['result'] or {}).get('at')
+        if last is not None and now - float(last) < every * 3600:
+            return False
+        if state.get('tried') and now - state['tried'] < 600:
+            return False                  # IBKR not there: try in 10 min
+        return self.start_scan()
+
+    def start_scan(self):
+        """Read and score every spread, off the trading loop. Each
+        request to IBKR takes the History lock for itself only and is
+        spaced HISTORY_REQUEST_GAP_SEC apart, so the Algo's candles and
+        the Algo windows' History come first. Reads only."""
+        state = self._scan_state()
+        if state['status'] == 'reading':
+            return False
+        leg = self._scan_leg()
+        if leg is None:
+            state.update(tried=self.clock(),
+                         progress='IBKR is not connected - the scan '
+                                  'waits for it')
+            return False
+        state.update(status='reading', progress='starting',
+                     started=self.clock(), tried=None)
+        before = state['result']
+
+        def work():
+            try:
+                result = scanner.scan(
+                    leg, self.clock(),
+                    roll_days=int(self.config.get('ROLL_WARN_DAYS', 10)
+                                  or 0),
+                    fee=self.config.get('COMMISSION_PER_LOT_A'),
+                    gap_sec=float(self.config.get(
+                        'HISTORY_REQUEST_GAP_SEC', 0) or 0),
+                    progress=lambda text: state.update(progress=text),
+                    lock=self._history_lock,
+                    only=tuple(self.config.get('SCAN_GROUPS') or ()) or None)
+            except Exception as exc:              # never kill the loop
+                logging.warning('scan: failed: %s', exc)
+                state.update(status='idle', progress=f'failed: {exc}')
+                return
+            result['new'] = scanner.fresh(result, before)
+            state.update(status='idle', progress=None, result=result)
+            folder = self.config.get('SCAN_DIR')
+            if folder:
+                try:
+                    os.makedirs(folder, exist_ok=True)
+                    atomicfile.write_json(os.path.join(folder,
+                                                       'latest.json'),
+                                          result)
+                except Exception as exc:
+                    logging.warning('scan: not kept on disk: %s', exc)
+            top = [r for r in result['rows']
+                   if r.get('candidate') and r.get('stretched')]
+            logging.info('scan: %d spreads, %d request(s) to IBKR, %d '
+                         'stretched candidate(s)%s', len(result['rows']),
+                         result['asked'], len(top),
+                         ('' if not top else ': ' + ', '.join(
+                             f"{r['name']} z {r['z']:+.2f}" for r in top)))
+
+        if self.config.get('SPREAD_DAY_SYNC'):
+            work()
+        else:
+            threading.Thread(target=work, daemon=True,
+                             name='spread-scan').start()
+        return True
+
+    def spread_scan(self, refresh=False):
+        """The scanner's last result, and whether it is reading now.
+        `refresh` starts a scan at once."""
+        state = self._scan_state()
+        started = self.start_scan() if refresh else False
+        every = float(self.config.get('SCAN_EVERY_HOURS', 0) or 0)
+        result = state['result']
+        return {'ok': True, 'reading': state['status'] == 'reading',
+                'progress': state['progress'], 'started': started,
+                'every_hours': every,
+                'next_at': (float(result['at']) + every * 3600
+                            if result and every > 0 else None),
+                'result': result}
+
+    def scan_public(self):
+        """The scanner on the snapshot: when it ran, and the stretched
+        candidates that are NEW since the scan before (Telegram says
+        them once)."""
+        state = self._scan_state()
+        result = state['result'] or {}
+        return {'at': result.get('at'),
+                'reading': state['status'] == 'reading',
+                'progress': state['progress'],
+                'new': result.get('new') or []}
 
     def _history_file(self, pair):
         folder = self.config.get('HISTORY_CACHE_DIR')
@@ -4431,6 +4572,8 @@ class Coordinator:
             'alerts': [dict(a) for a in self.alerts if not a.get('acked')],
             'pairs': pairs,
             'calendar': self._economic_calendar(pairs),
+            # The spread scanner: when it last ran, and what is NEW.
+            'scan': self.scan_public(),
             # The book's risk: the Risk page, and what every Algo's
             # risk gate is reading.
             'risk': self.risk_public(),

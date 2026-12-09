@@ -564,6 +564,7 @@
         : node.classList.contains('settings') ? panelId('settings')
         : node.classList.contains('managed') ? panelId('managed')
         : node.classList.contains('econcal') ? panelId('econcal')
+        : node.classList.contains('scanwin') ? panelId('scanner')
           : node.classList.contains('chartwin')
             ? panelId('chart', node.dataset.pair)
           : node.classList.contains('calcwin')
@@ -895,7 +896,7 @@
   //: wanted. They float over the ladders instead, in view, and can be
   //: dragged and resized like anything else.
   var FLOATING_BY_DEFAULT = ['grid:', 'monitor:', 'settings:', 'managed:',
-                             'econcal:'];
+                             'econcal:', 'scanner:'];
 
   function floatByDefault(node, id) {
     var desktop = desktopBox();
@@ -10891,6 +10892,9 @@ function anHeld(seconds) {
     if (wanted[panelId('econcal')] && window.MT5Calendar) {
       window.MT5Calendar.render();
     }
+    if (wanted[panelId('scanner')] && window.MT5Scanner) {
+      window.MT5Scanner.render();
+    }
     // A box before a release, and another when it lands.
     if (window.MT5Calendar) { window.MT5Calendar.tick(); }
 
@@ -10919,7 +10923,7 @@ function anHeld(seconds) {
 
   //: The windows that can be maximized, by the class they carry.
   var MAXIMIZABLE = ['monitor', 'chartwin', 'calcwin', 'econcal', 'managed',
-                     'settings'];
+                     'settings', 'scanwin'];
 
   function canMaximize(node) {
     return MAXIMIZABLE.some(function (cls) {
@@ -11110,7 +11114,8 @@ function anHeld(seconds) {
             : parts[0] === 'grid' ? 'Market Grid'
               : parts[0] === 'settings' ? 'Exchanges'
               : parts[0] === 'managed' ? 'Managed accounts'
-              : parts[0] === 'econcal' ? 'Calendar' : 'Positions';
+              : parts[0] === 'econcal' ? 'Calendar'
+              : parts[0] === 'scanner' ? 'Scanner' : 'Positions';
       var badge = '';
       if (parts[0] === 'ladder') {
         var row = state.snapshot.pairs[parts.slice(1).join(':')] || {};
@@ -11362,6 +11367,9 @@ function anHeld(seconds) {
         '<button data-panel="' + panelId('monitor') + '">Trading Monitor' +
         '<small>positions, orders, fills, slippage, accounts</small>' +
         '</button>' +
+        '<button data-panel="' + panelId('scanner') + '">Spread scanner' +
+        '<small>every catalogue spread, stretched and tested, from ' +
+        'IBKR\u2019s daily closes</small></button>' +
         // The calendar is parked: offered only while the engine has it on.
         ((state.snapshot || {}).calendar
           ? '<button data-panel="' + panelId('econcal') + '">Economic ' +

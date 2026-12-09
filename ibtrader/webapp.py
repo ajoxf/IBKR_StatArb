@@ -383,7 +383,8 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
         """
         newest = 0.0
         for name in ('static/app.js', 'static/settings.js',
-                     'static/managed.js',
+                     'static/managed.js', 'static/scanner.js',
+                     'static/calendar.js', 'static/picker.js',
                      'static/ladder.css', 'static/desk.css',
                      'templates/index.html', 'static/risk.js',
                      'static/risk.css', 'templates/risk.html'):

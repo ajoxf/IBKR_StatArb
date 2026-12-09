@@ -152,6 +152,26 @@ PRODUCTS = [
      'Energy', None, 'natural gas natgas henry hub cash financial'),
     ('MNG', 'MNG', 'NYMEX', 'Micro Henry Hub Natural Gas (cash-settled)',
      'Energy', None, 'natural gas natgas henry hub cash micro'),
+    # --- added for the spread scanner (listed last, so earlier products
+    # keep their places) ---------------------------------------------------
+    # ICE Futures US softs (IBKR's exchange NYBOT; needs IBKR's ICE
+    # Futures US market-data subscription), cents a pound except cocoa
+    # ($ a tonne).
+    ('SB', 'SB', 'NYBOT', 'Sugar No. 11 (ICE US)', 'Softs', 'HKNV',
+     'sugar raw ice nybot sb'),
+    ('CC', 'CC', 'NYBOT', 'Cocoa (ICE US)', 'Softs', 'HKNUZ',
+     'cocoa ice nybot cc'),
+    ('CT', 'CT', 'NYBOT', 'Cotton No. 2 (ICE US)', 'Softs', 'HKNVZ',
+     'cotton ice nybot ct'),
+    # ICE Futures Europe low sulphur gasoil, $ a tonne, and SGX iron ore
+    # (62% Fe, $ a tonne). IBKR's SYMBOLS FOR THESE TWO ARE NOT CONFIRMED
+    # here: the scanner and the picker show IBKR's own answer, and a
+    # refusal says so in IBKR's words. Each needs its exchange's IBKR
+    # market-data subscription.
+    ('G', 'GOIL', 'IPE', 'Low Sulphur Gasoil (ICE)', 'Energy', None,
+     'gasoil diesel ice ipe ulsd europe'),
+    ('FEF', 'FEF', 'SGX', 'Iron Ore 62% Fe (SGX)', 'Metals', None,
+     'iron ore sgx singapore steel'),
 ]
 
 #: Spreads CME recognises for a margin benefit - a STARTING table. kind:
@@ -247,6 +267,20 @@ SPREADS = [
     {'legs': ('ZN', 'ZB'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZF', 'ZN'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
     {'legs': ('ZT', 'ZF'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    # Added for the spread scanner. ICE and SGX calendars, and spreads
+    # across two exchanges: no CME credit across them - both outrights
+    # unless Orient says otherwise.
+    {'legs': ('SB', 'SB'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('CC', 'CC'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('CT', 'CT'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('G', 'G'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    {'legs': ('FEF', 'FEF'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
+    # NYMEX Brent against ICE Brent: the same crude on two venues.
+    {'legs': ('BZ', 'BRN'), 'kind': 'inter', 'basis': 'OUTRIGHT'},
+    # The gasoil crack (gasoil $/t against Brent $/bbl) and gasoil
+    # against NY Harbor ULSD: diesel on both sides of the Atlantic.
+    {'legs': ('BRN', 'G'), 'kind': 'inter', 'basis': 'OUTRIGHT'},
+    {'legs': ('HO', 'G'), 'kind': 'inter', 'basis': 'OUTRIGHT'},
 ]
 
 MONTH_CODES = 'FGHJKMNQUVXZ'

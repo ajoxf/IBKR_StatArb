@@ -837,12 +837,26 @@ def test_the_engine_banner_appears_when_the_snapshot_goes_stale(page):
     assert page.locator('#engine-banner.hidden').count() == 1
 
 
+#: Read-only requests an open window sends by itself, on its own timer
+#: (the Algo window's History): never what a test counts.
+BACKGROUND_KINDS = ('pair_history', 'spread_scan')
+
+
 def commands(page):
     try:
         with open(page.paths['commands'], encoding='utf-8') as f:
-            return [line for line in f.read().splitlines() if line.strip()]
+            lines = [line for line in f.read().splitlines() if line.strip()]
     except OSError:
         return []
+    out = []
+    for line in lines:
+        try:
+            kind = json.loads(line).get('kind')
+        except ValueError:
+            kind = None
+        if kind not in BACKGROUND_KINDS:
+            out.append(line)
+    return out
 
 
 def command_count(page):
@@ -9136,3 +9150,100 @@ def test_the_algo_window_says_what_the_spread_has_been(page):
         page.evaluate('() => { window.fetch = window.__realFetch || '
                       'window.fetch; }')
         _algo_off(page)
+
+
+def _scan_row(key, name, z, candidate, stretched, note=None, **extra):
+    row = {'key': key, 'name': name, 'kind': 'inter', 'group': 'Energy',
+           'a': {'con_id': 11, 'local_symbol': 'CLG7', 'exchange': 'NYMEX',
+                 'multiplier': '1000', 'trading_class': 'CL'},
+           'b': {'con_id': 21, 'local_symbol': 'HOG7', 'exchange': 'NYMEX',
+                 'multiplier': '42000', 'trading_class': 'HO'},
+           'ratio': {'label': '1 : 1'}, 'z': z, 'pct': 97.0,
+           'coint_p': 0.03, 'half_life_days': 4.2,
+           'sigma_day_money': 1250.0, 'round_trip': 30.0,
+           'side': None if z is None else ('H to L' if z > 0 else 'L to H'),
+           'replay': {'trades': 6, 'wins': 5, 'net': 4200.0,
+                      'worst': -900.0},
+           'candidate': candidate, 'stretched': stretched, 'note': note}
+    row.update(extra)
+    return row
+
+
+def test_the_scanner_window_ranks_what_is_stretched_and_builds_a_pair(page):
+    """The + menu opens the scanner: stretched candidates first, a
+    WATCH row, the unscored ones only when asked, each figure as the
+    engine scored it, and Build pair opens the picker with both legs.
+    CONTROL: with nothing passing, it says so instead of a table."""
+    answer = {'ok': True, 'reading': False, 'progress': None,
+              'every_hours': 4, 'next_at': 1796774400,
+              'result': {'ok': True, 'at': 1796760000, 'asked': 52,
+                         'say': 'A statistical screen on past daily '
+                                'closes, not a promise.',
+                         'rules': {'entry_z': 2.0, 'stop_z': 4.0,
+                                   'max_hold': 20, 'min_trades': 3,
+                                   'min_multiple': 2.0},
+                         'rows': [
+                             _scan_row('CL|HO|inter', 'the HO crack', 2.41,
+                                       True, True),
+                             _scan_row('ZC|ZW|inter', 'ZW - ZC', 0.8,
+                                       True, False),
+                             _scan_row('BRN|G|inter', 'G - BRN', None,
+                                       False, False,
+                                       note='G: 200 No security definition '
+                                            'has been found')]}}
+    page.evaluate(SPY_ON_COMMANDS, answer)
+    try:
+        page.click('#add-panel')
+        page.click('#add-menu button[data-panel="scanner:"]')
+        page.wait_for_selector('.window.scanwin .sc-table', timeout=WAIT)
+        win = page.locator('.window.scanwin')
+        rows = win.locator('.sc-table tbody tr')
+        first = rows.nth(0).text_content()
+        assert 'STRETCHED · H to L' in first and 'the HO crack' in first
+        assert 'HOG7 / CLG7' in first and '+2.41' in first
+        assert '97%' in first and '4.2d' in first
+        assert '$1,250' in first and '$30' in first
+        assert '6 · 5 won · $4,200' in first and 'worst −$900' in first
+        assert 'WATCH' in rows.nth(1).text_content()
+        # The unscored row only with "show every spread", in IBKR's words.
+        assert 'No security definition' not in win.text_content()
+        win.locator('.sc-all').check()
+        assert 'G: 200 No security definition has been found' in \
+            win.text_content()
+        assert 'NOT SCORED' in win.text_content()
+        text = win.text_content()
+        assert '52 request(s) to IBKR' in text and 'not a promise' in text
+        asked = [c for c in page.evaluate('() => window.__commands')
+                 if c['kind'] == 'spread_scan']
+        assert asked and not asked[0]['payload']['refresh']
+        # Build pair: the picker, with both legs.
+        win.locator('.sc-build').first.click()
+        page.wait_for_function(
+            "() => document.getElementById('picker') && "
+            "!document.getElementById('picker').classList.contains('hidden')",
+            timeout=WAIT)
+        assert 'HOG7' in page.text_content('#picker')
+        page.evaluate('() => window.NexusPicker.close()')
+        # (the picker's Pair check asks a server with no IBKR: 503)
+        page.errors.clear()
+        # Scan now asks the engine with refresh.
+        win.locator('.sc-run').click()
+        page.wait_for_function(
+            "() => window.__commands.some(c => c.kind === 'spread_scan' "
+            "&& c.payload.refresh)", timeout=WAIT)
+        # CONTROL: nothing passes - said, no rows of numbers.
+        quiet = dict(answer, result=dict(answer['result'], rows=[
+            _scan_row('ZC|ZW|inter', 'ZW - ZC', 0.8, False, False)]))
+        page.evaluate('(a) => { window.__answer = a; }', quiet)
+        win.locator('.sc-all').uncheck()
+        page.evaluate('() => window.MT5Scanner.ask(false)')
+        page.wait_for_function(
+            "() => document.querySelector('.window.scanwin').textContent"
+            ".includes('Nothing passes today')", timeout=WAIT)
+        assert win.locator('.sc-build').count() == 0
+        assert page.errors == []
+    finally:
+        page.evaluate("() => { window.fetch = window.__realFetch || "
+                      "window.fetch; const s = window.MT5Trader.state; "
+                      "s.open = s.open.filter(i => i !== 'scanner:'); "
+                      "window.MT5Trader.render(); }")

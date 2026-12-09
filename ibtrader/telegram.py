@@ -81,6 +81,27 @@ def level_at(block):
     return lambda z: plain(float(mean) + float(z) * float(sigma), 3)
 
 
+def scan_text(found, now):
+    """SPREAD SCANNER: a spread stretched against its own past that has
+    come back before - a screen, not a signal, and nothing recorded."""
+    net = found.get('net')
+    return (title('SPREAD SCANNER  ·  NEW', now) + '\n' + table([
+        ('Spread', found.get('name')),
+        ('Contracts', f"{found.get('b') or '—'} / {found.get('a') or '—'}"
+                      + (f"  ({found['ratio']})" if found.get('ratio')
+                         else '')),
+        ('Leans', side_words(found.get('side'))),
+        ('Z-score', plain(found.get('z'), 2, True)),
+        ('Past year', '—' if found.get('pct') is None else
+         f"above {found['pct']:.0f}% of days"),
+        ('Replay', f"{found.get('trades') or 0} trades, "
+                   f"{found.get('wins') if found.get('wins') is not None else '—'} won, "
+                   + ('net —' if net is None else f'net ${net:,.0f}')),
+        None,
+        ('Sent', 'nothing - a screen on daily closes, not a signal. '
+                 'Wait for the Algo\u2019s own signal')]))
+
+
 def calendar_soon_text(event, now):
     """ECONOMIC EVENT IN 15 MIN: what, when, the forecast if one was
     typed and the last figure."""
@@ -2143,6 +2164,7 @@ class AlertWatch:
         self.alerts_told = set()    # desk alert ids already said
         self.liquidation = {}       # (account, inst, side) -> told at
         self.calendar_told = set()  # (release id, 'soon' | 'out')
+        self.scan_told = None       # the scan whose news was said
 
     def check(self, snapshot, events, price_problem, lookup=None):
         out = []
@@ -2294,6 +2316,14 @@ class AlertWatch:
         # The economic calendar: a high-impact release is coming, and
         # its figures when they land.
         out += self._calendar(snapshot, pairs, now, first)
+
+        # The spread scanner: what is NEW in its latest scan, said once.
+        scan = snapshot.get('scan') or {}
+        if scan.get('at') and scan['at'] != self.scan_told:
+            if not first and self.scan_told is not None:
+                for found in scan.get('new') or ():
+                    out.append(scan_text(found, now))
+            self.scan_told = scan['at']
 
         # Once a day per ladder, at THAT ladder's close on the broker's
         # clock - an oil future and a gold CFD do not end the same day.
