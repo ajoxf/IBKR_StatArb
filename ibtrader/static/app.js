@@ -2717,6 +2717,30 @@
       '</small>';
   }
 
+  function betaKv(row) {
+    /* The beta the spread is built with: Spread = B - beta x A. */
+    var beta = row.hedge_ratio;
+    return kv('Beta (β)', beta === null || beta === undefined ? DASH
+      : String(Number(Number(beta).toPrecision(6))), '',
+      'Spread = leg B − β × leg A, at each leg’s mid');
+  }
+
+  function spreadMoneyKv(filters, params) {
+    /* What a move of 0.10 in the spread is worth, in money: k (money
+     * per 1.00 of spread, one Qty) x 0.10, then at the Algo's own qty.
+     * Unknown k (no multiplier yet) is "—", never 0. */
+    var k = filters.k;
+    var qty = filters.qty || params.algo_qty || 1;
+    if (k === null || k === undefined || !isFinite(k) || !k) {
+      return kv('0.10 move', DASH, '',
+                'not known until both legs’ multipliers are');
+    }
+    return kv('0.10 move', money(k * 0.1) + ' / Qty · ' +
+      money(k * 0.1 * qty) + ' at ' + fmt(qty, 2) + ' Qty', '',
+      '1.00 of spread = ' + money(k) + ' per Qty (k = leg B’s ' +
+      'contracts × its multiplier)');
+  }
+
   function algoMarginHtml(row, qty) {
     /* MARGIN & LEVERAGE, in the Algo window: the leverage on each leg,
      * what one Qty and one Algo trade tie up and are worth, that margin
@@ -6217,6 +6241,7 @@
       '<div class="aw-head">Statistics</div><div class="aw-grid">' +
       kv('Mean (EMA)', fmt(block.mean, digits)) +
       kv('Std dev', fmt(block.sigma, digits)) +
+      betaKv(row) + spreadMoneyKv(filters, params) +
       kv('ATR(' + (block.atr_period || params.atr_period || 14) + ')',
          fmt(block.atr, digits), '',
          'the average size of one candle\u2019s move in the spread, close ' +

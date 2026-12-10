@@ -9247,3 +9247,45 @@ def test_the_scanner_window_ranks_what_is_stretched_and_builds_a_pair(page):
                       "window.fetch; const s = window.MT5Trader.state; "
                       "s.open = s.open.filter(i => i !== 'scanner:'); "
                       "window.MT5Trader.render(); }")
+
+
+def _algo_stats_text(page, filters, extra):
+    """The Algo window's Statistics block text for these filters."""
+    open_ladder(page)
+    publisher = page.paths['publisher']
+    was = dict(publisher.pair_extra)
+    publisher.algo = 'ALGO'
+    block = _algo_block()
+    block['filters'].update(filters)
+    publisher.algo_block = block
+    publisher.pair_extra.update(extra)
+    try:
+        publisher.publish()
+        page.wait_for_selector('.window.algowin .aw-stats', timeout=WAIT)
+        page.evaluate('() => window.MT5Trader.render()')
+        page.wait_for_function(
+            "() => document.querySelector('.window.algowin .aw-stats')"
+            ".textContent.includes('0.10 move')", timeout=WAIT)
+        return page.locator('.window.algowin .aw-stats').first.text_content()
+    finally:
+        publisher.pair_extra.clear()
+        publisher.pair_extra.update(was)
+        publisher.algo = 'NONE'
+        publisher.algo_block = None
+        publisher.publish()
+        page.wait_for_function(
+            "() => !document.querySelector('.window.algowin')", timeout=WAIT)
+
+
+def test_the_algo_window_shows_beta_and_what_a_tenth_of_spread_is_worth(page):
+    """Beta, and 0.10 of spread in money: k 1000 x 0.10 = $100 per Qty,
+    $300 at the Algo's 3 Qty."""
+    text = _algo_stats_text(page, {'k': 1000.0, 'qty': 3},
+                            {'hedge_ratio': 0.0188})
+    flat = text.replace(' ', '')
+    assert 'Beta(β)0.0188' in flat, text
+    assert '$100.00/Qty·$300.00at3.00Qty' in flat, text
+    # CONTROL: k unknown - a dash, never $0.00.
+    text = _algo_stats_text(page, {'k': None, 'qty': 3},
+                            {'hedge_ratio': 0.0188})
+    assert '0.10move—' in text.replace(' ', ''), text
