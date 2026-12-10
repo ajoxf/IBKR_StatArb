@@ -172,6 +172,11 @@ PRODUCTS = [
      'gasoil diesel ice ipe ulsd europe'),
     ('FEF', 'FEF', 'SGX', 'Iron Ore 62% Fe (SGX)', 'Metals', None,
      'iron ore sgx singapore steel'),
+    # ICE Futures Europe robusta coffee, $ a tonne (10 t). IBKR's SYMBOL
+    # AND EXCHANGE FOR IT ARE NOT CONFIRMED here: the scanner and the
+    # picker show IBKR's own answer.
+    ('RC', 'RC', 'ICEEUSOFT', 'Robusta Coffee (ICE Europe)', 'Softs',
+     'FHKNUX', 'coffee robusta ice london europe'),
 ]
 
 #: Spreads CME recognises for a margin benefit - a STARTING table. kind:
@@ -281,6 +286,15 @@ SPREADS = [
     # against NY Harbor ULSD: diesel on both sides of the Atlantic.
     {'legs': ('BRN', 'G'), 'kind': 'inter', 'basis': 'OUTRIGHT'},
     {'legs': ('HO', 'G'), 'kind': 'inter', 'basis': 'OUTRIGHT'},
+    # From the December research (reports/Commodity spread opportunities
+    # Dec 2026.md): platinum against palladium, the soy OILSHARE (oil
+    # against meal), and arabica against robusta (ICE US c/lb against
+    # ICE Europe $/t - two venues, both outrights), with robusta's
+    # calendar.
+    {'legs': ('PA', 'PL'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('ZM', 'ZL'), 'kind': 'inter', 'basis': 'CREDIT_PCT'},
+    {'legs': ('RC', 'KC'), 'kind': 'inter', 'basis': 'OUTRIGHT'},
+    {'legs': ('RC', 'RC'), 'kind': 'calendar', 'basis': 'SPREAD_RATE'},
 ]
 
 MONTH_CODES = 'FGHJKMNQUVXZ'
