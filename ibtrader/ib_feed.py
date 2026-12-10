@@ -370,6 +370,11 @@ class IBFeed:
         except (TypeError, ValueError):
             return
         text = str(text or '')
+        combos = getattr(self, '_combo_errors', None)
+        if combos is not None and getattr(contract, 'secType', '') == 'BAG' \
+                and getattr(contract, 'symbol', None) in combos:
+            # A combo asked for by `combo_quote`: IBKR's words kept for it.
+            combos[contract.symbol] = f'{code} {text}'
         con_id = getattr(contract, 'conId', None) or self._req_con.get(
             req_id)
         if code in FARM_OK or code in FARM_BROKEN:
@@ -858,6 +863,92 @@ class IBFeed:
             except (TypeError, ValueError):
                 out[field] = None
         self._call(lambda: self.ib.cancelMktData(combo))
+        return out
+
+    def combo_quote(self, buy, sell, symbols, exchange=None, wait=6.0):
+        """IBKR's quote for an INTER-COMMODITY spread as ONE instrument
+        (secType BAG: +1 `buy`, -1 `sell`, e.g. the HO - CL crack), and
+        both legs' own bid / ask, for VERIFYING whether IBKR shows the
+        exchange-listed spread book (tools/bag_check.py --vs). IBKR names
+        an inter-commodity combo by its legs' symbols ("HO.CL"); each of
+        `symbols` is tried in turn until one is quoted. Market data only:
+        a combo leg's BUY / SELL is how IBKR DEFINES its direction, not
+        an order. Returns {'ok', 'combo_bid', 'combo_ask', 'symbol',
+        'tried': [(symbol, IBKR's words)], 'buy', 'sell'}."""
+        if not self.is_alive():
+            return {'ok': False, 'error': self.last_error or
+                    'IBKR is not connected'}
+        buy, sell = int(buy), int(sell)
+        if not hasattr(self, '_combo_errors'):
+            self._combo_errors = {}
+
+        async def legs():
+            first = await self._resolve(buy)
+            second = await self._resolve(sell)
+            if first is not None and second is not None:
+                await self._subscribe(buy)
+                await self._subscribe(sell)
+            return first, second
+        try:
+            first, second = self._run(legs(), timeout=30.0)
+        except Exception as e:
+            return {'ok': False, 'error': str(e)}
+        if first is None or second is None:
+            return {'ok': False, 'error': 'IBKR does not know one of the '
+                                          'two contracts'}
+        where = exchange or first.exchange or second.exchange
+        tried = []
+        out = {'ok': True, 'combo_bid': None, 'combo_ask': None,
+               'symbol': None}
+        for symbol in symbols:
+            def ask(symbol=symbol):
+                combo = ib_async.Contract(
+                    secType='BAG', symbol=symbol, exchange=where,
+                    currency=first.currency,
+                    comboLegs=[ib_async.ComboLeg(conId=buy, ratio=1,
+                                                 action='BUY',
+                                                 exchange=where),
+                               ib_async.ComboLeg(conId=sell, ratio=1,
+                                                 action='SELL',
+                                                 exchange=where)])
+                self._combo_errors[symbol] = None
+                ticker = self.ib.reqMktData(combo, '', False, False)
+                return combo, ticker
+
+            async def subscribe():
+                return ask()
+            try:
+                combo, ticker = self._run(subscribe(), timeout=30.0)
+            except Exception as e:
+                tried.append((symbol, str(e)))
+                continue
+            time.sleep(wait)
+            values = []
+            for value in (ticker.bid, ticker.ask):
+                try:
+                    value = float(value)
+                    values.append(None if value != value else value)
+                except (TypeError, ValueError):
+                    values.append(None)
+            said = self._combo_errors.pop(symbol, None)
+            self._call(lambda combo=combo: self.ib.cancelMktData(combo))
+            if values[0] is not None or values[1] is not None:
+                out.update(combo_bid=values[0], combo_ask=values[1],
+                           symbol=symbol)
+                tried.append((symbol, 'quoted'))
+                break
+            tried.append((symbol, said or 'no quote in '
+                          f'{wait:g} s, and no message from IBKR'))
+        tick_b, tick_s = self.symbol_tick(buy), self.symbol_tick(sell)
+        out.update(tried=tried, exchange=where,
+                   buy={'local_symbol': self._details.get(buy, {})
+                        .get('local_symbol'),
+                        'bid': tick_b.bid if tick_b else None,
+                        'ask': tick_b.ask if tick_b else None},
+                   sell={'local_symbol': self._details.get(sell, {})
+                         .get('local_symbol'),
+                         'bid': tick_s.bid if tick_s else None,
+                         'ask': tick_s.ask if tick_s else None})
         return out
 
     def depth(self, symbol):

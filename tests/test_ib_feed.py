@@ -435,6 +435,50 @@ def test_a_calendar_combo_is_quoted_beside_the_outrights_implied_spread(
         f.shutdown()
 
 
+def test_a_crack_combo_is_quoted_beside_both_legs(gateway):
+    """tools/bag_check.py --vs: IBKR's BAG for HO - CL beside both legs'
+    own bid / ask. A combo name IBKR refuses is said in IBKR's words and
+    the next is tried; the legs are read either way."""
+    gateway.add_future(3011, 'HO', 'HOF7', 'NYMEX', 42000, 0.0001,
+                       '20261231')
+    gateway.add_future(3012, 'CL', 'CLF7', 'NYMEX', 1000, 0.01, '20261221')
+    gateway.quote(3011, 2.3600, 2.3602)
+    gateway.quote(3012, 39.73, 39.74)
+    gateway.combo_prices[(3011, 3012)] = (59.33, 59.47)
+    gateway.combo_refused['HO.CL'] = (200, 'No security definition has '
+                                           'been found for the request')
+    f = gateway_feed(gateway)
+    try:
+        q = f.combo_quote(3011, 3012, ['HO.CL', 'HO'], wait=0.1)
+        assert q['ok'] and q['symbol'] == 'HO'
+        assert (q['combo_bid'], q['combo_ask']) == (59.33, 59.47)
+        assert q['tried'][0] == ('HO.CL', '200 No security definition has '
+                                          'been found for the request')
+        assert q['tried'][1] == ('HO', 'quoted')
+        assert q['buy'] == {'local_symbol': 'HOF7', 'bid': 2.36,
+                            'ask': 2.3602}
+        assert q['sell']['bid'] == 39.73 and q['sell']['ask'] == 39.74
+        bags = [c for c in gateway.calls if c[:2] == ('reqMktData', 'BAG')]
+        assert [c[3] for c in bags] == ['HO.CL', 'HO']
+        assert all(c[2] == (3011, 3012) for c in bags)
+    finally:
+        f.shutdown()
+    # The checker's sums: 42 x HO - CL, each side at its executable price.
+    import importlib.util
+    import os
+    spec = importlib.util.spec_from_file_location(
+        'bag_check', os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), 'tools', 'bag_check.py'))
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    lo, hi = tool.legs(q, 42.0)
+    assert lo == pytest.approx(42 * 2.36 - 39.74)
+    assert hi == pytest.approx(42 * 2.3602 - 39.73)
+    # CONTROL: a leg with no price gives no sum, never a made-up one.
+    assert tool.legs(dict(q, sell={'bid': None, 'ask': 39.74}), 42.0) == \
+        (None, None)
+
+
 def test_the_band_is_warm_at_start_from_ibkr_history(gateway, tmp_path):
     """W3 filled the band from its exchange's history at once; here it is
     IBKR's MIDPOINT bars of both legs, aligned on the bar's time and made

@@ -67,6 +67,7 @@ class FakeGateway:
         self.contracts = {}                  # con_id -> contract dict
         self.prices = {}                     # con_id -> (bid, ask)
         self.combo_prices = {}               # (front, back) -> (bid, ask)
+        self.combo_refused = {}              # combo symbol -> (code, text)
         self.refused = {}                    # exchange -> code
         self.delayed_ids = set()
         self.bars = {}
@@ -236,7 +237,16 @@ class FakeIB:
         ticker = FakeTicker(contract, self.next_req)
         if contract.secType == 'BAG':
             legs = tuple(leg.conId for leg in contract.comboLegs)
-            self.gateway.calls.append(('reqMktData', 'BAG', legs))
+            self.gateway.calls.append(('reqMktData', 'BAG', legs,
+                                       contract.symbol))
+            # A combo named in `combo_refused` is answered as IBKR does
+            # an unknown combo: an error, no price.
+            words = self.gateway.combo_refused.get(contract.symbol)
+            if words is not None:
+                asyncio.get_event_loop().call_soon(
+                    self.errorEvent.emit, ticker.reqId, words[0], words[1],
+                    contract)
+                return ticker
             price = self.gateway.combo_prices.get(legs)
             if price is not None:
                 self.gateway._apply(ticker, *price)

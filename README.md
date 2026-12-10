@@ -101,6 +101,12 @@ Calendars are two legs, front minus back. CME's exchange-listed spreads
 as ONE instrument are not offered until verified: run
 `py -3.11 tools\bag_check.py CL NYMEX` against your IB Gateway and
 compare its combo quote with TT Pro's quote for the same listed spread.
+The crack the same way: `py -3.11 tools\bag_check.py HO NYMEX --vs CL
+--scale 42` prints IBKR's HO - CL combo beside what the two legs give
+(42 x HO - CL, $/bbl) for the nearest month both list (`--month YYYYMM`
+for another). If it matches TT's listed crack and is wider than the
+legs, IBKR shows the exchange's spread book; if it equals the legs, it
+is IBKR's own synthetic. Prices only.
 
 ## Is there an edge? (EDGE-REPORT.bat)
 
